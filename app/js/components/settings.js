@@ -1,3 +1,5 @@
+import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../utils/export.js';
+
 export function initSettings(state, storage) {
   // Listen for settings modal
   const origSubscribe = state.subscribe('ui.modal', (modal) => {
@@ -73,10 +75,17 @@ export function initSettings(state, storage) {
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <h3 style="margin-bottom:12px;">Actions</h3>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn" id="settings-save-all">Save All Now</button>
-          <button class="btn" id="settings-export-codebook">Export Codebook (CSV)</button>
           <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+        </div>
+
+        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">Exports (CSV)</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-small" id="settings-export-codebook">Codebook</button>
+          <button class="btn btn-small" id="settings-export-segments">All Coded Segments</button>
+          <button class="btn btn-small" id="settings-export-notes">Notes / Memos</button>
+          <button class="btn btn-small" id="settings-export-themes">Themes</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -146,22 +155,33 @@ export function initSettings(state, storage) {
     });
 
     document.getElementById('settings-export-codebook').addEventListener('click', () => {
-      const { codesToCSV } = window.__koali_codebook || {};
-      // Use inline export
       const codes = state.get('codebook.codes') || [];
       const header = 'Code Name,Description,Color,Parent,Created';
       const rows = codes.filter(c => !c.deleted).map(c => {
         const parent = c.parentId ? (codes.find(p => p.id === c.parentId)?.name || '') : '';
         return [csvEscape(c.name), csvEscape(c.description), c.color, csvEscape(parent), c.created].join(',');
       });
-      const csv = [header, ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'codebook.csv';
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadCSV([header, ...rows].join('\n'), 'codebook.csv');
+    });
+
+    document.getElementById('settings-export-segments').addEventListener('click', () => {
+      const codings = state.get('codings') || {};
+      const sources = state.get('sources.manifest') || [];
+      const codes = state.get('codebook.codes') || [];
+      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), 'coded-segments.csv');
+    });
+
+    document.getElementById('settings-export-notes').addEventListener('click', () => {
+      const items = state.get('notes.items') || {};
+      const notes = Object.values(items);
+      downloadCSV(notesToCSV(notes), 'notes.csv');
+    });
+
+    document.getElementById('settings-export-themes').addEventListener('click', () => {
+      const themes = state.get('themes.themes') || [];
+      const codes = state.get('codebook.codes') || [];
+      const codings = state.get('codings') || {};
+      downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
     });
   }
 }

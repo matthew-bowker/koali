@@ -1,3 +1,89 @@
+export function notesToCSV(notes) {
+  const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
+  const active = (notes || []).filter(n => !n.deleted);
+  const rows = active.map(n => [
+    n.id,
+    csvEscape(n.title || ''),
+    csvEscape(n.type || ''),
+    csvEscape((n.tags || []).join('; ')),
+    csvEscape(n.linkedTo?.type || ''),
+    csvEscape(n.linkedTo?.id || ''),
+    csvEscape(n.content || ''),
+    csvEscape(n.createdBy || ''),
+    n.created || '',
+    csvEscape(n.modifiedBy || ''),
+    n.modified || ''
+  ].join(','));
+  return [header, ...rows].join('\n');
+}
+
+export function themesToCSV(themes, codes, codings) {
+  const codeMap = {};
+  for (const c of (codes || [])) codeMap[c.id] = c;
+
+  const segCounts = {};
+  for (const coding of Object.values(codings || {})) {
+    for (const seg of (coding.segments || [])) {
+      const cid = seg.codeId;
+      segCounts[cid] = (segCounts[cid] || 0) + 1;
+    }
+  }
+
+  const header = 'Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified';
+  const active = (themes || []).filter(t => !t.deleted);
+  const rows = active.map(t => {
+    const codeNames = (t.codeIds || []).map(id => codeMap[id]?.name || '').filter(Boolean);
+    const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    return [
+      t.id,
+      csvEscape(t.name || ''),
+      csvEscape(t.description || ''),
+      t.color || '',
+      (t.codeIds || []).length,
+      segCount,
+      csvEscape(codeNames.join('; ')),
+      csvEscape(t.createdBy || ''),
+      t.created || '',
+      csvEscape(t.modifiedBy || ''),
+      t.modified || ''
+    ].join(',');
+  });
+  return [header, ...rows].join('\n');
+}
+
+export function allCodedSegmentsToCSV(codings, sources, codes) {
+  const sourceMap = {};
+  for (const s of (sources || [])) sourceMap[s.id] = s;
+  const codeMap = {};
+  for (const c of (codes || [])) codeMap[c.id] = c;
+
+  const header = 'Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At';
+  const rows = [];
+  for (const [sourceId, coding] of Object.entries(codings || {})) {
+    const src = sourceMap[sourceId];
+    const docName = src ? src.title : sourceId;
+    for (const seg of (coding.segments || [])) {
+      if (seg.deleted) continue;
+      const code = codeMap[seg.codeId];
+      const location = seg.start?.page ? `Page ${seg.start.page}` :
+                       seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` :
+                       `Offset ${seg.start?.offset || 0}`;
+      rows.push([
+        seg.id,
+        csvEscape(docName),
+        csvEscape(location),
+        csvEscape(seg.speaker || ''),
+        csvEscape(seg.text || ''),
+        csvEscape(code?.name || ''),
+        code?.color || '',
+        csvEscape(seg.createdBy || ''),
+        seg.created || ''
+      ].join(','));
+    }
+  }
+  return [header, ...rows].join('\n');
+}
+
 export function queryResultsToCSV(results, query, sources) {
   const sourceMap = {};
   for (const s of (sources || [])) sourceMap[s.id] = s;

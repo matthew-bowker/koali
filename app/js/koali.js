@@ -23,6 +23,8 @@
 
 // ── Dialog Helpers & Utilities ──
 
+// ── Dialog Helpers & Utilities ──
+
 function uuid() {
   return crypto.randomUUID();
 }
@@ -1536,6 +1538,92 @@ function mergeThemes(local, remote) {
 }
 
 // ── js/utils/export.js ──
+
+function notesToCSV(notes) {
+  const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
+  const active = (notes || []).filter(n => !n.deleted);
+  const rows = active.map(n => [
+    n.id,
+    csvEscape(n.title || ''),
+    csvEscape(n.type || ''),
+    csvEscape((n.tags || []).join('; ')),
+    csvEscape(n.linkedTo?.type || ''),
+    csvEscape(n.linkedTo?.id || ''),
+    csvEscape(n.content || ''),
+    csvEscape(n.createdBy || ''),
+    n.created || '',
+    csvEscape(n.modifiedBy || ''),
+    n.modified || ''
+  ].join(','));
+  return [header, ...rows].join('\n');
+}
+
+function themesToCSV(themes, codes, codings) {
+  const codeMap = {};
+  for (const c of (codes || [])) codeMap[c.id] = c;
+
+  const segCounts = {};
+  for (const coding of Object.values(codings || {})) {
+    for (const seg of (coding.segments || [])) {
+      const cid = seg.codeId;
+      segCounts[cid] = (segCounts[cid] || 0) + 1;
+    }
+  }
+
+  const header = 'Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified';
+  const active = (themes || []).filter(t => !t.deleted);
+  const rows = active.map(t => {
+    const codeNames = (t.codeIds || []).map(id => codeMap[id]?.name || '').filter(Boolean);
+    const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    return [
+      t.id,
+      csvEscape(t.name || ''),
+      csvEscape(t.description || ''),
+      t.color || '',
+      (t.codeIds || []).length,
+      segCount,
+      csvEscape(codeNames.join('; ')),
+      csvEscape(t.createdBy || ''),
+      t.created || '',
+      csvEscape(t.modifiedBy || ''),
+      t.modified || ''
+    ].join(',');
+  });
+  return [header, ...rows].join('\n');
+}
+
+function allCodedSegmentsToCSV(codings, sources, codes) {
+  const sourceMap = {};
+  for (const s of (sources || [])) sourceMap[s.id] = s;
+  const codeMap = {};
+  for (const c of (codes || [])) codeMap[c.id] = c;
+
+  const header = 'Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At';
+  const rows = [];
+  for (const [sourceId, coding] of Object.entries(codings || {})) {
+    const src = sourceMap[sourceId];
+    const docName = src ? src.title : sourceId;
+    for (const seg of (coding.segments || [])) {
+      if (seg.deleted) continue;
+      const code = codeMap[seg.codeId];
+      const location = seg.start?.page ? `Page ${seg.start.page}` :
+                       seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` :
+                       `Offset ${seg.start?.offset || 0}`;
+      rows.push([
+        seg.id,
+        csvEscape(docName),
+        csvEscape(location),
+        csvEscape(seg.speaker || ''),
+        csvEscape(seg.text || ''),
+        csvEscape(code?.name || ''),
+        code?.color || '',
+        csvEscape(seg.createdBy || ''),
+        seg.created || ''
+      ].join(','));
+    }
+  }
+  return [header, ...rows].join('\n');
+}
 
 function queryResultsToCSV(results, query, sources) {
   const sourceMap = {};
@@ -4837,10 +4925,17 @@ function initSettings(state, storage) {
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <h3 style="margin-bottom:12px;">Actions</h3>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn" id="settings-save-all">Save All Now</button>
-          <button class="btn" id="settings-export-codebook">Export Codebook (CSV)</button>
           <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+        </div>
+
+        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">Exports (CSV)</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-small" id="settings-export-codebook">Codebook</button>
+          <button class="btn btn-small" id="settings-export-segments">All Coded Segments</button>
+          <button class="btn btn-small" id="settings-export-notes">Notes / Memos</button>
+          <button class="btn btn-small" id="settings-export-themes">Themes</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -4910,22 +5005,33 @@ function initSettings(state, storage) {
     });
 
     document.getElementById('settings-export-codebook').addEventListener('click', () => {
-      const { codesToCSV } = window.__koali_codebook || {};
-      // Use inline export
       const codes = state.get('codebook.codes') || [];
       const header = 'Code Name,Description,Color,Parent,Created';
       const rows = codes.filter(c => !c.deleted).map(c => {
         const parent = c.parentId ? (codes.find(p => p.id === c.parentId)?.name || '') : '';
         return [csvEscape(c.name), csvEscape(c.description), c.color, csvEscape(parent), c.created].join(',');
       });
-      const csv = [header, ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'codebook.csv';
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadCSV([header, ...rows].join('\n'), 'codebook.csv');
+    });
+
+    document.getElementById('settings-export-segments').addEventListener('click', () => {
+      const codings = state.get('codings') || {};
+      const sources = state.get('sources.manifest') || [];
+      const codes = state.get('codebook.codes') || [];
+      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), 'coded-segments.csv');
+    });
+
+    document.getElementById('settings-export-notes').addEventListener('click', () => {
+      const items = state.get('notes.items') || {};
+      const notes = Object.values(items);
+      downloadCSV(notesToCSV(notes), 'notes.csv');
+    });
+
+    document.getElementById('settings-export-themes').addEventListener('click', () => {
+      const themes = state.get('themes.themes') || [];
+      const codes = state.get('codebook.codes') || [];
+      const codings = state.get('codings') || {};
+      downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
     });
   }
 }
