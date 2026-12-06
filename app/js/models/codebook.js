@@ -76,47 +76,87 @@ export function deleteCode(codes, codeId) {
   return updated.map(c => toDelete.includes(c.id) ? { ...c, deleted: true } : c);
 }
 
-export function moveCode(codes, codeId, newParentId) {
+/** True if `id` is `ancestorId` itself or sits anywhere below it (cycle-safe). */
+export function isSelfOrDescendant(codes, ancestorId, id) {
+  const byId = new Map(codes.map(c => [c.id, c]));
+  const seen = new Set();
+  for (let cur = id; cur != null && !seen.has(cur); cur = byId.get(cur)?.parentId) {
+    if (cur === ancestorId) return true;
+    seen.add(cur);
+  }
+  return false;
+}
+
+/** Recompute every code's children[] from parentId, so the two can never disagree. */
+function withChildrenFromParents(codes) {
+  const kids = new Map();
+  for (const c of codes) if (!c.deleted && c.parentId != null) {
+    if (!kids.has(c.parentId)) kids.set(c.parentId, []);
+    kids.get(c.parentId).push(c.id);
+  }
   return codes.map(c => {
-    // Remove from old parent
-    if (c.children.includes(codeId) && c.id !== newParentId) {
-      return { ...c, children: c.children.filter(id => id !== codeId) };
-    }
-    // Add to new parent
-    if (c.id === newParentId && !c.children.includes(codeId)) {
-      return { ...c, children: [...c.children, codeId] };
-    }
-    // Update the code itself
-    if (c.id === codeId) {
-      return { ...c, parentId: newParentId || null };
-    }
-    return c;
+    const next = kids.get(c.id) || [];
+    const prev = c.children || [];
+    return prev.length === next.length && prev.every((id, i) => id === next[i]) ? c : { ...c, children: next };
   });
 }
 
+/**
+ * Move a code under a new parent (null = top level). Moving a code into itself
+ * or one of its own sub-codes would make a loop, so that returns the codes unchanged.
+ */
+export function moveCode(codes, codeId, newParentId) {
+  if (newParentId != null && isSelfOrDescendant(codes, codeId, newParentId)) return codes;
+  return withChildrenFromParents(codes.map(c => (c.id === codeId ? { ...c, parentId: newParentId || null } : c)));
+}
+
+/**
+ * Merge one code into another: the source is retired and its sub-codes move to
+ * the target. If the target is one of the source's own sub-codes, the sub-code
+ * on the path to it moves up to the source's parent instead, so no loop forms.
+ */
 export function mergeCodes(codes, sourceCodeId, targetCodeId) {
-  // All references to sourceCodeId become targetCodeId
+  const source = codes.find(c => c.id === sourceCodeId);
+  const sourceParent = source ? source.parentId ?? null : null;
   const updated = codes.map(c => {
     if (c.id === sourceCodeId) return { ...c, deleted: true };
-    if (c.children.includes(sourceCodeId)) {
-      return { ...c, children: c.children.filter(id => id !== sourceCodeId) };
-    }
     if (c.parentId === sourceCodeId) {
-      return { ...c, parentId: targetCodeId };
+      const onPathToTarget = isSelfOrDescendant(codes, c.id, targetCodeId);
+      return { ...c, parentId: onPathToTarget ? sourceParent : targetCodeId };
     }
     return c;
   });
-  return { codes: updated, remapping: { [sourceCodeId]: targetCodeId } };
+  return { codes: withChildrenFromParents(updated), remapping: { [sourceCodeId]: targetCodeId } };
 }
 
+/**
+ * Active codes as a tree. A code is shown at the top level if its parent is
+ * missing or deleted, or if it is itself part of a loop (possible in data from
+ * older versions); codes below it keep their place under it.
+ */
 export function codesToTree(codes) {
   const active = codes.filter(c => !c.deleted);
-  const roots = active.filter(c => !c.parentId);
-  function buildNode(code) {
-    const children = active.filter(c => c.parentId === code.id);
-    return { ...code, childNodes: children.map(buildNode) };
+  const byId = new Map(active.map(c => [c.id, c]));
+  const inLoop = (c) => {
+    const seen = new Set();
+    for (let cur = byId.get(c.parentId); cur; cur = byId.get(cur.parentId)) {
+      if (cur.id === c.id) return true;
+      if (seen.has(cur.id)) return false; // leads into a loop it isn't part of
+      seen.add(cur.id);
+    }
+    return false;
+  };
+  const effectiveParent = (c) => (c.parentId != null && byId.has(c.parentId) && !inLoop(c) ? c.parentId : null);
+  const childrenOf = new Map();
+  for (const c of active) {
+    const p = effectiveParent(c);
+    if (!childrenOf.has(p)) childrenOf.set(p, []);
+    childrenOf.get(p).push(c);
   }
-  return roots.map(buildNode);
+  function buildNode(code) {
+    return { ...code, childNodes: (childrenOf.get(code.id) || []).map(buildNode) };
+  }
+  return (childrenOf.get(null) || []).map(buildNode);
 }
 
 export function codesToCSV(codes, segmentCounts = {}) {

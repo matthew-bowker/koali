@@ -167,22 +167,39 @@ export class KoaliStorage {
     };
   }
 
-  async importSourceFile(file) {
+  /**
+   * A name for a new file in sources/ that can't overwrite anything already
+   * there: "Interview.docx", then "Interview (2).docx", … Compared without case,
+   * because most Mac and Windows disks treat "a.txt" and "A.txt" as one file.
+   * "manifest.json" is reserved: it is the project's list of sources.
+   */
+  async uniqueSourceName(name) {
     const sourcesDir = await this.ensureDir(this.dirHandle, 'sources');
-    const fileHandle = await sourcesDir.getFileHandle(file.name, { create: true });
+    const taken = new Set(['manifest.json']);
+    for await (const [existing] of sourcesDir) taken.add(existing.toLowerCase());
+    if (!taken.has(name.toLowerCase())) return name;
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    for (let i = 2; ; i++) {
+      const candidate = `${stem} (${i})${ext}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+
+  /** Copy an imported file into sources/ without overwriting anything. Returns the name it was stored under. */
+  async importSourceFile(file) {
+    const name = await this.uniqueSourceName(file.name);
+    const sourcesDir = await this.ensureDir(this.dirHandle, 'sources');
+    const fileHandle = await sourcesDir.getFileHandle(name, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(await file.arrayBuffer());
     await writable.close();
+    return name;
   }
 
-  async removeSourceFile(filename) {
-    try {
-      const sourcesDir = await this.dirHandle.getDirectoryHandle('sources');
-      await sourcesDir.removeEntry(filename);
-    } catch (e) {
-      console.warn('Could not remove source file:', filename, e);
-    }
-  }
+  // Original files are never deleted by Koali: removing a document from a project
+  // keeps its file, so Undo (and other coders' copies of the project) still work.
 
   // ── Autosave ──
 

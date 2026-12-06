@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Data safety (real app, real folder API)</title>
+<!-- Drives the real app in an iframe against an in-memory folder that behaves like a
+     Mac/Windows disk (names compared without case): imports files with clashing names,
+     deletes a document, undoes, and reopens the project from the folder.
+     (Headless Chrome's virtual clock stalls on real browser storage, so the folder and
+     the parse cache are in memory; everything else is the real app.) -->
+<pre id="result">RUNNING</pre>
+<iframe id="app" style="width:1200px;height:800px"></iframe>
+<script>
+(async () => {
+  const results = [];
+  const check = (name, ok, detail = '') => {
+    results.push({ name, ok: !!ok, detail });
+    document.getElementById('result').textContent = 'RUNNING\n' + results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n');
+  };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const step = (m) => { document.getElementById('result').textContent += `\n> ${m}`; };
+  const waitFor = async (cond, ms = 60000) => { for (let t = 0; t < ms && !(await cond()); t += 50) await sleep(50); return cond(); };
+  try {
+    // An in-memory folder implementing the File System Access calls Koali uses.
+    // Like most Mac and Windows disks, it treats "a.txt" and "A.TXT" as the same file.
+    function memFile(name) {
+      let data = new Uint8Array(0);
+      return {
+        kind: 'file', name,
+        async getFile() { return new File([data], name); },
+        async createWritable() {
+          const parts = [];
+          return {
+            async write(d) { parts.push(d instanceof Blob ? d : new Blob([d])); },
+            async close() { data = new Uint8Array(await new Blob(parts).arrayBuffer()); },
+            async abort() {},
+          };
+        },
+      };
+    }
+    function memDir(name) {
+      const entries = new Map(); // lower-case name -> { name, handle }
+      const notFound = () => new DOMException(`${name}: not found`, 'NotFoundError');
+      return {
+        kind: 'directory', name,
+        async getDirectoryHandle(n, { create } = {}) {
+          let e = entries.get(n.toLowerCase());
+          if (!e) { if (!create) throw notFound(); e = { name: n, handle: memDir(n) }; entries.set(n.toLowerCase(), e); }
+          if (e.handle.kind !== 'directory') throw new DOMException('not a folder', 'TypeMismatchError');
+          return e.handle;
+        },
+        async getFileHandle(n, { create } = {}) {
+          let e = entries.get(n.toLowerCase());
+          if (!e) { if (!create) throw notFound(); e = { name: n, handle: memFile(n) }; entries.set(n.toLowerCase(), e); }
+          if (e.handle.kind !== 'file') throw new DOMException('not a file', 'TypeMismatchError');
+          return e.handle;
+        },
+        async removeEntry(n) { if (!entries.delete(n.toLowerCase())) throw notFound(); },
+        async *entries() { for (const e of entries.values()) yield [e.name, e.handle]; },
+        [Symbol.asyncIterator]() { return this.entries(); },
+      };
+    }
+    const projectDir = memDir('project');
+    const fixtureDir = memDir('fixtures');
+    async function fixture(sub, name, content) {
+      const dir = await fixtureDir.getDirectoryHandle(sub, { create: true });
+      const h = await dir.getFileHandle(name, { create: true });
+      const w = await h.createWritable(); await w.write(content); await w.close();
+      return h;
+    }
+    const first = await fixture('one', 'notes.txt', 'First document');
+    const second = await fixture('two', 'notes.txt', 'Second document, same file name');
+    const third = await fixture('three', 'NOTES.TXT', 'Third, differs only in case');
+    const manifestLike = await fixture('four', 'manifest.json', '{"timeline":[{"speaker_name":"A","text":"hello","start_time":0,"end_time":1000}]}');
+
+    step('fixtures written');
+    const frame = document.getElementById('app');
+    const html = await (await fetch('../../app/index.html')).text();
+    step('app html fetched');
+    const loaded = new Promise(r => frame.addEventListener('load', r, { once: true }));
+    frame.srcdoc = html.replace(/<head[^>]*>/i, (m) => m + '<base href="../../app/">');
+    await loaded;
+    step('iframe loaded');
+    const w = frame.contentWindow;
+    await waitFor(() => w.__koali);
+    w.prompt = () => 'Safety test'; w.confirm = () => true; w.alert = (m) => check('no alerts', false, m);
+    w.showDirectoryPicker = async () => projectDir;
+    w.showOpenFilePicker = async () => [first, second, third, manifestLike];
+
+    step('app ready');
+    const nameInput = w.document.getElementById('input-user-name');
+    nameInput.value = 'Tester'; nameInput.dispatchEvent(new w.Event('change'));
+    w.document.getElementById('btn-create-project').click();
+    await waitFor(() => w.__koali.state.get('ui.view') === 'workspace');
+    step('workspace open');
+    const { state, storage } = w.__koali;
+    const cache = new Map();
+    storage.setCached = async (k, v) => { cache.set(k, v); };
+    storage.getCached = async (k) => cache.get(k);
+    storage.stopAutosave(); // the test saves explicitly, so reads never race a background save
+
+    // 1. Import four files whose names clash with each other and with the source list.
+    w.document.getElementById('btn-import').click();
+    await waitFor(() => (state.get('sources.manifest') || []).length === 4);
+    step('imported');
+    await storage.saveAll();
+    const sourcesDir = await projectDir.getDirectoryHandle('sources');
+    const onDisk = {};
+    for await (const [name, h] of sourcesDir) onDisk[name] = await (await h.getFile()).text();
+    const manifest = state.get('sources.manifest');
+    const stored = manifest.map(s => s.filename);
+    check('every import stored under its own name', new Set(stored.map(n => n.toLowerCase())).size === 4, JSON.stringify(stored));
+    check('titles keep the original file names', JSON.stringify(manifest.map(s => s.title)) === JSON.stringify(['notes.txt', 'notes.txt', 'NOTES.TXT', 'manifest.json']), JSON.stringify(manifest.map(s => s.title)));
+    check('first original intact', onDisk[stored[0]] === 'First document', JSON.stringify(onDisk));
+    check('second original intact', onDisk[stored[1]] === 'Second document, same file name', stored[1]);
+    check('case-only clash stored separately', onDisk[stored[2]] === 'Third, differs only in case', stored[2]);
+    const list = JSON.parse(onDisk['manifest.json'] || '{}');
+    check('the project’s source list was not overwritten', Array.isArray(list.sources) && list.sources.length === 4, (onDisk['manifest.json'] || '').slice(0, 80));
+
+    // 2. Delete the first document through the real context menu.
+    const item = w.document.querySelector(`.source-item[data-id="${manifest[0].id}"]`);
+    step(`source item found: ${!!item}`);
+    item.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    const del = w.document.querySelector('#context-menu [data-action="delete"]');
+    step(`delete menu item: ${!!del}; menu: ${w.document.getElementById('context-menu').innerHTML.replace(/\s+/g, ' ').slice(0, 120)}`);
+    del.click();
+    step(`after delete click: ${state.get('sources.manifest').length} sources`);
+    await waitFor(() => state.get('sources.manifest').length === 3, 5000);
+    await storage.saveAll();
+    let stillThere = false;
+    try { await sourcesDir.getFileHandle(stored[0]); stillThere = true; } catch {}
+    check('deleting a document keeps its original file', stillThere);
+
+    // 3. Undo with Ctrl+Z, let it save, and reopen the project from disk.
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    check('undo restores the document in the app', state.get('sources.manifest').length === 4);
+    check('undo keeps the current user', state.get('user')?.displayName === 'Tester', JSON.stringify(state.get('user')));
+    await storage.saveAll();
+    const reopened = await storage.openProject();
+    check('after reopening from disk the document is back', reopened.sources.manifest.some(s => s.id === manifest[0].id), JSON.stringify(reopened.sources.manifest.map(s => s.title)));
+    const file = await storage.readFile(`sources/${stored[0]}`);
+    check('and its file opens with the original contents', (await file.text()) === 'First document');
+
+  } catch (e) {
+    check('test crashed', false, e.stack || String(e));
+  }
+  const failed = results.filter(r => !r.ok);
+  document.getElementById('result').textContent = failed.length
+    ? `FAIL (${failed.length}/${results.length})\n` + failed.map(f => `- ${f.name}: ${f.detail}`).join('\n')
+    : `PASS (${results.length} checks)`;
+})();
+</script>

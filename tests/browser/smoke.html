@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Koali smoke test</title>
+<!-- Loads the built app and checks that it initialised without errors. An error
+     recorder is injected ahead of the app's own scripts, so start-up errors count.
+     Run with: npm run test:browser -->
+<pre id="result">RUNNING</pre>
+<iframe id="app" style="width:1200px;height:800px"></iframe>
+<script>
+  (async () => {
+    const frame = document.getElementById('app');
+    const html = await (await fetch('../../app/index.html')).text();
+    const recorder = '<base href="../../app/"><script>window.__startupErrors=[];'
+      + 'addEventListener("error",e=>__startupErrors.push(e.message||String(e)));'
+      + 'addEventListener("unhandledrejection",e=>__startupErrors.push(String(e.reason&&e.reason.stack||e.reason)));<\/script>';
+    frame.srcdoc = html.replace(/<head[^>]*>/i, (m) => m + recorder);
+    frame.addEventListener('load', () => {
+      setTimeout(() => {
+        const w = frame.contentWindow;
+        const errors = w.__startupErrors || ['error recorder missing'];
+        const checks = {
+          'bundle initialised (window.__koali)': !!(w.__koali && w.__koali.state && w.__koali.storage),
+          'home view visible': !!w.document.getElementById('home-view') && !w.document.getElementById('home-view').classList.contains('hidden'),
+          'pdf.js loaded': !!w.pdfjsLib,
+          'mammoth loaded': !!w.mammoth,
+          'no errors during start-up': errors.length === 0,
+        };
+        const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
+        document.getElementById('result').textContent =
+          (failed.length ? 'FAIL: ' + failed.join('; ') : 'PASS') + (errors.length ? '\nerrors: ' + errors.join(' | ') : '');
+      }, 1500);
+    }, { once: true });
+  })();
+</script>

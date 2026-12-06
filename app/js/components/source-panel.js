@@ -5,6 +5,7 @@ import { parseSRT } from '../parsers/srt.js';
 import { parseZoomJSON } from '../parsers/zoom-json.js';
 import { parseDOCX } from '../parsers/docx.js';
 import { parsePDF } from '../parsers/pdf.js';
+import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 const parserMap = {
   'text': parseText,
@@ -53,7 +54,7 @@ export function initSourcePanel(state, storage) {
     for (const group of groups) {
       const groupSources = filtered.filter(s => group.sourceIds.includes(s.id));
       if (groupSources.length === 0 && sourceSearchQuery) continue;
-      html += `<div class="source-group-header" data-group-id="${group.id}">
+      html += `<div class="source-group-header" data-group-id="${escapeAttr(group.id)}">
         <span>\u25BC ${escapeHtml(group.name)} (${groupSources.length})</span>
       </div>`;
       html += groupSources.map(s => renderSourceItem(s, activeId)).join('');
@@ -90,7 +91,7 @@ export function initSourcePanel(state, storage) {
   }
 
   function renderSourceItem(s, activeId) {
-    return `<div class="source-item ${s.id === activeId ? 'active' : ''}" data-id="${s.id}">
+    return `<div class="source-item ${s.id === activeId ? 'active' : ''}" data-id="${escapeAttr(s.id)}">
       <span class="source-icon">${getSourceIcon(s.type)}</span>
       <span class="source-name" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
     </div>`;
@@ -119,7 +120,7 @@ export function initSourcePanel(state, storage) {
       const date = note.modified ? new Date(note.modified).toLocaleDateString() : '';
       const author = note.createdBy || '';
       const meta = [date, author].filter(Boolean).join(' · ');
-      return `<div class="note-item" data-id="${note.id}">
+      return `<div class="note-item" data-id="${escapeAttr(note.id)}">
         <div>\u{1F4DD} ${escapeHtml(note.title)}</div>
         ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ''}
       </div>`;
@@ -201,15 +202,15 @@ export function initSourcePanel(state, storage) {
     // Use the parser's detected type (e.g., DOCX may detect as Teams transcript)
     const actualType = parsed.type || type;
 
-    // Create source entry
-    const entry = createSourceEntry(file.name, file.name, actualType, state.get('user.id'), {
+    // Copy the file into sources/ under a name that can't overwrite another document's file.
+    const storedName = await storage.importSourceFile(file);
+
+    // Create source entry (the title stays the file's own name)
+    const entry = createSourceEntry(storedName, file.name, actualType, state.get('user.id'), {
       size: file.size,
       pageCount: parsed.pageCount || parsed.pages?.length || null,
       speakers: parsed.speakers || [],
     });
-
-    // Copy file to sources/
-    await storage.importSourceFile(file);
 
     // Cache parsed content
     await storage.setCached(`parsed-${entry.id}`, parsed);
@@ -241,7 +242,7 @@ export function initSourcePanel(state, storage) {
       <div class="context-menu-item" data-action="rename">Rename</div>
       <div class="context-menu-item" data-action="metadata">Edit Metadata</div>
       <div class="context-menu-sep"></div>
-      ${groups.length > 0 ? groups.map(g => `<div class="context-menu-item" data-action="add-to-group" data-group-id="${g.id}">Add to "${escapeHtml(g.name)}"</div>`).join('') : ''}
+      ${groups.length > 0 ? groups.map(g => `<div class="context-menu-item" data-action="add-to-group" data-group-id="${escapeAttr(g.id)}">Add to "${escapeHtml(g.name)}"</div>`).join('') : ''}
       <div class="context-menu-item" data-action="new-group">Create Group...</div>
       <div class="context-menu-sep"></div>
       <div class="context-menu-item danger" data-action="delete">Delete</div>
@@ -278,7 +279,7 @@ export function initSourcePanel(state, storage) {
           groups.push({ id: crypto.randomUUID(), name, sourceIds: [sourceId] });
           state.set('sources.groups', groups);
         } else if (action === 'delete') {
-          if (confirm(`Delete "${source.title}"? This cannot be undone.`)) {
+          if (confirm(`Remove \u201C${source.title}\u201D from this project? Its coded segments are removed too. You can undo this with Ctrl+Z, and the original file stays in the project folder.`)) {
             state.pushUndo();
             const filtered = sources.filter(s => s.id !== sourceId);
             state.set('sources.manifest', filtered);
@@ -288,7 +289,8 @@ export function initSourcePanel(state, storage) {
             const codings = state.get('codings');
             delete codings[sourceId];
             state.set('codings', codings);
-            storage.removeSourceFile(source.filename).catch(() => {});
+            // The original file is deliberately kept (see KoaliStorage).
+
           }
         }
       }, { once: true });
@@ -355,10 +357,4 @@ export function initSourcePanel(state, storage) {
   // Initial render
   renderSources();
   renderNotes();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

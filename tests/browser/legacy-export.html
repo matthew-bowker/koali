@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Legacy → REFI-QDA conversion (end to end)</title>
+<pre id="result">RUNNING</pre>
+<script>
+  window.addEventListener('error', e => { document.getElementById('result').textContent = 'FAIL (uncaught) ' + e.message; });
+  window.addEventListener('unhandledrejection', e => { document.getElementById('result').textContent = 'FAIL (unhandled rejection) ' + (e.reason && e.reason.stack || e.reason); });
+</script>
+<script src="../../app/lib/pdf.min.js"></script>
+<!-- Loading the worker script on the page makes pdf.js run in the main thread,
+     which headless Chrome's virtual clock can drive. -->
+<script src="../../app/lib/pdf.worker.min.js"></script>
+<script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = '../../app/lib/pdf.worker.min.js';</script>
+<script src="../../app/lib/mammoth.browser.min.js"></script>
+<script src="build/legacy-export.entry.js"></script>

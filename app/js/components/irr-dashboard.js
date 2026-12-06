@@ -1,5 +1,6 @@
 import { cohensKappa, percentAgreement, disagreementReport } from '../utils/irr.js';
 import { downloadCSV } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initIRRDashboard(state) {
   const container = document.getElementById('irr-dashboard');
@@ -31,20 +32,20 @@ export function initIRRDashboard(state) {
           <div class="form-group" style="flex:1">
             <label>Coder 1</label>
             <select id="irr-coder1">
-              ${coders.map(c => `<option value="${c}">${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Coder 2</label>
             <select id="irr-coder2">
-              ${coders.map((c, i) => `<option value="${c}" ${i === 1 ? 'selected' : ''}>${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map((c, i) => `<option value="${escapeHtml(c)}" ${i === 1 ? 'selected' : ''}>${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Document</label>
             <select id="irr-source">
               <option value="">All documents</option>
-              ${sources.map(s => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('')}
+              ${sources.map(s => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.title)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:0;display:flex;align-items:flex-end;">
@@ -139,7 +140,7 @@ export function initIRRDashboard(state) {
           <tbody>
             ${perCode.map(r => `
               <tr>
-                <td><span class="code-color" style="background:${r.code.color};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
+                <td><span class="code-color" style="background:${safeColor(r.code.color)};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
                 <td>${r.kappa.toFixed(3)}</td>
                 <td>${(r.agreement * 100).toFixed(1)}%</td>
                 <td>${r.c1Count}</td>
@@ -225,10 +226,4 @@ export function initIRRDashboard(state) {
   });
 
   render();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

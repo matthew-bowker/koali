@@ -138,8 +138,16 @@ export class KoaliState {
     return JSON.parse(JSON.stringify(this._data));
   }
 
+  /**
+   * Restore project data from an undo/redo snapshot. The current user and UI
+   * state are kept (undo shouldn't change who you are or what's on screen), and
+   * every saved part of the project is marked changed so autosave writes the
+   * restored state; otherwise an undo would vanish on the next reload.
+   */
   restore(snapshot) {
-    this._data = snapshot;
+    this._data = { ...snapshot, user: this._data.user, ui: this._data.ui };
+    for (const key of ['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']) this._dirty.add(key);
+    for (const sourceId of Object.keys(this._data.codings || {})) this._dirty.add(`codings.${sourceId}`);
     this._notify('', this._data, null);
   }
 

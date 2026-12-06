@@ -1,7 +1,6 @@
-// Explorer module version — kept in sync with koali.js bundled version.
-// The app loads koali.js directly; this file exists for the ES module build path.
 import { countSegmentsByCode } from '../models/coding.js';
 import { createTheme } from '../models/theme.js';
+import { escapeHtml, safeColor } from '../utils/html-safety.js';
 
 export function initExplorer(state) {
   const codeListEl = document.getElementById('explorer-code-list');
@@ -55,8 +54,8 @@ export function initExplorer(state) {
         item.dataset.codeId = code.id;
       }
       item.innerHTML = `
-        <span class="code-color" style="background:${code.color || '#999'}"></span>
-        <span class="code-name">${code.name}</span>
+        <span class="code-color" style="background:${safeColor(code.color, '#999')}"></span>
+        <span class="code-name">${escapeHtml(code.name)}</span>
         <span class="code-count">${count}</span>
       `;
       item.addEventListener('click', () => {
@@ -81,12 +80,6 @@ export function initExplorer(state) {
     if (codes.length === 0) {
       codeListEl.innerHTML = '<div class="empty-state" style="padding:16px;font-size:13px;">No codes yet.</div>';
     }
-  }
-
-  function escapeHtml(str) {
-    const d = document.createElement('div');
-    d.textContent = str;
-    return d.innerHTML;
   }
 
   function getSegments() {
@@ -141,8 +134,8 @@ export function initExplorer(state) {
         </div>
         <div class="explorer-segment-text">${escapeHtml(seg.text || '')}</div>
         <div>
-          <span class="explorer-segment-code-chip" style="background:${code?.color || '#999'}20;color:${code?.color || '#999'};border:1px solid ${code?.color || '#999'}40;">
-            ${code?.name || 'Unknown'}
+          <span class="explorer-segment-code-chip" style="background:${safeColor(code?.color, '#999')}20;color:${safeColor(code?.color, '#999')};border:1px solid ${safeColor(code?.color, '#999')}40;">
+            ${escapeHtml(code?.name || 'Unknown')}
           </span>
         </div>
       `;
@@ -194,7 +187,7 @@ export function initExplorer(state) {
 
     const header = document.createElement('div');
     header.style.cssText = 'width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;';
-    header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${theme.color || '#999'};flex-shrink:0;"></span>
+    header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${safeColor(theme.color, '#999')};flex-shrink:0;"></span>
       <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
     zone.appendChild(header);
 
@@ -203,7 +196,7 @@ export function initExplorer(state) {
       if (!code) continue;
       const chip = document.createElement('span');
       chip.className = 'explorer-group-chip';
-      chip.innerHTML = `<span class="code-color" style="background:${code.color || '#999'};width:8px;height:8px;border-radius:2px;"></span>
+      chip.innerHTML = `<span class="code-color" style="background:${safeColor(code.color, '#999')};width:8px;height:8px;border-radius:2px;"></span>
         ${escapeHtml(code.name)}
         <span class="remove" title="Remove from theme">\u00D7</span>`;
       chip.querySelector('.remove').addEventListener('click', () => {

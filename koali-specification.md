@@ -319,10 +319,11 @@ Koali is a lightweight, browser-based qualitative data analysis (QDA) tool desig
 
 ### 4.4 Key Technical Decisions
 
-**1. No Build Step Required**
-- Application runs directly from HTML/JS/CSS files
-- Can be hosted on any static file server (GitHub Pages, local file://)
-- Single HTML file option for maximum portability
+**1. No Runtime Dependencies, One Bundled Script**
+- Source is ES modules in `app/js/`. `npm run build` uses esbuild, pinned as a dev-only dependency, to bundle them into a single plain script, `app/js/koali.js`. That file is committed.
+- The bundle is an IIFE with no runtime module loading, so the app still runs from any static host (GitHub Pages) or straight from `file://`.
+- Bundled npm libraries (currently `fflate`, used for .qdpx zips) ship inside `koali.js`. Older vendored libraries stay in `app/lib/`.
+- Tests: `npm test` runs Node tests of the pure modules, `npm run validate` checks REFI-QDA output against the XSDs in `spec/refi-qda/` using xmllint, and `npm run test:browser` runs the browser pages in headless Chrome in real time (`tools/run-browser-tests.mjs`).
 
 **2. Offline-First**
 - All functionality works without internet after initial load

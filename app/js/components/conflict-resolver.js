@@ -1,3 +1,5 @@
+import { htmlToPlainText, escapeHtml } from '../utils/html-safety.js';
+
 export function initConflictResolver(container, state, storage) {
   const conflicts = state.get('conflicts') || [];
   if (conflicts.length === 0) {
@@ -58,7 +60,7 @@ export function initConflictResolver(container, state, storage) {
             ${conflict.versions.map((v, i) => `
               <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
                 <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
-                "${escapeHtml(v.value)}" <span style="color:var(--text-muted);">(by ${v.by}, ${new Date(v.at).toLocaleString()})</span>
+                "${escapeHtml(v.value)}" <span style="color:var(--text-muted);">(by ${escapeHtml(v.by)}, ${new Date(v.at).toLocaleString()})</span>
               </label>
             `).join('')}
             <label style="display:block;padding:8px;">
@@ -76,7 +78,7 @@ export function initConflictResolver(container, state, storage) {
               <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
                 <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
                 ${v.action === 'deleted' ? 'Delete' : `Keep "${escapeHtml(v.value)}"`}
-                <span style="color:var(--text-muted);">(by ${v.by})</span>
+                <span style="color:var(--text-muted);">(by ${escapeHtml(v.by)})</span>
               </label>
             `).join('')}
           </div>
@@ -89,8 +91,8 @@ export function initConflictResolver(container, state, storage) {
             ${conflict.versions.map((v, i) => `
               <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
                 <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
-                Version by ${v.by} (${new Date(v.at).toLocaleString()})
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;max-height:100px;overflow:auto;">${v.content?.slice(0, 300) || ''}</div>
+                Version by ${escapeHtml(v.by)} (${new Date(v.at).toLocaleString()})
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;max-height:100px;overflow:auto;">${escapeHtml(htmlToPlainText(v.content || '').slice(0, 300))}</div>
               </label>
             `).join('')}
           </div>
@@ -156,10 +158,4 @@ export function initConflictResolver(container, state, storage) {
   }
 
   render();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

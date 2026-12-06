@@ -1,7 +1,8 @@
-import { createCode, addCodeToList, updateCode, deleteCode, moveCode, mergeCodes, codesToTree, codesToCSV } from '../models/codebook.js';
+import { createCode, addCodeToList, updateCode, deleteCode, moveCode, mergeCodes, codesToTree, codesToCSV, isSelfOrDescendant } from '../models/codebook.js';
 import { createSegment, removeSegment, countSegmentsByCode, remapCode } from '../models/coding.js';
 import { getThemesForCode } from '../models/theme.js';
 import { printCodebookPDF } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initCodePanel(state, storage) {
   const treeEl = document.getElementById('code-tree');
@@ -133,6 +134,10 @@ export function initCodePanel(state, storage) {
       e.preventDefault();
       row.classList.remove('drag-over');
       const draggedId = e.dataTransfer.getData('text/plain');
+      if (draggedId && isSelfOrDescendant(state.get('codebook.codes') || [], draggedId, node.id)) {
+        state.set('ui.status', 'A code can\u2019t be moved inside one of its own sub-codes', { trackDirty: false });
+        return;
+      }
       if (draggedId && draggedId !== node.id) {
         state.pushUndo();
         const codes = moveCode(state.get('codebook.codes'), draggedId, node.id);
@@ -242,8 +247,8 @@ export function initCodePanel(state, storage) {
     filtered = filtered.sort((a, b) => (usageCounts[b.id] || 0) - (usageCounts[a.id] || 0));
 
     quickList.innerHTML = filtered.slice(0, 15).map(c => `
-      <div class="quick-code-item" data-code-id="${c.id}">
-        <span class="code-color" style="background:${c.color}"></span>
+      <div class="quick-code-item" data-code-id="${escapeAttr(c.id)}">
+        <span class="code-color" style="background:${safeColor(c.color)}"></span>
         <span>${escapeHtml(c.name)}</span>
         <span style="font-size:10px;color:var(--text-muted);margin-left:auto;">${usageCounts[c.id] || 0}</span>
       </div>
@@ -448,10 +453,4 @@ export function initCodePanel(state, storage) {
   });
 
   renderTree();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

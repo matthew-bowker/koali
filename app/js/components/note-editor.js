@@ -1,4 +1,5 @@
 import { createNote, NOTE_TYPES } from '../models/note.js';
+import { sanitizeNoteHtml, escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initNoteEditor(state, storage) {
   // Listen for note events
@@ -55,7 +56,7 @@ export function initNoteEditor(state, storage) {
         <div class="form-group">
           <label>Linked Notes</label>
           <select id="note-linked-notes" multiple style="height:80px;">
-            ${allNotes.filter(m => m.id !== noteId).map(m => `<option value="${m.id}" ${(existing?.linkedNotes || []).includes(m.id) ? 'selected' : ''}>${escapeHtml(m.title)}</option>`).join('')}
+            ${allNotes.filter(m => m.id !== noteId).map(m => `<option value="${escapeAttr(m.id)}" ${(existing?.linkedNotes || []).includes(m.id) ? 'selected' : ''}>${escapeHtml(m.title)}</option>`).join('')}
           </select>
           <small style="color:var(--text-secondary);font-size:11px;">Ctrl/Cmd+click to select multiple</small>
         </div>
@@ -88,7 +89,7 @@ export function initNoteEditor(state, storage) {
         }
       });
       if (existing?.content) {
-        quill.root.innerHTML = existing.content;
+        quill.root.innerHTML = sanitizeNoteHtml(existing.content);
       }
     } else {
       // Fallback: plain textarea
@@ -102,10 +103,10 @@ export function initNoteEditor(state, storage) {
       const type = linkTypeEl.value;
       if (type === 'code') {
         linkTargetEl.innerHTML = '<option value="">Select code...</option>' +
-          codes.map(c => `<option value="${c.id}" ${existing?.linkedTo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+          codes.map(c => `<option value="${escapeAttr(c.id)}" ${existing?.linkedTo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
       } else if (type === 'source') {
         linkTargetEl.innerHTML = '<option value="">Select document...</option>' +
-          sources.map(s => `<option value="${s.id}" ${existing?.linkedTo?.id === s.id ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
+          sources.map(s => `<option value="${escapeAttr(s.id)}" ${existing?.linkedTo?.id === s.id ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
       } else if (type === 'segment') {
         // Show segments from the active source
         const activeSourceId = segmentContext?.sourceId || existing?.linkedTo?.sourceId || state.get('sources.activeSourceId');
@@ -115,7 +116,7 @@ export function initNoteEditor(state, storage) {
         linkTargetEl.innerHTML = '<option value="">Select segment...</option>' +
           segments.map(s => {
             const label = (s.text || '').slice(0, 60) + ((s.text || '').length > 60 ? '...' : '');
-            return `<option value="${s.id}" data-source-id="${activeSourceId}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+            return `<option value="${escapeAttr(s.id)}" data-source-id="${escapeAttr(activeSourceId)}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
           }).join('');
       } else {
         linkTargetEl.innerHTML = '<option value="">None</option>';
@@ -206,14 +207,4 @@ export function initNoteEditor(state, storage) {
       });
     }
   }
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
-}
-
-function escapeAttr(text) {
-  return (text || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }

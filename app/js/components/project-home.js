@@ -1,5 +1,6 @@
 import { createProject } from '../models/project.js';
 import { uuid } from '../utils/uuid.js';
+import { escapeHtml } from '../utils/html-safety.js';
 
 export function initProjectHome(state, storage) {
   const btnCreate = document.getElementById('btn-create-project');
@@ -128,10 +129,4 @@ export function initProjectHome(state, storage) {
     recentEl.innerHTML = `<h3>Recent Projects</h3>` +
       recent.map(r => `<div class="recent-item">${escapeHtml(r.name)}</div>`).join('');
   }
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
 }

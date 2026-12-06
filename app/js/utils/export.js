@@ -1,3 +1,4 @@
+import { safeColor } from './html-safety.js';
 export function notesToCSV(notes) {
   const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
   const active = (notes || []).filter(n => !n.deleted);
@@ -150,7 +151,7 @@ export function printCodebookPDF(codes, segmentCounts = {}) {
     return `
       <tr>
         <td style="padding-left:${indent + 8}px;">
-          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${code.color};margin-right:6px;vertical-align:middle;"></span>
+          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${safeColor(code.color)};margin-right:6px;vertical-align:middle;"></span>
           <strong>${esc(code.name)}</strong>
         </td>
         <td>${esc(parent)}</td>

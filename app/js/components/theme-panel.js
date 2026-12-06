@@ -1,4 +1,5 @@
 import { createTheme, updateTheme, deleteTheme, addCodesToTheme, removeCodesFromTheme, getThemeSegments, getThemesForCode } from '../models/theme.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initThemePanel(state, storage) {
   const container = document.getElementById('themes-panel');
@@ -38,16 +39,16 @@ export function initThemePanel(state, storage) {
               const code = codeMap[codeId];
               if (!code) return '';
               return `
-                <div class="theme-segment-group" style="border-left-color:${code.color}">
+                <div class="theme-segment-group" style="border-left-color:${safeColor(code.color)}">
                   <div class="theme-segment-group-header">
-                    <span class="code-color" style="background:${code.color}"></span>
+                    <span class="code-color" style="background:${safeColor(code.color)}"></span>
                     ${escapeHtml(code.name)} <span class="theme-segment-count">(${segs.length})</span>
                   </div>
                   ${segs.map(seg => {
                     const src = sourceMap[seg.sourceId];
                     const text = (seg.text || '').slice(0, 150) + ((seg.text || '').length > 150 ? '...' : '');
                     return `
-                      <div class="theme-segment-item" data-source-id="${seg.sourceId}" data-code-id="${seg.codeId}">
+                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}">
                         <div class="theme-segment-text">&ldquo;${escapeHtml(text)}&rdquo;</div>
                         <div class="theme-segment-meta">
                           ${seg.speaker ? `<span class="theme-segment-speaker">${escapeHtml(seg.speaker)}</span> &middot; ` : ''}
@@ -62,23 +63,23 @@ export function initThemePanel(state, storage) {
           }
 
           return `
-            <div class="theme-card${isExpanded ? ' expanded' : ''}" data-theme-id="${theme.id}">
+            <div class="theme-card${isExpanded ? ' expanded' : ''}" data-theme-id="${escapeAttr(theme.id)}">
               <div class="theme-card-header">
-                <span class="theme-color-swatch" style="background:${theme.color}"></span>
+                <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
                 <span class="theme-name">${escapeHtml(theme.name)}</span>
                 <span class="theme-stats">${themeCodes.length} codes &middot; ${segments.length} segments</span>
-                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${theme.id}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
+                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ''}
               <div class="theme-codes-list">
                 ${themeCodes.map(c => `
-                  <span class="theme-code-chip" data-code-id="${c.id}">
-                    <span class="code-color" style="background:${c.color}"></span>
+                  <span class="theme-code-chip" data-code-id="${escapeAttr(c.id)}">
+                    <span class="code-color" style="background:${safeColor(c.color)}"></span>
                     ${escapeHtml(c.name)}
-                    <span class="theme-code-remove" data-theme-id="${theme.id}" data-code-id="${c.id}" title="Remove from theme">&times;</span>
+                    <span class="theme-code-remove" data-theme-id="${escapeAttr(theme.id)}" data-code-id="${escapeAttr(c.id)}" title="Remove from theme">&times;</span>
                   </span>
                 `).join('')}
-                <button class="theme-add-code-btn btn btn-small" data-theme-id="${theme.id}">+ Add Code</button>
+                <button class="theme-add-code-btn btn btn-small" data-theme-id="${escapeAttr(theme.id)}">+ Add Code</button>
               </div>
               ${isExpanded ? `<div class="theme-segments">${segmentsHTML}</div>` : ''}
             </div>
@@ -202,8 +203,8 @@ export function initThemePanel(state, storage) {
           <div class="theme-code-selector" id="theme-code-selector">
             ${codes.map(c => `
               <label class="theme-code-option">
-                <input type="checkbox" value="${c.id}" ${selectedCodeIds.has(c.id) ? 'checked' : ''} />
-                <span class="code-color" style="background:${c.color}"></span>
+                <input type="checkbox" value="${escapeAttr(c.id)}" ${selectedCodeIds.has(c.id) ? 'checked' : ''} />
+                <span class="code-color" style="background:${safeColor(c.color)}"></span>
                 ${escapeHtml(c.name)}
               </label>
             `).join('')}
@@ -320,10 +321,4 @@ export function initThemePanel(state, storage) {
  */
 export function getThemeBadgesForCode(themes, codeId) {
   return getThemesForCode(themes || [], codeId);
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

@@ -1,4 +1,6 @@
 import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../utils/export.js';
+import { exportProjectQdpx, exportCodebookQdc } from './refi-export.js';
+import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initSettings(state, storage) {
   // Listen for settings modal
@@ -78,6 +80,16 @@ export function initSettings(state, storage) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn" id="settings-save-all">Save All Now</button>
           <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+        </div>
+
+        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">REFI-QDA (for NVivo, ATLAS.ti, MAXQDA, QualCoder and other QDA tools)</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-small" id="settings-export-qdpx">Export REFI-QDA Project (.qdpx)</button>
+          <button class="btn btn-small" id="settings-export-qdc">Export REFI-QDA Codebook (.qdc)</button>
+        </div>
+        <div style="margin-top:6px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px;">
+          <label><input type="checkbox" id="settings-qdpx-pdf-source" /> Export PDFs as PDF documents (default exports their text, which every tool can read)</label>
+          <label><input type="checkbox" id="settings-qdpx-crlf" /> Use Windows line endings in text files (for MAXQDA)</label>
         </div>
 
         <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">Exports (CSV)</h4>
@@ -164,6 +176,34 @@ export function initSettings(state, storage) {
       downloadCSV([header, ...rows].join('\n'), 'codebook.csv');
     });
 
+    // Both REFI buttons are disabled while either export runs, so a second click can't start another.
+    const refiButtons = ['settings-export-qdpx', 'settings-export-qdc'].map(id => document.getElementById(id));
+    async function runExport(button, busyLabel, task) {
+      const label = button.textContent;
+      refiButtons.forEach(b => { b.disabled = true; });
+      button.textContent = busyLabel;
+      try {
+        await task();
+      } catch (e) {
+        console.error('REFI-QDA export failed:', e);
+        state.set('ui.status', 'Export failed', { trackDirty: false });
+        alert(`Koali couldn\u2019t export this project. ${e.message || e}`);
+      } finally {
+        refiButtons.forEach(b => { if (b.isConnected) b.disabled = false; });
+        if (button.isConnected) button.textContent = label;
+      }
+    }
+
+    document.getElementById('settings-export-qdpx').addEventListener('click', (ev) => {
+      const pdfAsText = !document.getElementById('settings-qdpx-pdf-source').checked;
+      const crlf = document.getElementById('settings-qdpx-crlf').checked;
+      runExport(ev.currentTarget, 'Exporting\u2026', () => exportProjectQdpx(state, storage, { pdfAsText, crlf }));
+    });
+
+    document.getElementById('settings-export-qdc').addEventListener('click', (ev) => {
+      runExport(ev.currentTarget, 'Exporting\u2026', () => exportCodebookQdc(state));
+    });
+
     document.getElementById('settings-export-segments').addEventListener('click', () => {
       const codings = state.get('codings') || {};
       const sources = state.get('sources.manifest') || [];
@@ -192,19 +232,9 @@ function renderMembers(project) {
   return members.map(m =>
     `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px;">
       <span>${escapeHtml(m.userId)}</span>
-      <span style="color:var(--text-secondary);">(${m.role})</span>
+      <span style="color:var(--text-secondary);">(${escapeHtml(m.role)})</span>
     </div>`
   ).join('');
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
-}
-
-function escapeAttr(text) {
-  return (text || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
 function csvEscape(str) {

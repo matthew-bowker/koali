@@ -1,5 +1,6 @@
 import { executeQuery, createSavedQuery } from '../models/query.js';
 import { queryResultsToCSV, downloadCSV } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initQueryBuilder(state, storage) {
   const container = document.getElementById('query-builder');
@@ -18,7 +19,7 @@ export function initQueryBuilder(state, storage) {
           <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Quick: Select by Theme</label>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${themes.map(t => `
-              <button class="btn btn-small theme-select-btn" data-theme-id="${t.id}" style="border-left:3px solid ${t.color}">
+              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}">
                 ${escapeHtml(t.name)} (${t.codeIds.length})
               </button>
             `).join('')}
@@ -30,7 +31,7 @@ export function initQueryBuilder(state, storage) {
         <div class="form-group" style="flex:2">
           <label>Select Codes</label>
           <select id="query-codes" multiple size="6" style="width:100%">
-            ${codes.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}
+            ${codes.map(c => `<option value="${escapeAttr(c.id)}">${escapeHtml(c.name)}</option>`).join('')}
           </select>
           <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Hold Ctrl/Cmd to select multiple</div>
         </div>
@@ -52,7 +53,7 @@ export function initQueryBuilder(state, storage) {
           <label>Filter Documents</label>
           <select id="query-docs" multiple size="6">
             <option value="" selected>All documents</option>
-            ${sources.map(s => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('')}
+            ${sources.map(s => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.title)}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -69,9 +70,9 @@ export function initQueryBuilder(state, storage) {
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">
             ${savedQueries.map(sq => `
               <span style="display:inline-flex;align-items:center;gap:2px;">
-                <button class="btn btn-small saved-query-btn" data-query-id="${sq.id}">${escapeHtml(sq.name)}</button>
-                <button class="btn btn-small saved-query-rename" data-query-id="${sq.id}" title="Rename" style="padding:2px 4px;">&#9998;</button>
-                <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${sq.id}" title="Delete" style="padding:2px 4px;">&times;</button>
+                <button class="btn btn-small saved-query-btn" data-query-id="${escapeAttr(sq.id)}">${escapeHtml(sq.name)}</button>
+                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" style="padding:2px 4px;">&#9998;</button>
+                <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${escapeAttr(sq.id)}" title="Delete" style="padding:2px 4px;">&times;</button>
               </span>
             `).join('')}
           </div>
@@ -190,7 +191,7 @@ export function initQueryBuilder(state, storage) {
             const src = sourceMap[r.sourceId];
             return `<tr>
               <td>${escapeHtml(src?.title || r.sourceId)}</td>
-              <td><span class="code-color" style="background:${r.code?.color || '#999'};display:inline-block;width:8px;height:8px;border-radius:50;"></span> ${escapeHtml(r.code?.name || '')}</td>
+              <td><span class="code-color" style="background:${safeColor(r.code?.color, '#999')};display:inline-block;width:8px;height:8px;border-radius:50;"></span> ${escapeHtml(r.code?.name || '')}</td>
               <td>${escapeHtml(r.segment.speaker || '')}</td>
               <td>${escapeHtml(r.segment.text?.slice(0, 200) || '')}</td>
             </tr>`;
@@ -224,10 +225,4 @@ export function initQueryBuilder(state, storage) {
   });
 
   render();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

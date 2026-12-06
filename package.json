@@ -1,0 +1,21 @@
+{
+  "name": "koali",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Lightweight browser-based qualitative analysis. Bundled to a single file that runs from file:// or any static host.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild app/js/app.js --bundle --format=iife --target=chrome100 --charset=utf8 --legal-comments=inline --outfile=app/js/koali.js",
+    "watch": "npm run build -- --watch",
+    "test": "node --test tests/",
+    "validate": "node tools/validate-refi.mjs",
+    "test:browser": "esbuild tests/browser/*.entry.js --bundle --format=iife --outdir=tests/browser/build --log-level=warning && node --experimental-websocket tools/run-browser-tests.mjs"
+  },
+  "devDependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "fflate": "0.8.3"
+  }
+}

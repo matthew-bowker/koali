@@ -1041,3 +1041,13 @@ th { font-weight: 600; color: var(--text-secondary); font-size: 12px; text-trans
   color: var(--text-muted);
   margin-bottom: 8px;
 }
+
+/* ── REFI-QDA export report ── */
+.refi-report p { margin-bottom: 10px; }
+.refi-report h4 { margin: 16px 0 6px; font-size: 14px; color: var(--text); }
+.refi-report-headline { font-size: 15px; font-weight: 600; color: var(--text); }
+.refi-report-list, .refi-report-notes { margin: 0 0 8px; padding-left: 18px; font-size: 13px; }
+.refi-report-list { max-height: 180px; overflow-y: auto; }
+.refi-report-list li, .refi-report-notes li { margin-bottom: 6px; }
+.refi-report-doc { display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.refi-report-footnote { margin-top: 14px; font-size: 12px; color: var(--text-muted); }

@@ -1,4 +1,6 @@
 import { detectSourceType, isTranscriptType } from '../models/source.js';
+import { safeColor, htmlToPlainText, escapeHtml, escapeAttr } from '../utils/html-safety.js';
+import { sanitizeHtmlForDisplay } from '../text/canonical.js';
 import { parseText } from '../parsers/text.js';
 import { parseVTT } from '../parsers/vtt.js';
 import { parseSRT } from '../parsers/srt.js';
@@ -12,6 +14,9 @@ const parserMap = {
   'transcript-srt': parseSRT,
   'transcript-zoom-json': parseZoomJSON,
   'docx': parseDOCX,
+  // parseDOCX detects Teams transcripts and returns this type, so the
+  // stored source type must map back to the same parser.
+  'transcript-teams-docx': parseDOCX,
   'pdf': parsePDF,
 };
 
@@ -50,14 +55,14 @@ export function initDocumentViewer(state, storage) {
         const file = await storage.readFile(`sources/${source.filename}`);
         const parser = parserMap[source.type];
         if (!parser) {
-          viewer.innerHTML = `<div class="empty-state">Unsupported file type: ${source.type}</div>`;
+          viewer.innerHTML = `<div class="empty-state">Unsupported file type: ${escapeHtml(source.type)}</div>`;
           return;
         }
         parsed = await parser(file);
         await storage.setCached(`parsed-${sourceId}`, parsed);
       } catch (e) {
         console.error('Failed to load document:', e);
-        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${e.message}</div>`;
+        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message)}</div>`;
         return;
       }
     }
@@ -123,7 +128,8 @@ export function initDocumentViewer(state, storage) {
   function renderHTML(container, parsed) {
     const div = document.createElement('div');
     div.className = 'doc-html-content';
-    div.innerHTML = parsed.html;
+    // Same text, safe markup: links, handlers and active elements are neutralised.
+    div.innerHTML = sanitizeHtmlForDisplay(parsed.html);
     container.appendChild(div);
   }
 
@@ -324,7 +330,7 @@ export function initDocumentViewer(state, storage) {
 
         const mark = document.createElement('mark');
         mark.className = 'code-highlight';
-        mark.style.backgroundColor = hexToRGBA(code.color || '#FFD700', 0.3);
+        mark.style.backgroundColor = hexToRGBA(safeColor(code.color, '#FFD700'), 0.3);
         mark.dataset.segmentId = segment.id;
         mark.dataset.codeId = segment.codeId;
         mark.title = code.name;
@@ -335,7 +341,7 @@ export function initDocumentViewer(state, storage) {
         if (segment.noteId) {
           // Find the first mark in the DOM (mark itself if surroundContents worked,
           // otherwise the first clone from highlightRange's multi-node fallback)
-          const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${segment.id}"]`);
+          const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${escapeAttr(segment.id)}"]`);
           if (domMark) {
             const noteTag = document.createElement('span');
             noteTag.className = 'highlight-tag highlight-note-tag';
@@ -439,10 +445,10 @@ export function initDocumentViewer(state, storage) {
     const hasNote = !!segment.noteId;
     popover.innerHTML = `
       <div class="segment-popover-header">
-        <span class="code-color" style="background:${code.color}"></span>
-        <strong>${code.name}</strong>
+        <span class="code-color" style="background:${safeColor(code.color)}"></span>
+        <strong>${escapeHtml(code.name)}</strong>
       </div>
-      <div class="segment-popover-text">${(segment.text || '').slice(0, 80)}${(segment.text || '').length > 80 ? '...' : ''}</div>
+      <div class="segment-popover-text">${escapeHtml((segment.text || '').slice(0, 80))}${(segment.text || '').length > 80 ? '...' : ''}</div>
       <div class="segment-popover-actions">
         <button class="btn btn-small segment-note-btn">${hasNote ? 'View Note' : 'Add Note'}</button>
         <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
@@ -496,9 +502,7 @@ export function initDocumentViewer(state, storage) {
     noteTooltipEl.className = 'note-tooltip';
 
     // Strip HTML tags for plain text preview
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = note.content || '';
-    const plainContent = tempDiv.textContent || tempDiv.innerText || '';
+    const plainContent = htmlToPlainText(note.content || '');
     const preview = plainContent.slice(0, 200) + (plainContent.length > 200 ? '...' : '');
 
     noteTooltipEl.innerHTML =
@@ -519,12 +523,6 @@ export function initDocumentViewer(state, storage) {
       noteTooltipEl.remove();
       noteTooltipEl = null;
     }
-  }
-
-  function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
   }
 
   // ── Search ──
