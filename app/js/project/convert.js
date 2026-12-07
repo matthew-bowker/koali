@@ -32,7 +32,11 @@ export class ConversionStopped extends Error {
   constructor(reason, message) { super(message); this.reason = reason; }
 }
 
-/** Fresh claims by people converting this project right now. */
+/**
+ * Claims by people converting this project. `fresh`: made in the last 10
+ * minutes (either way: a teammate's clock may be ahead). `done`: that
+ * conversion finished, so nobody else should start one.
+ */
 export async function readClaims(root, { now = Date.now() } = {}) {
   const out = [];
   for (const [name, h] of await list(await getDir(root, 'koali/converting'))) {
@@ -40,7 +44,7 @@ export async function readClaims(root, { now = Date.now() } = {}) {
     try {
       const c = JSON.parse(await (await h.getFile()).text());
       const age = now - Date.parse(c.at);
-      out.push({ ...c, fresh: age >= 0 && age < CLAIM_FRESH_MS });
+      out.push({ ...c, done: c.done === true, fresh: Math.abs(age) < CLAIM_FRESH_MS });
     } catch { /* half-synced claim */ }
   }
   return out.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.device).localeCompare(String(b.device)));
@@ -57,16 +61,24 @@ export async function prepareConversion(root, { storage, user, onProgress = () =
     throw new ConversionStopped('unreadable', `${unreadable.length === 1 ? 'One of this project\u2019s files' : `${unreadable.length} of this project\u2019s files`} couldn\u2019t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
   }
   const data = parseLegacy(files);
+  if (data.torn.length) {
+    throw new ConversionStopped('torn', `${data.torn.length === 1 ? `This project\u2019s file ${data.torn[0]} is` : `${data.torn.length} of this project\u2019s files are`} incomplete or damaged, so Koali can\u2019t update it safely. If the project is in OneDrive, Dropbox or Google Drive, ${data.torn.length === 1 ? 'it' : 'they'} may still be downloading; try again in a moment. Nothing was changed.`);
+  }
   const conversion = await convertLegacyProject(legacyStateView(data, user), storage, onProgress, { pdfAsText: true, includeDocx: false });
+  // A document that's there but can't be read right now (still downloading) must not become an empty one.
+  const busyDocs = conversion.missingDocs.filter(d => d.problem === 'unreadable');
+  if (busyDocs.length) {
+    throw new ConversionStopped('unreadable', `${busyDocs.length === 1 ? `\u201C${busyDocs[0].title}\u201D` : `${busyDocs.length} documents`} couldn\u2019t be read just now. If the project is in OneDrive, Dropbox or Google Drive, ${busyDocs.length === 1 ? 'it' : 'they'} may still be downloading; try again in a moment. Nothing was changed.`);
+  }
 
   const docs = [];
   const segments = [];
-  const missing = new Set(conversion.missingDocs.map(d => d.title));
   for (const src of conversion.input.sources) {
     const text = typeof src.text === 'string' ? src.text : '';
     const render = typeof src.text === 'string' ? src.render || null : null;
     docs.push({
       entry: {
+        ...(typeof src.text === 'string' ? {} : { textMissing: true }),
         id: src.id, title: src.title || src.originalName || 'Untitled document', type: src.type || 'text',
         textFile: `${src.id}.txt`, renderFile: render ? `${src.id}.render.json` : null,
         originalFile: src.filename || null, originalName: src.originalName || src.title || null,
@@ -113,22 +125,37 @@ export async function prepareConversion(root, { storage, user, onProgress = () =
     placed: segments.length - unplaced,
     check: t.ambiguous || 0,
     unplaced,
-    missingDocs: [...missing],
+    missingDocs: conversion.missingDocs.map(d => ({ title: d.title, problem: d.problem })),
+    missingNotes: data.missingNotes,
     codes: data.codebook.codes.filter(c => c && !c.deleted).length,
     notes: shape.notes.length,
   };
   return { projectId: data.project.projectId || null, created: data.project.created || null, paths, files, docs, shape, summary, conversion };
 }
 
+const ALREADY = 'Someone else has already updated this project. Close it and open it again in a minute (once your cloud app has caught up).';
+
+/** Has this project been converted already (by anyone whose files have arrived)? */
+async function alreadyConverted(root) {
+  if (await readPath(root, 'koali/format.json').catch(() => 'unreadable')) return true;
+  return (await readClaims(root)).some(c => c.done);
+}
+
 /** Claim the conversion; resolves if this device may go ahead. */
 async function claim(root, { device, user, wait }) {
+  if (await alreadyConverted(root)) throw new ConversionStopped('done', ALREADY);
+  // Someone already converting stops us, whatever their clock says.
+  const earlier = (await readClaims(root)).find(c => c.fresh && !c.done && c.device !== device);
+  if (earlier) throw new ConversionStopped('claimed', `${earlier.name || 'Someone else'} is updating this project right now. Wait for them to finish, then open it again.`);
   const now = new Date().toISOString();
   await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: now }));
   await wait();
-  const claims = (await readClaims(root)).filter(c => c.fresh);
-  const first = claims[0];
-  if (first && first.device !== device) {
+  const claims = await readClaims(root);
+  const done = claims.find(c => c.done);
+  const first = claims.filter(c => c.fresh && !c.done)[0];
+  if (done || (first && first.device !== device)) {
     await removePath(root, `koali/converting/${device}.json`);
+    if (done) throw new ConversionStopped('done', ALREADY);
     throw new ConversionStopped('claimed', `${first.name || 'Someone else'} is updating this project right now. Wait for them to finish, then open it again.`);
   }
 }
@@ -149,12 +176,18 @@ async function verify(root, prepared, written) {
   const b = await readPath(root, `koali/baseline/${written.format.baseline.name}`);
   const parsed = b && parseBaseline(b.text);
   if (!parsed?.ok) throw new ConversionStopped('verify', 'The updated project couldn\u2019t be read back, so the old project was left as it was.');
+  // Every entity and field, exactly as meant, with nothing set aside as invalid.
+  const meant = JSON.parse(written.baselineText).entities;
+  if (b.text !== written.baselineText || parsed.dropped || Object.keys(parsed.baseline.entities).length !== Object.keys(meant).length
+    || Object.keys(meant).some(k => JSON.stringify(parsed.baseline.entities[k]) !== JSON.stringify(meant[k]))) {
+    throw new ConversionStopped('verify', 'Some of the project didn\u2019t save correctly, so the old project was left as it was.');
+  }
   const texts = new Map();
   for (const d of prepared.docs) {
     const r = await readPath(root, `sources/${d.entry.textFile}`);
     if (!r || r.text !== d.text) throw new ConversionStopped('verify', `The text of \u201C${d.entry.title}\u201D didn\u2019t save correctly, so the old project was left as it was.`);
     const entry = written.entries.find(e => e.id === d.entry.id);
-    if (entry.textSha !== await sha256(r.text)) throw new ConversionStopped('verify', 'A document\u2019s text didn\u2019t check out, so the old project was left as it was.');
+    if (!d.entry.textMissing && entry.textSha !== await sha256(r.text)) throw new ConversionStopped('verify', 'A document\u2019s text didn\u2019t check out, so the old project was left as it was.');
     texts.set(d.entry.id, r.text);
   }
   const store = createStore();
@@ -165,6 +198,7 @@ async function verify(root, prepared, written) {
   for (const seg of got) {
     if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped('verify', 'A coded passage didn\u2019t land on the same words after updating, so the old project was left as it was.');
   }
+  if (v.pending.skipped) throw new ConversionStopped('verify', 'Part of the updated project couldn\u2019t be shown, so the old project was left as it was.');
   if (v.sources.manifest.length !== prepared.docs.length) throw new ConversionStopped('verify', 'Not every document made it into the updated project, so the old project was left as it was.');
 }
 
@@ -177,8 +211,9 @@ async function unchangedSince(root, prepared) {
   return now.every(p => same(files[p], prepared.files[p]));
 }
 
-async function removeLegacy(root, paths) {
-  const order = ['koali.json', ...paths.filter(p => p !== 'koali.json')];
+async function removeAll(root, paths) {
+  // koali.json first, so an old Koali can't open a half-removed project.
+  const order = [...paths.filter(p => p === 'koali.json'), ...paths.filter(p => p !== 'koali.json')];
   for (const p of order) await removePath(root, p);
   for (const dir of ['coding', 'notes', 'queries', '.koali']) {
     const d = await getDir(root, dir);
@@ -195,30 +230,39 @@ export async function commitConversion(root, prepared, { device, user, wait = ()
   const projectId = prepared.projectId || uuid();
   onProgress('Checking nobody else is updating this project\u2026');
   await claim(root, { device, user, wait });
+  let committed = false;
   try {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const zipName = `legacy-backup/${stamp}.zip`;
     onProgress('Backing up the old files\u2026');
     await backup(root, prepared.files, zipName);
     onProgress('Saving the updated project\u2026');
+    // Each conversion writes its own baseline file, so two that raced (cloud lag
+    // beat the claim) never overwrite each other's; their contents merge.
     const written = await writeProjectFolder(root, {
       projectId, created: prepared.created, docs: prepared.docs, shape: prepared.shape,
-      baselineName: 'conversion.json', skipOriginals: true, writeFormat: false,
+      baselineName: `conversion-${device}.json`, skipOriginals: true, writeFormat: false,
     });
     onProgress('Checking the updated project\u2026');
     await verify(root, prepared, written);
     if (!(await unchangedSince(root, prepared))) {
       throw new ConversionStopped('changed', 'Someone saved changes to this project while it was being updated, so it wasn\u2019t finished. Ask everyone to close the project, then try again.');
     }
+    if (await alreadyConverted(root)) throw new ConversionStopped('done', ALREADY);
     await writePath(root, 'koali/migrated.json', JSON.stringify({
       from: 'koali-json', at: new Date().toISOString(), by: user?.id || null, backup: zipName,
       files: prepared.paths, summary: prepared.summary,
     }, null, 2));
+    if (await readPath(root, 'koali/format.json').catch(() => 'unreadable')) throw new ConversionStopped('done', ALREADY);
     await writePath(root, 'koali/format.json', written.formatText); // the commit point
-    await removeLegacy(root, prepared.paths);
-    return { format: written.format, backup: zipName, report: written.report };
+    committed = true;
+    // Tell anyone about to start that it's done (kept, unlike a claim).
+    await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: new Date().toISOString(), done: true }));
+    // Remove the old files, keeping (in a "-late" backup) any an old tab saved since the check.
+    const { late } = await tidyLeftovers(root);
+    return { format: written.format, backup: zipName, report: written.report, late };
   } finally {
-    await removePath(root, `koali/converting/${device}.json`);
+    if (!committed) await removePath(root, `koali/converting/${device}.json`);
   }
 }
 
@@ -240,25 +284,37 @@ export async function tidyLeftovers(root) {
     const zip = await readPath(root, info.backup);
     backupFiles = unzipSync(new Uint8Array(await zip.file.arrayBuffer()));
   } catch { /* backup unreadable: treat everything as late */ }
-  const { files } = await readFiles(root, paths);
+  const { files, unreadable } = await readFiles(root, paths);
   const late = {};
   for (const p of paths) if (files[p] && !same(files[p], backupFiles[p])) late[p] = files[p];
   if (Object.keys(late).length) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    await writePath(root, `legacy-backup/${stamp}-late.zip`, zipSync(late, { level: 6 }));
+    const zipName = `legacy-backup/${stamp}-late.zip`;
+    await writePath(root, zipName, zipSync(late, { level: 6 }));
+    // Only delete them once the zip has been read back.
+    const back = await readPath(root, zipName).catch(() => null);
+    const unzipped = back ? unzipSync(new Uint8Array(await back.file.arrayBuffer())) : {};
+    if (Object.keys(late).some(p => !same(unzipped[p], late[p]))) return { late: 0 };
   }
-  await removeLegacy(root, paths);
+  // A file that can't be read right now (still downloading) is left for next time.
+  await removeAll(root, paths.filter(p => !unreadable.includes(p)));
   return { late: Object.keys(late).length };
 }
 
-/** Rebuild a document's text from its original file, if that gives back exactly the text its coding was made on. */
+/**
+ * Rebuild a document's text from its original file, if that gives back exactly
+ * the text its coding was made on. A document whose original was missing when
+ * the project was updated has nothing to check against: any text from its
+ * original is accepted (its passages stay under Needs checking).
+ */
 export async function repairText(root, source, { buildFromOriginal }) {
-  if (!source.originalFile || !source.textSha) return false;
+  if (!source.originalFile || (!source.textSha && !source.textMissing)) return false;
   const dir = await getDir(root, 'sources');
   const r = dir ? await readText(dir, source.originalFile).catch(() => null) : null;
   if (!r) return false;
   const text = await buildFromOriginal(r.file, source.type);
-  if (typeof text !== 'string' || (await sha256(text)) !== source.textSha) return false;
+  if (typeof text !== 'string' || (source.textSha && (await sha256(text)) !== source.textSha)) return false;
+  if (!source.textSha && !text.length) return false;
   await writePath(root, `sources/${source.textFile}`, text);
   return true;
 }

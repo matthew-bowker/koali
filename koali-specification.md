@@ -347,10 +347,11 @@ MyResearchProject/
 │   └── <id>.original.<ext>       # the file as imported
 ├── koali/
 │   ├── format.json               # marks the folder; lists required files; written last
-│   ├── baseline/<name>.json      # imported or converted project (immutable)
+│   ├── baseline/<name>.json      # imported or converted project (immutable; one per converting device)
 │   ├── coders/<device>/head.json # this device's changes (only it writes them)
 │   ├── coders/<device>/sealed-n.json  # older, immutable parts of that journal
 │   ├── presence/<device>.json    # who has the project open
+│   ├── converting/<device>.json  # a claim while updating from version 1; kept, marked done, afterwards
 │   └── migrated.json             # projects updated from version 1
 ├── project.qde                   # REFI-QDA snapshot (lead's explicit save/export)
 └── legacy-backup/<time>.zip      # version-1 files, kept byte for byte after updating
@@ -716,7 +717,7 @@ See `spec/refi-qda/NOTES.md` ("Working together") for the full rules. In short:
 - **Journals, not shared files.** Every change goes through an operation (`sync/ops.js`) that writes fields, with a hybrid logical clock, into this device's journal. Nobody ever writes another device's file, so cloud sync can't make two people overwrite each other.
 - **Merge.** Per field, the highest clock wins; creation data, the lowest creation clock. Merging is order-independent, so any delivery order (late, reordered, duplicated, conflicted copies) converges.
 - **Projection.** The merged data is turned into the state shapes the UI reads, with independent coding and "Show coding from" applied as views.
-- **Safety nets.** Torn or newer-format files are ignored or make the project read-only; a device whose id is copied to another machine forks; a second tab is read-only; your own journal is mirrored in the browser and offered back if the folder loses it.
+- **Safety nets.** Torn or newer-format files are ignored or make the project read-only; values of the wrong type are set aside; a device whose id is copied to another machine forks; a second tab is read-only (with a banner, and dialogs that keep what you typed); your own journal is mirrored in the browser and offered back if the folder loses it.
 
 ## 8. Security & Privacy
 

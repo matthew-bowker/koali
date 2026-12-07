@@ -71,10 +71,22 @@ state.subscribe('ui.sync', (sync) => {
   else if (sync.readOnly) { colour = 'var(--danger)'; title = 'Read-only: saved by a newer version of Koali. Reload to update.'; }
   else if (sync.error) { colour = 'var(--danger)'; title = `Couldn\u2019t save (${sync.error}); trying again`; }
   else if (sync.dirty) { colour = 'var(--warning, #E9C46A)'; title = 'Saving\u2026'; }
-  if (!sync.readOnly && (sync.unreadable || sync.missingTexts?.length)) title += ' \u00B7 some files are still syncing to this computer';
+  if (!sync.readOnly && (sync.unreadable || sync.torn || sync.missingTexts?.length)) title += ' \u00B7 some files are still syncing to this computer';
   if (sync.lastPoll) title += ` \u00B7 checked for changes at ${new Date(sync.lastPoll).toLocaleTimeString()}`;
   dot.style.color = colour;
   dot.title = title;
+  // Things you need to know about, not just hover to find.
+  const banner = document.getElementById('sync-banner');
+  if (banner) {
+    let msg = '', danger = false;
+    if (sync.readOnly === 'other-tab') msg = 'This project is open in another tab or window on this computer. This one is read-only: changes made here aren\u2019t saved.';
+    else if (sync.readOnly) { msg = 'Someone saved this project with a newer version of Koali, so it\u2019s read-only here. Reload the page to update Koali.'; danger = true; }
+    else if (sync.saveFailures >= 2) { msg = `Koali can\u2019t save to the project folder (${sync.error}). It keeps trying; check the folder is still there and your cloud app is running before you close this tab.`; danger = true; }
+    else if (sync.pollFailures >= 3) msg = 'Koali can\u2019t check the project folder for teammates\u2019 changes. It keeps trying; check the folder is still there.';
+    banner.textContent = msg;
+    banner.classList.toggle('hidden', !msg);
+    banner.classList.toggle('danger', danger);
+  }
 });
 
 // ── Project Name ──
@@ -98,6 +110,7 @@ state.subscribe('ui.modal', (modal) => {
   } else {
     overlay.classList.add('hidden');
     document.getElementById('modal-content').innerHTML = '';
+    if (state.get('ui.modalLocked')) state.set('ui.modalLocked', false, { trackDirty: false }); // a closed dialog holds nothing locked
   }
 });
 
@@ -171,6 +184,11 @@ function initResizers() {
 // ── Keyboard Shortcuts ──
 /** Typing in a box or an editor: shortcuts mustn't act (and Ctrl+Z is the box's own undo). */
 const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+// Number keys and "/" act on text selected right now in the open document.
+const liveSelection = () => {
+  const sel = window.getSelection?.();
+  return !!sel && !sel.isCollapsed && !!document.getElementById('document-viewer')?.contains(sel.anchorNode);
+};
 
 function showHistoryResult(r, verb) {
   if (!r) return;
@@ -209,7 +227,7 @@ function initKeyboardShortcuts() {
     // Number keys 1-9 — apply code when text selected
     if (e.key >= '1' && e.key <= '9' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const sel = state.get('ui.selectedText');
-      if (sel) {
+      if (sel && liveSelection()) {
         const codes = state.get('codebook.codes') || [];
         const rootCodes = codes.filter(c => !c.parentId && !c.deleted);
         const idx = parseInt(e.key) - 1;
@@ -221,7 +239,7 @@ function initKeyboardShortcuts() {
     }
 
     // / — quick code search
-    if (e.key === '/' && state.get('ui.selectedText') && !isMod) {
+    if (e.key === '/' && state.get('ui.selectedText') && liveSelection() && !isMod) {
       e.preventDefault();
       const input = document.getElementById('quick-code-search');
       if (input) input.focus();

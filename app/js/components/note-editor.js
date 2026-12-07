@@ -1,5 +1,5 @@
 import { NOTE_TYPES } from '../models/note.js';
-import { ops } from '../project/active.js';
+import { ops, readOnlyStop } from '../project/active.js';
 import { sanitizeNoteHtml, escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initNoteEditor(state, storage) {
@@ -118,7 +118,10 @@ export function initNoteEditor(state, storage) {
         const codings = activeSourceId ? state.get(`codings.${activeSourceId}`) : null;
         const segments = codings?.segments || [];
         const preselectedId = segmentContext?.segmentId || existing?.linkedTo?.id;
+        // The linked passage may not be in this view (filtered out, or couldn't be placed): keep it as an option.
+        const hiddenLink = existing?.linkedTo?.type === 'segment' && existing.linkedTo.id === preselectedId && !segments.some(s => s.id === preselectedId);
         linkTargetEl.innerHTML = '<option value="">Select segment...</option>' +
+          (hiddenLink ? `<option value="${escapeAttr(preselectedId)}" data-source-id="${escapeAttr(existing.linkedTo.sourceId || '')}" selected>(the linked passage, not shown in this view)</option>` : '') +
           segments.map(s => {
             const label = (s.text || '').slice(0, 60) + ((s.text || '').length > 60 ? '...' : '');
             return `<option value="${escapeAttr(s.id)}" data-source-id="${escapeAttr(activeSourceId)}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
@@ -127,7 +130,10 @@ export function initNoteEditor(state, storage) {
         linkTargetEl.innerHTML = '<option value="">None</option>';
       }
     }
-    linkTypeEl.addEventListener('change', updateLinkTargets);
+    // The link is saved only if you changed it, so a link this view can't list is never dropped.
+    let linkTouched = false;
+    linkTypeEl.addEventListener('change', () => { linkTouched = true; updateLinkTargets(); });
+    linkTargetEl.addEventListener('change', () => { linkTouched = true; });
     updateLinkTargets();
 
     // Close
@@ -137,6 +143,7 @@ export function initNoteEditor(state, storage) {
 
     // Save
     document.getElementById('note-save').addEventListener('click', () => {
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const title = document.getElementById('note-title').value.trim() || 'Untitled Note';
       const type = document.getElementById('note-type').value;
       const tags = document.getElementById('note-tags').value.split(',').map(t => t.trim()).filter(Boolean);
@@ -162,7 +169,7 @@ export function initNoteEditor(state, storage) {
         if (title !== existing.title) changes.title = title;
         if (type !== existing.type) changes.type = type;
         if (content !== original.content) changes.content = content;
-        if (!sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
+        if (linkTouched && !sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
         if (!sameJSON([...tags].sort(), [...(existing.tags || [])].sort())) changes.tags = tags;
         if (!sameJSON([...linkedNotes].sort(), [...(existing.linkedNotes || [])].sort())) changes.linkedNotes = linkedNotes;
         if (Object.keys(changes).length) ops().updateNote(noteId, changes);
@@ -177,6 +184,7 @@ export function initNoteEditor(state, storage) {
     // Delete
     if (existing) {
       document.getElementById('note-delete').addEventListener('click', () => {
+        if (readOnlyStop()) return;
         if (!confirm('Delete this note? You can undo this with Ctrl+Z.')) return;
         ops().deleteNote(noteId);
         close();

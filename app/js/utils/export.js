@@ -1,4 +1,5 @@
 import { safeColor } from './html-safety.js';
+import { csvEscape } from './csv.js';
 export function notesToCSV(notes, nameOf = (id) => id) {
   const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
   const active = (notes || []).filter(n => !n.deleted);
@@ -204,11 +205,3 @@ function esc(str) {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function csvEscape(str) {
-  if (!str) return '';
-  str = String(str);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
-}

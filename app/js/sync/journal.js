@@ -51,8 +51,29 @@ export function createJournal({ projectId, device, user, writer }) {
     markClean() { dirty = false; },
     markDirty() { dirty = true; },
 
-    /** After the current head was written as sealed-<n>.json: start an empty head. */
-    sealed_(n) { sealed = n; entities = {}; dirty = true; },
+    /** A copy of the current fields, to seal (anything written after this stays in the head). */
+    snapshot() { return JSON.parse(JSON.stringify(entities)); },
+
+    /**
+     * After `snapshot` was written as sealed-<n>.json: drop from the head what
+     * that part now holds, keeping anything written meanwhile.
+     */
+    sealed_(n, snapshot) {
+      sealed = n;
+      const next = {};
+      for (const [key, fields] of Object.entries(entities)) {
+        const old = snapshot?.[key] || {};
+        const keep = {};
+        for (const [name, t] of Object.entries(fields)) {
+          if (name === '_i' || name === '_ic') continue;
+          if (!old[name] || old[name][1] !== t[1]) keep[name] = t;
+        }
+        if (fields._ic && old._ic !== fields._ic) { keep._i = fields._i; keep._ic = fields._ic; }
+        if (Object.keys(keep).length) next[key] = keep;
+      }
+      entities = next;
+      dirty = true;
+    },
 
     /** Move to a new device id (another session was found writing this device's head). */
     fork(newDevice, newWriter) { device = newDevice; writer = newWriter; seq = 0; sealed = 0; dirty = true; },

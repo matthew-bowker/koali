@@ -9,6 +9,7 @@
 import { createStore } from './store.js';
 import { createClock } from './hlc.js';
 import { createJournal } from './journal.js';
+import { validField, validCreation } from './schema.js';
 
 const clone = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
 
@@ -39,6 +40,12 @@ export function createEngine({ projectId, device, user, writer, now = () => Date
      */
     write(changes, meta = {}) {
       if (readOnly) return null;
+      // Teammates drop values of the wrong type when they read this journal,
+      // so refuse them here, before anything is written.
+      for (const c of changes) {
+        const ok = c.create ? validCreation(c.key, c.create) : validField(c.field, c.value);
+        if (!ok) throw new TypeError(`Koali tried to save an invalid value for ${c.key} ${c.create ? '(new)' : c.field}`);
+      }
       const record = { label: meta.label || '', changes: [], created: [] };
       for (const c of changes) {
         if (c.create) {

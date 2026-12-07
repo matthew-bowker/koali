@@ -3,6 +3,7 @@ import { downloadCSV } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 import { coderName } from '../utils/coders.js';
 import { active } from '../project/active.js';
+import { csvEscape } from '../utils/csv.js';
 
 const UNIT = 50; // characters per unit of comparison
 
@@ -195,8 +196,8 @@ export function initIRRDashboard(state) {
       const lines = [];
       lines.push('=== IRR Full Report ===');
       lines.push(`Generated,${new Date().toISOString()}`);
-      lines.push(`Coder 1,"${coderName(state, coder1).replace(/"/g, '""')}"`);
-      lines.push(`Coder 2,"${coderName(state, coder2).replace(/"/g, '""')}"`);
+      lines.push(`Coder 1,${csvEscape(coderName(state, coder1))}`);
+      lines.push(`Coder 2,${csvEscape(coderName(state, coder2))}`);
       lines.push('');
       lines.push('=== Overall ===');
       lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
@@ -207,14 +208,14 @@ export function initIRRDashboard(state) {
       lines.push('=== Per-Code ===');
       lines.push('Code,Kappa,Agreement,Coder 1 Segments,Coder 2 Segments');
       for (const r of perCode) {
-        lines.push(`"${r.code.name}",${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
+        lines.push(`${csvEscape(r.code.name)},${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
       }
       lines.push('');
       lines.push('=== Disagreements ===');
       lines.push('Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied');
       for (const d of disagreements) {
         const w = where(d.offsetStart);
-        lines.push(`"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
+        lines.push(`${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
       }
       downloadCSV(lines.join('\n'), 'irr-full-report.csv');
     });
@@ -225,7 +226,7 @@ export function initIRRDashboard(state) {
         const header = 'Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied';
         const rows = disagreements.map(d => {
           const w = where(d.offsetStart);
-          return `"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
+          return `${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
         });
         downloadCSV([header, ...rows].join('\n'), 'irr-disagreements.csv');
       });

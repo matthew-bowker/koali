@@ -154,7 +154,7 @@ async function run() {
   const files = await paths(root);
   check('old data files removed', !files.some(p => /^(koali\.json|codebook\.json|themes\.json|sources\/manifest\.json|coding\/|notes\/)/.test(p)), files.join(','));
   check('originals kept', docs.every(d => files.includes(`sources/${d.file.name}`)));
-  check('new format written', files.includes('koali/format.json') && files.includes('koali/baseline/conversion.json') && files.includes('koali/migrated.json'));
+  check('new format written', files.includes('koali/format.json') && files.some(f => /^koali\/baseline\/conversion-.+\.json$/.test(f)) && files.includes('koali/migrated.json'));
   check('you are the lead', state.get('project.lead') === g(900), JSON.stringify({ lead: state.get('project.lead'), user: state.get('user').id, name: w.name.slice(0, 80) }));
 
   // Every highlight covers exactly the words that were coded.

@@ -84,7 +84,7 @@
     }
     _notify(changedPath, newValue, oldValue) {
       for (const [subPath, callbacks] of this._subscribers) {
-        if (changedPath.startsWith(subPath) || subPath.startsWith(changedPath)) {
+        if (changedPath === subPath || changedPath.startsWith(subPath + ".") || subPath.startsWith(changedPath + ".")) {
           for (const cb of callbacks) {
             try {
               cb(this.get(subPath), oldValue, changedPath);
@@ -344,6 +344,12 @@
     if (!active.session) throw new Error("No project is open.");
     return active.session.ops;
   };
+  function readOnlyStop() {
+    const reason = active.session?.readOnly;
+    if (!reason) return false;
+    alert(reason === "other-tab" ? "This tab is read-only: the project is open in another tab or window on this computer. Copy anything you typed here, then make the change in the other tab." : "This project is read-only here: someone saved it with a newer version of Koali. Copy anything you typed, then reload the page to update Koali.");
+    return true;
+  }
 
   // app/js/utils/uuid.js
   function uuid() {
@@ -794,15 +800,15 @@
         buf = nbuf;
       }
     };
-    var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+    var final = st.f || 0, pos2 = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
     var tbts = sl * 8;
     do {
       if (!lm) {
-        final = bits(dat, pos, 1);
-        var type = bits(dat, pos + 1, 3);
-        pos += 3;
+        final = bits(dat, pos2, 1);
+        var type = bits(dat, pos2 + 1, 3);
+        pos2 += 3;
         if (!type) {
-          var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+          var s = shft(pos2) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
           if (t > sl) {
             if (noSt)
               err(0);
@@ -811,36 +817,36 @@
           if (resize)
             cbuf(bt + l);
           buf.set(dat.subarray(s, t), bt);
-          st.b = bt += l, st.p = pos = t * 8, st.f = final;
+          st.b = bt += l, st.p = pos2 = t * 8, st.f = final;
           continue;
         } else if (type == 1)
           lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
         else if (type == 2) {
-          var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
-          var tl = hLit + bits(dat, pos + 5, 31) + 1;
-          pos += 14;
+          var hLit = bits(dat, pos2, 31) + 257, hcLen = bits(dat, pos2 + 10, 15) + 4;
+          var tl = hLit + bits(dat, pos2 + 5, 31) + 1;
+          pos2 += 14;
           var ldt = new u8(tl);
           var clt = new u8(19);
           for (var i2 = 0; i2 < hcLen; ++i2) {
-            clt[clim[i2]] = bits(dat, pos + i2 * 3, 7);
+            clt[clim[i2]] = bits(dat, pos2 + i2 * 3, 7);
           }
-          pos += hcLen * 3;
+          pos2 += hcLen * 3;
           var clb = max(clt), clbmsk = (1 << clb) - 1;
           var clm = hMap(clt, clb, 1);
           for (var i2 = 0; i2 < tl; ) {
-            var r = clm[bits(dat, pos, clbmsk)];
-            pos += r & 15;
+            var r = clm[bits(dat, pos2, clbmsk)];
+            pos2 += r & 15;
             var s = r >> 4;
             if (s < 16) {
               ldt[i2++] = s;
             } else {
               var c = 0, n = 0;
               if (s == 16)
-                n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i2 - 1];
+                n = 3 + bits(dat, pos2, 3), pos2 += 2, c = ldt[i2 - 1];
               else if (s == 17)
-                n = 3 + bits(dat, pos, 7), pos += 3;
+                n = 3 + bits(dat, pos2, 7), pos2 += 3;
               else if (s == 18)
-                n = 11 + bits(dat, pos, 127), pos += 7;
+                n = 11 + bits(dat, pos2, 127), pos2 += 7;
               while (n--)
                 ldt[i2++] = c;
             }
@@ -852,7 +858,7 @@
           dm = hMap(dt, dbt, 1);
         } else
           err(1);
-        if (pos > tbts) {
+        if (pos2 > tbts) {
           if (noSt)
             err(0);
           break;
@@ -861,11 +867,11 @@
       if (resize)
         cbuf(bt + 131072);
       var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
-      var lpos = pos;
-      for (; ; lpos = pos) {
-        var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
-        pos += c & 15;
-        if (pos > tbts) {
+      var lpos = pos2;
+      for (; ; lpos = pos2) {
+        var c = lm[bits16(dat, pos2) & lms], sym = c >> 4;
+        pos2 += c & 15;
+        if (pos2 > tbts) {
           if (noSt)
             err(0);
           break;
@@ -875,25 +881,25 @@
         if (sym < 256)
           buf[bt++] = sym;
         else if (sym == 256) {
-          lpos = pos, lm = null;
+          lpos = pos2, lm = null;
           break;
         } else {
           var add = sym - 254;
           if (sym > 264) {
             var i2 = sym - 257, b = fleb[i2];
-            add = bits(dat, pos, (1 << b) - 1) + fl[i2];
-            pos += b;
+            add = bits(dat, pos2, (1 << b) - 1) + fl[i2];
+            pos2 += b;
           }
-          var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
+          var d = dm[bits16(dat, pos2) & dms], dsym = d >> 4;
           if (!d)
             err(3);
-          pos += d & 15;
+          pos2 += d & 15;
           var dt = fd[dsym];
           if (dsym > 3) {
             var b = fdeb[dsym];
-            dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
+            dt += bits16(dat, pos2) & (1 << b) - 1, pos2 += b;
           }
-          if (pos > tbts) {
+          if (pos2 > tbts) {
             if (noSt)
               err(0);
             break;
@@ -1041,9 +1047,9 @@
       l += cf[i2] * cl[i2];
     return l;
   };
-  var wfblk = function(out, pos, dat) {
+  var wfblk = function(out, pos2, dat) {
     var s = dat.length;
-    var o = shft(pos + 2);
+    var o = shft(pos2 + 2);
     out[o] = s & 255;
     out[o + 1] = s >> 8;
     out[o + 2] = out[o] ^ 255;
@@ -1123,9 +1129,9 @@
     var o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7e3)) + post);
     var w = o.subarray(pre, o.length - post);
     var lst = st.l;
-    var pos = (st.r || 0) & 7;
+    var pos2 = (st.r || 0) & 7;
     if (lvl) {
-      if (pos)
+      if (pos2)
         w[0] = st.r >> 3;
       var opt = deo[lvl - 1];
       var n = opt >> 13, c = opt & 8191;
@@ -1146,7 +1152,7 @@
         if (wi <= i2) {
           var rem = s - i2;
           if ((lc_1 > 7e3 || li > 24576) && (rem > 423 || !lst)) {
-            pos = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i2 - bs, pos);
+            pos2 = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i2 - bs, pos2);
             li = lc_1 = eb = 0, bs = i2;
             for (var j = 0; j < 286; ++j)
               lf[j] = 0;
@@ -1200,24 +1206,24 @@
         syms[li++] = dat[i2];
         ++lf[dat[i2]];
       }
-      pos = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i2 - bs, pos);
+      pos2 = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i2 - bs, pos2);
       if (!lst) {
-        st.r = pos & 7 | w[pos / 8 | 0] << 3;
-        pos -= 7;
+        st.r = pos2 & 7 | w[pos2 / 8 | 0] << 3;
+        pos2 -= 7;
         st.h = head, st.p = prev, st.i = i2, st.w = wi;
       }
     } else {
       for (var i2 = st.w || 0; i2 < s + lst; i2 += 65535) {
         var e = i2 + 65535;
         if (e >= s) {
-          w[pos / 8 | 0] = lst;
+          w[pos2 / 8 | 0] = lst;
           e = s;
         }
-        pos = wfblk(w, pos + 1, dat.subarray(i2, e));
+        pos2 = wfblk(w, pos2 + 1, dat.subarray(i2, e));
       }
       st.i = s;
     }
-    return slc(o, 0, pre + shft(pos) + post);
+    return slc(o, 0, pre + shft(pos2) + post);
   };
   var crct = /* @__PURE__ */ (function() {
     var t = new Int32Array(256);
@@ -1321,17 +1327,17 @@
         r += String.fromCharCode((c & 15) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63);
     }
   };
-  function strToU8(str2, latin1) {
+  function strToU8(str3, latin1) {
     if (latin1) {
-      var ar_1 = new u8(str2.length);
-      for (var i2 = 0; i2 < str2.length; ++i2)
-        ar_1[i2] = str2.charCodeAt(i2);
+      var ar_1 = new u8(str3.length);
+      for (var i2 = 0; i2 < str3.length; ++i2)
+        ar_1[i2] = str3.charCodeAt(i2);
       return ar_1;
     }
     if (te)
-      return te.encode(str2);
-    var l = str2.length;
-    var ar = new u8(str2.length + (str2.length >> 1));
+      return te.encode(str3);
+    var l = str3.length;
+    var ar = new u8(str3.length + (str3.length >> 1));
     var ai = 0;
     var w = function(v) {
       ar[ai++] = v;
@@ -1342,13 +1348,13 @@
         n.set(ar);
         ar = n;
       }
-      var c = str2.charCodeAt(i2);
+      var c = str3.charCodeAt(i2);
       if (c < 128 || latin1)
         w(c);
       else if (c < 2048)
         w(192 | c >> 6), w(128 | c & 63);
       else if (c > 55295 && c < 57344)
-        c = 65536 + (c & 1023 << 10) | str2.charCodeAt(++i2) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
+        c = 65536 + (c & 1023 << 10) | str3.charCodeAt(++i2) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
       else
         w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
     }
@@ -2194,28 +2200,28 @@
   function buildTranscript(cues) {
     const lines = [];
     const renderCues = [];
-    let pos = 0;
+    let pos2 = 0;
     for (const cue of cues || []) {
       const time = `[${formatCueTime(cue.startTime)}] `;
       const speakerName = cue.speaker ? replaceIllegalChars(String(cue.speaker).replace(/[\r\n]/g, " ").replace(/:/g, "∶")) : "";
       const body = replaceIllegalChars(String(cue.text ?? "").replace(/[\r\n]/g, " "));
       const speaker = speakerName ? `${speakerName}: ` : SPEAKER_LABEL.test(body) ? NO_SPEAKER_MARK : "";
       const line = time + speaker + body;
-      if (lines.length) pos += 1;
+      if (lines.length) pos2 += 1;
       renderCues.push({
-        start: pos,
+        start: pos2,
         // line start
-        speakerStart: pos + time.length,
+        speakerStart: pos2 + time.length,
         // == textStart when no speaker
-        textStart: pos + time.length + speaker.length,
-        end: pos + line.length,
+        textStart: pos2 + time.length + speaker.length,
+        end: pos2 + line.length,
         // line end (exclusive, before "\n")
         startMs: parseTimestampMs(cue.startTime),
         endMs: parseTimestampMs(cue.endTime),
         speaker: speakerName || null
       });
       lines.push(line);
-      pos += line.length;
+      pos2 += line.length;
     }
     return {
       text: lines.join("\n"),
@@ -2226,7 +2232,7 @@
     const lines = text.split("\n");
     if (lines.filter(Boolean).length < 2) return null;
     const cues = [];
-    let pos = 0;
+    let pos2 = 0;
     for (const line of lines) {
       if (line && !TRANSCRIPT_LINE.test(line)) return null;
       if (line) {
@@ -2236,29 +2242,29 @@
         const sp = unattributed ? null : rest.match(SPEAKER_LABEL);
         const labelLen = unattributed ? NO_SPEAKER_MARK.length : sp ? sp[0].length : 0;
         cues.push({
-          start: pos,
-          speakerStart: pos + timeLen,
-          textStart: pos + timeLen + labelLen,
-          end: pos + line.length,
+          start: pos2,
+          speakerStart: pos2 + timeLen,
+          textStart: pos2 + timeLen + labelLen,
+          end: pos2 + line.length,
           startMs: parseTimestampMs(line.slice(1, timeLen - 2)),
           endMs: null,
           speaker: sp ? sp[1] : null
         });
       }
-      pos += line.length + 1;
+      pos2 += line.length + 1;
     }
     return { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues };
   }
   function buildPdf(pages) {
     const parts = [];
     const renderPages2 = [];
-    let pos = 0;
+    let pos2 = 0;
     for (const page of pages || []) {
       const body = replaceIllegalChars(String(page.text ?? "").replace(/\r\n?/g, "\n"));
-      if (parts.length) pos += 2;
-      renderPages2.push({ pageNum: page.pageNum, start: pos, end: pos + body.length });
+      if (parts.length) pos2 += 2;
+      renderPages2.push({ pageNum: page.pageNum, start: pos2, end: pos2 + body.length });
       parts.push(body);
-      pos += body.length;
+      pos2 += body.length;
     }
     return {
       text: parts.join("\n\n"),
@@ -2396,6 +2402,15 @@
     };
   }
 
+  // app/js/utils/csv.js
+  function csvEscape(value) {
+    if (value == null || value === "") return "";
+    let s = String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    if (/[",\n\r]/.test(s) || s.startsWith("'")) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
   // app/js/models/codebook.js
   var DEFAULT_COLORS = [
     "#E63946",
@@ -2466,13 +2481,6 @@
       return [c.id, csvEscape(c.name), csvEscape(parent), csvEscape(c.description), c.color, c.created, c.createdBy, count].join(",");
     });
     return [header, ...rows].join("\n");
-  }
-  function csvEscape(str2) {
-    if (!str2) return "";
-    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
-      return '"' + str2.replace(/"/g, '""') + '"';
-    }
-    return str2;
   }
 
   // app/js/models/theme.js
@@ -3497,12 +3505,12 @@
         tally.otherLinks++;
         continue;
       }
-      const link = (from, to) => {
+      const link2 = (from, to) => {
         const n = noteById.get(from);
         if (n && !n.linkedNotes.includes(to)) n.linkedNotes.push(to);
       };
-      link(a, b);
-      if (l.direction !== "OneWay") link(b, a);
+      link2(a, b);
+      if (l.direction !== "OneWay") link2(b, a);
     }
     const themes = [];
     const themeIds = idRegistry("theme");
@@ -3728,17 +3736,17 @@
       const cues = Array.isArray(parsed.cues) ? parsed.cues.filter(Boolean) : [];
       const built2 = buildTranscript(cues);
       const pieces = [];
-      let pos = 0, oldText = "";
+      let pos2 = 0, oldText = "";
       cues.forEach((cue, i2) => {
         const time = str(cue.startTime), speaker = str(cue.speaker), text = str(cue.text);
         const nc = built2.render.cues[i2];
         const newTimeLen = nc.speakerStart - nc.start - 3;
         const newSpeakerLen = nc.textStart - nc.speakerStart - (cue.speaker ? 2 : 0);
         pieces.push({
-          oldStart: pos,
-          oldSpeakerStart: pos + time.length,
-          oldTextStart: pos + time.length + speaker.length,
-          oldEnd: pos + time.length + speaker.length + text.length,
+          oldStart: pos2,
+          oldSpeakerStart: pos2 + time.length,
+          oldTextStart: pos2 + time.length + speaker.length,
+          oldEnd: pos2 + time.length + speaker.length + text.length,
           newLine: nc.start,
           newTimeLen,
           newSpeakerStart: nc.speakerStart,
@@ -3747,7 +3755,7 @@
           newEnd: nc.end
         });
         oldText += time + speaker + text;
-        pos += time.length + speaker.length + text.length;
+        pos2 += time.length + speaker.length + text.length;
       });
       const map = (o, isEnd) => {
         const p = findPiece(pieces, o, isEnd);
@@ -3765,22 +3773,22 @@
       const pages = parsed.pages.filter(Boolean);
       const built2 = buildPdf(pages);
       const pieces = [];
-      let pos = 0, oldText = "";
+      let pos2 = 0, oldText = "";
       pages.forEach((page, i2) => {
         const label = `Page ${str(page.pageNum)}`, text = str(page.text);
         const np = built2.render.pages[i2];
         const prev = i2 > 0 ? built2.render.pages[i2 - 1].end : np.start;
         pieces.push({
-          oldStart: pos,
-          oldTextStart: pos + label.length,
-          oldEnd: pos + label.length + text.length,
+          oldStart: pos2,
+          oldTextStart: pos2 + label.length,
+          oldEnd: pos2 + label.length + text.length,
           newStart: np.start,
           newPrevEnd: prev,
           newEnd: np.end,
           nl: normalizeNewlines(text).mapOffset
         });
         oldText += label + text;
-        pos += label.length + text.length;
+        pos2 += label.length + text.length;
       });
       const map = (o, isEnd) => {
         const p = findPiece(pieces, o, isEnd);
@@ -4636,15 +4644,15 @@ ${serializeElement(root)}
     const active2 = (notes || []).filter((n) => !n.deleted);
     const rows = active2.map((n) => [
       n.id,
-      csvEscape2(n.title || ""),
-      csvEscape2(n.type || ""),
-      csvEscape2((n.tags || []).join("; ")),
-      csvEscape2(n.linkedTo?.type || ""),
-      csvEscape2(n.linkedTo?.id || ""),
-      csvEscape2(n.content || ""),
-      csvEscape2(nameOf(n.createdBy) || ""),
+      csvEscape(n.title || ""),
+      csvEscape(n.type || ""),
+      csvEscape((n.tags || []).join("; ")),
+      csvEscape(n.linkedTo?.type || ""),
+      csvEscape(n.linkedTo?.id || ""),
+      csvEscape(n.content || ""),
+      csvEscape(nameOf(n.createdBy) || ""),
       n.created || "",
-      csvEscape2(nameOf(n.modifiedBy) || ""),
+      csvEscape(nameOf(n.modifiedBy) || ""),
       n.modified || ""
     ].join(","));
     return [header, ...rows].join("\n");
@@ -4666,15 +4674,15 @@ ${serializeElement(root)}
       const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
       return [
         t.id,
-        csvEscape2(t.name || ""),
-        csvEscape2(t.description || ""),
+        csvEscape(t.name || ""),
+        csvEscape(t.description || ""),
         t.color || "",
         (t.codeIds || []).length,
         segCount,
-        csvEscape2(codeNames.join("; ")),
-        csvEscape2(nameOf(t.createdBy) || ""),
+        csvEscape(codeNames.join("; ")),
+        csvEscape(nameOf(t.createdBy) || ""),
         t.created || "",
-        csvEscape2(nameOf(t.modifiedBy) || ""),
+        csvEscape(nameOf(t.modifiedBy) || ""),
         t.modified || ""
       ].join(",");
     });
@@ -4696,13 +4704,13 @@ ${serializeElement(root)}
         const location = seg.start?.page ? `Page ${seg.start.page}` : seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` : `Offset ${seg.start?.offset || 0}`;
         rows.push([
           seg.id,
-          csvEscape2(docName),
-          csvEscape2(location),
-          csvEscape2(seg.speaker || ""),
-          csvEscape2(seg.text || ""),
-          csvEscape2(code?.name || ""),
+          csvEscape(docName),
+          csvEscape(location),
+          csvEscape(seg.speaker || ""),
+          csvEscape(seg.text || ""),
+          csvEscape(code?.name || ""),
           code?.color || "",
-          csvEscape2(nameOf(seg.createdBy) || ""),
+          csvEscape(nameOf(seg.createdBy) || ""),
           seg.created || ""
         ].join(","));
       }
@@ -4719,12 +4727,12 @@ ${serializeElement(root)}
       const location = r.segment.start?.page ? `Page ${r.segment.start.page}` : r.segment.start?.cueIndex != null ? `Cue ${r.segment.start.cueIndex}` : `Offset ${r.segment.start?.offset || 0}`;
       return [
         r.segment.id,
-        csvEscape2(docName),
-        csvEscape2(location),
-        csvEscape2(r.segment.speaker || ""),
-        csvEscape2(r.segment.text),
-        csvEscape2(r.code?.name || ""),
-        csvEscape2(nameOf(r.segment.createdBy) || ""),
+        csvEscape(docName),
+        csvEscape(location),
+        csvEscape(r.segment.speaker || ""),
+        csvEscape(r.segment.text),
+        csvEscape(r.code?.name || ""),
+        csvEscape(nameOf(r.segment.createdBy) || ""),
         r.segment.created
       ].join(",");
     });
@@ -4807,17 +4815,9 @@ ${serializeElement(root)}
     win.document.close();
     win.print();
   }
-  function esc(str2) {
-    if (!str2) return "";
-    return str2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-  function csvEscape2(str2) {
-    if (!str2) return "";
-    str2 = String(str2);
-    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
-      return '"' + str2.replace(/"/g, '""') + '"';
-    }
-    return str2;
+  function esc(str3) {
+    if (!str3) return "";
+    return str3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
   // app/js/version.js
@@ -5347,7 +5347,48 @@ ${serializeElement(root)}
     return i2 > 0 ? { kind: key.slice(0, i2), id: key.slice(i2 + 1) } : { kind: null, id: null };
   }
   var isObj2 = (v) => v != null && typeof v === "object" && !Array.isArray(v);
-  var isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && typeof t[1] === "string";
+  var HLC_RE = /^\d{13}:\d{4}:./;
+  var isHlc = (h) => typeof h === "string" && HLC_RE.test(h);
+  var isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && isHlc(t[1]) && (t[2] == null || typeof t[2] === "string");
+  var str2 = (v) => typeof v === "string";
+  var bool = (v) => typeof v === "boolean";
+  var num = (v) => typeof v === "number" && Number.isFinite(v);
+  var FIELD_TYPES = {
+    name: str2,
+    title: str2,
+    description: str2,
+    color: str2,
+    type: str2,
+    content: str2,
+    deleted: bool,
+    checked: bool,
+    independentCoding: bool,
+    parentId: str2,
+    mergedInto: str2,
+    lead: str2,
+    noteId: str2,
+    sameAs: str2,
+    order: num,
+    settings: isObj2,
+    def: isObj2,
+    linkedTo: (v) => isObj2(v) && str2(v.type) && (v.id == null || str2(v.id))
+  };
+  var PREFIX_TYPES = { "m.": bool, "t.": bool, "l.": bool, "a.": (v) => str2(v) || num(v) || bool(v) };
+  var pos = (p) => p == null || isObj2(p) && num(p.offset);
+  var CREATION_TYPES = {
+    seg: (i2) => str2(i2.sourceId) && str2(i2.codeId) && (i2.unplaced === true || pos(i2.start) && pos(i2.end)) && (i2.legacyText == null || str2(i2.legacyText)),
+    source: (i2) => str2(i2.textFile) && (i2.originalName == null || str2(i2.originalName))
+  };
+  function validCreation(key, i2) {
+    if (!isObj2(i2)) return false;
+    const check = CREATION_TYPES[splitKey(key).kind];
+    return !check || check(i2);
+  }
+  function validField(name, value) {
+    if (value == null) return true;
+    const check = FIELD_TYPES[name] || PREFIX_TYPES[name.slice(0, 2)];
+    return !check || check(value);
+  }
   function cleanEntities(entities) {
     const out = {};
     let dropped = 0;
@@ -5361,16 +5402,16 @@ ${serializeElement(root)}
       const clean = {};
       for (const [name, t] of Object.entries(fields)) {
         if (name === "_i") {
-          if (isObj2(t)) clean._i = t;
+          if (isObj2(t) && (CREATION_TYPES[kind] || isObj2)(t)) clean._i = t;
           else dropped++;
           continue;
         }
         if (name === "_ic") {
-          if (typeof t === "string") clean._ic = t;
+          if (isHlc(t)) clean._ic = t;
           else dropped++;
           continue;
         }
-        if (isFieldTuple(t)) clean[name] = t;
+        if (isFieldTuple(t) && validField(name, t[0])) clean[name] = t;
         else dropped++;
       }
       if (clean._i && !clean._ic) {
@@ -5511,21 +5552,25 @@ ${serializeElement(root)}
   // app/js/sync/baseline.js
   var arr3 = (v) => Array.isArray(v) ? v : [];
   var B = (value) => [value === void 0 ? null : value, BASELINE_HLC, null];
+  var S = (v, dflt2) => v == null || v === "" ? dflt2 : typeof v === "string" ? v : String(v);
+  var Sn = (v) => v == null || v === "" ? null : String(v);
+  var O = (v, dflt2) => v && typeof v === "object" && !Array.isArray(v) ? v : dflt2;
+  var link = (v) => O(v, null) && typeof v.type === "string" ? { ...v, ...v.id != null ? { id: String(v.id) } : {} } : null;
   function dedupe(items, report) {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     for (const x2 of arr3(items)) {
-      if (!x2 || x2.id == null || seen.has(x2.id)) {
+      if (!x2 || x2.id == null || x2.id === "" || seen.has(String(x2.id))) {
         report.duplicates++;
         continue;
       }
-      seen.add(x2.id);
-      out.push(x2);
+      seen.add(String(x2.id));
+      out.push(typeof x2.id === "string" ? x2 : { ...x2, id: String(x2.id) });
     }
     return out;
   }
   function shapeToBaseline(shape) {
-    const report = { duplicates: 0, orphanCodes: 0, noteLinksMoved: 0, noteLinkConflicts: 0 };
+    const report = { duplicates: 0, orphanCodes: 0, noteLinksMoved: 0, noteLinkConflicts: 0, invalidPassages: 0 };
     const entities = {};
     const put = (kind, id, fields) => {
       entities[keyOf(kind, id)] = fields;
@@ -5534,19 +5579,19 @@ ${serializeElement(root)}
     entities.project = {
       _i: { created: p.created || null },
       _ic: BASELINE_HLC,
-      name: B(p.name || "Untitled Project"),
-      description: B(p.description || ""),
-      settings: B(p.settings || {}),
-      lead: B(p.lead || null),
+      name: B(S(p.name, "Untitled Project")),
+      description: B(S(p.description, "")),
+      settings: B(O(p.settings, {})),
+      lead: B(Sn(p.lead)),
       independentCoding: B(!!p.independentCoding)
     };
     for (const u of dedupe(shape.users, report)) {
-      put("user", u.id, { name: B(u.name || null), ...u.color ? { color: B(u.color) } : {} });
+      put("user", u.id, { name: B(Sn(u.name)), ...u.color ? { color: B(S(u.color)) } : {} });
     }
     const codes = dedupe(shape.codes, report);
     const live = new Map(codes.filter((c) => !c.deleted).map((c) => [c.id, c]));
     codes.forEach((c, index) => {
-      let parentId = c.parentId ?? null;
+      let parentId = Sn(c.parentId);
       if (parentId != null && (!live.has(parentId) || parentId === c.id)) {
         if (!c.deleted) report.orphanCodes++;
         parentId = null;
@@ -5554,36 +5599,37 @@ ${serializeElement(root)}
       put("code", c.id, {
         _i: { created: c.created || null, createdBy: c.createdBy || null, modified: c.modified || null, modifiedBy: c.modifiedBy || null },
         _ic: BASELINE_HLC,
-        name: B(c.name || "Unnamed code"),
-        description: B(c.description || ""),
-        color: B(c.color || "#999999"),
+        name: B(S(c.name, "Unnamed code")),
+        description: B(S(c.description, "")),
+        color: B(S(c.color, "#999999")),
         parentId: B(parentId),
-        order: B(typeof c.order === "number" ? c.order : index + 1),
+        order: B(typeof c.order === "number" && Number.isFinite(c.order) ? c.order : index + 1),
         deleted: B(!!c.deleted),
-        ...c.mergedInto ? { mergedInto: B(c.mergedInto) } : {}
+        ...c.mergedInto ? { mergedInto: B(String(c.mergedInto)) } : {}
       });
     });
     for (const s of dedupe(shape.sources, report)) {
       const attrs = s.attributes && typeof s.attributes === "object" ? s.attributes : {};
       const fields = {
         _i: {
-          type: s.type || "text",
+          type: S(s.type, "text"),
           textFile: s.textFile,
           textSha: s.textSha || null,
           renderFile: s.renderFile || null,
           originalFile: s.originalFile || null,
-          originalName: s.originalName || s.title || null,
+          originalName: Sn(s.originalName) || Sn(s.title),
           imported: s.imported || null,
           importedBy: s.importedBy || null,
           size: s.size || 0,
           pageCount: s.pageCount ?? null,
           speakers: arr3(s.speakers),
+          ...s.textMissing ? { textMissing: true } : {},
           ...s.created ? { created: s.created } : {},
           ...s.createdBy ? { createdBy: s.createdBy } : {}
         },
         _ic: BASELINE_HLC,
-        title: B(s.title || "Untitled document"),
-        description: B(s.description || ""),
+        title: B(S(s.title, "Untitled document")),
+        description: B(S(s.description, "")),
         deleted: B(!!s.deleted)
       };
       for (const [k, v] of Object.entries(attrs)) fields[`a.${k}`] = B(v == null ? null : String(v));
@@ -5605,19 +5651,25 @@ ${serializeElement(root)}
       linkOverride.set(n.id, { type: "segment", id: seg.id, sourceId: seg.sourceId });
       report.noteLinksMoved++;
     }
-    for (const seg of segments) {
+    for (let seg of segments) {
+      if (seg.sourceId == null || seg.codeId == null) {
+        report.invalidPassages++;
+        continue;
+      }
+      const at = (p2) => p2 && typeof p2 === "object" && typeof p2.offset === "number" && Number.isFinite(p2.offset);
+      if (!seg.unplaced && !(at(seg.start) && at(seg.end))) seg = { ...seg, unplaced: true, legacyText: seg.legacyText ?? seg.text ?? "" };
       put("seg", seg.id, {
         _i: {
-          sourceId: seg.sourceId,
-          codeId: seg.codeId,
-          start: seg.start,
-          end: seg.end,
+          sourceId: Sn(seg.sourceId),
+          codeId: Sn(seg.codeId),
+          start: seg.start ?? null,
+          end: seg.end ?? null,
           speaker: seg.speaker ?? null,
           selectionId: seg.selectionId || null,
           created: seg.created || null,
           createdBy: seg.createdBy || null,
           ...seg.unplaced ? { unplaced: true } : {},
-          ...seg.legacyText != null ? { legacyText: seg.legacyText } : {},
+          ...seg.legacyText != null ? { legacyText: String(seg.legacyText) } : {},
           ...seg.status && seg.status !== "exact" ? { status: seg.status } : {}
         },
         _ic: BASELINE_HLC,
@@ -5628,10 +5680,10 @@ ${serializeElement(root)}
       const fields = {
         _i: { created: n.created || null, createdBy: n.createdBy || null, modified: n.modified || null, modifiedBy: n.modifiedBy || null },
         _ic: BASELINE_HLC,
-        title: B(n.title || "Untitled Note"),
-        type: B(n.type || "analytic"),
-        content: B(n.content || ""),
-        linkedTo: B(linkOverride.get(n.id) || n.linkedTo || null),
+        title: B(S(n.title, "Untitled Note")),
+        type: B(S(n.type, "analytic")),
+        content: B(S(n.content, "")),
+        linkedTo: B(link(linkOverride.get(n.id) || n.linkedTo)),
         deleted: B(!!n.deleted)
       };
       for (const t of new Set(arr3(n.tags))) if (typeof t === "string") fields[`t.${t}`] = B(true);
@@ -5642,36 +5694,54 @@ ${serializeElement(root)}
       const fields = {
         _i: { created: t.created || null, createdBy: t.createdBy || null, modified: t.modified || null, modifiedBy: t.modifiedBy || null },
         _ic: BASELINE_HLC,
-        name: B(t.name || "Theme"),
-        description: B(t.description || ""),
-        color: B(t.color || "#8B5CF6"),
-        noteId: B(t.noteId || null),
+        name: B(S(t.name, "Theme")),
+        description: B(S(t.description, "")),
+        color: B(S(t.color, "#8B5CF6")),
+        noteId: B(Sn(t.noteId)),
         deleted: B(!!t.deleted)
       };
-      for (const c of new Set(arr3(t.codeIds))) fields[`m.${c}`] = B(true);
+      for (const c of new Set(arr3(t.codeIds).filter((x2) => x2 != null).map(String))) fields[`m.${c}`] = B(true);
       put("theme", t.id, fields);
     }
     for (const g of dedupe(shape.groups, report)) {
-      const fields = { _i: { created: g.created || null }, _ic: BASELINE_HLC, name: B(g.name || "Group"), deleted: B(!!g.deleted) };
-      for (const s of new Set(arr3(g.sourceIds))) fields[`m.${s}`] = B(true);
+      const fields = { _i: { created: g.created || null }, _ic: BASELINE_HLC, name: B(S(g.name, "Group")), deleted: B(!!g.deleted) };
+      for (const s of new Set(arr3(g.sourceIds).filter((x2) => x2 != null).map(String))) fields[`m.${s}`] = B(true);
       put("group", g.id, fields);
     }
     for (const q of dedupe(shape.queries, report)) {
-      put("query", q.id, { _i: { created: q.created || null }, _ic: BASELINE_HLC, name: B(q.name || "Query"), def: B(q.query || q.def || {}), deleted: B(!!q.deleted) });
+      put("query", q.id, { _i: { created: q.created || null }, _ic: BASELINE_HLC, name: B(S(q.name, "Query")), def: B(O(q.query, null) || O(q.def, {})), deleted: B(!!q.deleted) });
     }
     return { entities, report };
   }
 
   // app/js/project/folder.js
   var SYSTEM_FILES = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
-  async function detectFolder(root) {
-    const f = await readPath(root, "koali/format.json").catch(() => null);
+  var CONVERT_ARRIVAL_MS = 10 * 60 * 1e3;
+  async function detectFolder(root, { now = Date.now() } = {}) {
+    let f;
+    try {
+      f = await readPath(root, "koali/format.json");
+    } catch {
+      return { kind: "syncing" };
+    }
     if (f) {
       const format = parseFormat(f.text);
       if (format) return { kind: format.newer ? "newer" : "v2", format };
+      return { kind: "syncing" };
     }
     const legacy = await readPath(root, "koali.json").catch(() => null);
-    if (legacy) return { kind: "legacy" };
+    if (legacy) {
+      const migrated = await readPath(root, "koali/migrated.json").catch(() => null);
+      if (migrated) {
+        let at = NaN;
+        try {
+          at = Date.parse(JSON.parse(migrated.text).at);
+        } catch {
+        }
+        if (!(Math.abs(now - at) > CONVERT_ARRIVAL_MS)) return { kind: "syncing", converting: true };
+      }
+      return { kind: "legacy" };
+    }
     const names = (await list(root)).map(([n]) => n).filter((n) => !SYSTEM_FILES.test(n));
     return { kind: names.length ? "other" : "empty" };
   }
@@ -5686,21 +5756,38 @@ ${serializeElement(root)}
     return parseFormat(formatText(format));
   }
   async function missingFiles(root, format) {
-    const needed = [...format.baseline ? [{ path: `koali/baseline/${format.baseline.name}`, size: format.baseline.size }] : [], ...format.files];
+    const needed = [...format.baseline ? [{ path: `koali/baseline/${format.baseline.name}`, size: format.baseline.size, baseline: true }] : [], ...format.files];
     const missing = [];
     for (const f of needed) {
       const parts = f.path.split("/");
-      const dir = await getDir(root, parts.slice(0, -1).join("/"));
+      const dir2 = await getDir(root, parts.slice(0, -1).join("/"));
       let ok = false;
-      if (dir) {
+      if (dir2) {
         try {
-          const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+          const file = await (await dir2.getFileHandle(parts[parts.length - 1])).getFile();
           ok = f.size == null || file.size === f.size;
+          if (ok && f.baseline) {
+            const p = parseBaseline(await file.text());
+            ok = p.ok || p.reason === "newer";
+          }
         } catch {
           ok = false;
         }
       }
       if (!ok) missing.push(f.path);
+    }
+    const dir = await getDir(root, "koali/baseline");
+    for (const [name, h] of await list(dir)) {
+      const path = `koali/baseline/${name}`;
+      if (h.kind !== "file" || !name.endsWith(".json") || needed.some((f) => f.path === path)) continue;
+      let ok = false;
+      try {
+        const p = parseBaseline(await (await h.getFile()).text());
+        ok = p.ok || p.reason === "newer";
+      } catch {
+        ok = false;
+      }
+      if (!ok) missing.push(path);
     }
     return missing;
   }
@@ -5712,9 +5799,9 @@ ${serializeElement(root)}
     const total = docs.length + 2;
     for (const d of docs) {
       onProgress(n++, total);
-      const textSha = await sha256(d.text);
+      const textSha = d.entry.textMissing ? null : await sha256(d.text);
       await writePath(root, `sources/${d.entry.textFile}`, d.text);
-      files.push({ path: `sources/${d.entry.textFile}`, size: new TextEncoder().encode(d.text).length, sha256: textSha });
+      if (!d.entry.textMissing) files.push({ path: `sources/${d.entry.textFile}`, size: new TextEncoder().encode(d.text).length, sha256: textSha });
       if (d.render) await writePath(root, `sources/${d.entry.renderFile}`, JSON.stringify(d.render));
       if (d.original && !skipOriginals) await writePath(root, `sources/${d.original.file}`, d.original.bytes);
       entries.push({ ...d.entry, textSha });
@@ -6027,7 +6114,13 @@ ${serializeElement(root)}
         bump(key, e);
         return true;
       }
-      if (h === cur.h) return false;
+      if (h === cur.h) {
+        const a = JSON.stringify(v), b3 = JSON.stringify(cur.v);
+        if (a <= b3) return false;
+        e.fields.set(name, cur.alts ? { ...rec, alts: cur.alts } : rec);
+        bump(key, e);
+        return true;
+      }
       if (h > cur.h) {
         const alts = [cur, ...cur.alts || []].filter((a) => concurrent(rec, a));
         if (alts.length) rec.alts = dedupe2(alts);
@@ -6047,7 +6140,7 @@ ${serializeElement(root)}
     }
     function mergeCreation(key, i2, ic) {
       const e = entity(key, true);
-      if (e.ic == null || ic < e.ic) {
+      if (e.ic == null || ic < e.ic || ic === e.ic && JSON.stringify(i2) > JSON.stringify(e.i)) {
         e.i = i2;
         e.ic = ic;
         bump(key, e);
@@ -6174,10 +6267,31 @@ ${serializeElement(root)}
       markDirty() {
         dirty = true;
       },
-      /** After the current head was written as sealed-<n>.json: start an empty head. */
-      sealed_(n) {
+      /** A copy of the current fields, to seal (anything written after this stays in the head). */
+      snapshot() {
+        return JSON.parse(JSON.stringify(entities));
+      },
+      /**
+       * After `snapshot` was written as sealed-<n>.json: drop from the head what
+       * that part now holds, keeping anything written meanwhile.
+       */
+      sealed_(n, snapshot) {
         sealed = n;
-        entities = {};
+        const next = {};
+        for (const [key, fields] of Object.entries(entities)) {
+          const old = snapshot?.[key] || {};
+          const keep = {};
+          for (const [name, t] of Object.entries(fields)) {
+            if (name === "_i" || name === "_ic") continue;
+            if (!old[name] || old[name][1] !== t[1]) keep[name] = t;
+          }
+          if (fields._ic && old._ic !== fields._ic) {
+            keep._i = fields._i;
+            keep._ic = fields._ic;
+          }
+          if (Object.keys(keep).length) next[key] = keep;
+        }
+        entities = next;
         dirty = true;
       },
       /** Move to a new device id (another session was found writing this device's head). */
@@ -6236,6 +6350,10 @@ ${serializeElement(root)}
        */
       write(changes, meta = {}) {
         if (readOnly) return null;
+        for (const c of changes) {
+          const ok = c.create ? validCreation(c.key, c.create) : validField(c.field, c.value);
+          if (!ok) throw new TypeError(`Koali tried to save an invalid value for ${c.key} ${c.create ? "(new)" : c.field}`);
+        }
         const record = { label: meta.label || "", changes: [], created: [] };
         for (const c of changes) {
           if (c.create) {
@@ -6286,7 +6404,7 @@ ${serializeElement(root)}
   }
 
   // app/js/sync/journal-io.js
-  var SEAL_BYTES = 512 * 1024;
+  var SEAL_BYTES = 256 * 1024;
   var FULL_RESCAN_MS = 6e4;
   var SKEW_NOTICE_MS = 60 * 60 * 1e3;
   function createJournalIO({ root, engine, now = () => Date.now(), onEvent = () => {
@@ -6295,7 +6413,8 @@ ${serializeElement(root)}
     const sealedRead = /* @__PURE__ */ new Set();
     const presence = /* @__PURE__ */ new Map();
     const status = { unreadable: /* @__PURE__ */ new Set(), torn: /* @__PURE__ */ new Set(), lastPoll: 0, lastFlush: 0, newer: false };
-    let ownHeadSeq = 0;
+    let known = null;
+    let ownHeadProblem = false;
     let lastFullScan = 0;
     let writes = 0;
     engine.onChange((ev) => {
@@ -6330,14 +6449,29 @@ ${serializeElement(root)}
       }
     }
     async function openOwn() {
+      ownHeadProblem = false;
       const dir = await getDir(root, ownDir());
       if (!dir) return;
-      const r = await readText(dir, "head.json").catch(() => null);
-      const p = r && parseJournal(r.text);
-      if (p?.ok && (!p.journal.projectId || p.journal.projectId === engine.projectId)) {
-        engine.adoptOwn(p.journal);
-        ownHeadSeq = p.journal.seq;
+      let r;
+      try {
+        r = await readText(dir, "head.json");
+      } catch {
+        ownHeadProblem = true;
+        return;
       }
+      if (!r) return;
+      const p = parseJournal(r.text);
+      if (!p.ok) {
+        if (p.reason === "newer") markNewer();
+        else ownHeadProblem = true;
+        return;
+      }
+      if (p.journal.projectId && p.journal.projectId !== engine.projectId) {
+        ownHeadProblem = true;
+        return;
+      }
+      engine.adoptOwn(p.journal);
+      known = { writer: p.journal.writer, seq: p.journal.seq };
     }
     function mergeJournal(path, j, deviceFromPath) {
       const device = j.device || deviceFromPath;
@@ -6351,6 +6485,7 @@ ${serializeElement(root)}
       const fullScan = full || t - lastFullScan > FULL_RESCAN_MS;
       if (fullScan) lastFullScan = t;
       let merged = 0;
+      await readBaselines();
       const codersDir = await getDir(root, "koali/coders");
       for (const [devName, devHandle] of await list(codersDir)) {
         if (devHandle.kind !== "directory") continue;
@@ -6410,19 +6545,40 @@ ${serializeElement(root)}
     async function flush() {
       if (engine.readOnly || !engine.journal.dirty) return false;
       const startWrites = writes;
-      const dir = await getDir(root, ownDir(), { create: true });
-      const r = await readText(dir, "head.json").catch(() => null);
-      const p = r && parseJournal(r.text);
-      if (p?.ok && p.journal.writer && p.journal.writer !== engine.journal.writer && p.journal.seq > ownHeadSeq) {
-        engine.mergeFile(p.journal.entities, { device: p.journal.device, user: p.journal.user, seq: p.journal.seq });
+      let dir = await getDir(root, ownDir(), { create: true });
+      let foreign = ownHeadProblem;
+      if (!foreign) {
+        let r = null;
+        try {
+          r = await readText(dir, "head.json");
+        } catch {
+          foreign = true;
+        }
+        if (r) {
+          const p = parseJournal(r.text);
+          if (!p.ok) foreign = true;
+          else {
+            const ours = p.journal.writer === engine.journal.writer;
+            const asAdopted = known && p.journal.writer === known.writer && p.journal.seq === known.seq;
+            if (!ours && !asAdopted) {
+              foreign = true;
+              engine.mergeFile(p.journal.entities, { device: p.journal.device, user: p.journal.user, seq: p.journal.seq });
+            }
+          }
+        }
+      }
+      if (foreign) {
         engine.fork(uuid(), uuid());
-        ownHeadSeq = 0;
+        ownHeadProblem = false;
+        known = null;
         onEvent({ type: "forked", device: engine.device });
-        return flush();
+        dir = await getDir(root, ownDir(), { create: true });
       }
       let text = engine.journal.serialize();
       if (text.length > sealBytes) {
-        const n = engine.journal.sealed + 1;
+        const taken = (await list(dir)).map(([n2]) => /^sealed-(\d+)\.json$/.exec(n2)).filter(Boolean).map((m) => Number(m[1]));
+        const n = Math.max(engine.journal.sealed, ...taken, 0) + 1;
+        const snapshot = engine.journal.snapshot();
         const sealedText = serializeJournal({
           projectId: engine.projectId,
           device: engine.device,
@@ -6430,17 +6586,17 @@ ${serializeElement(root)}
           user: engine.user,
           seq: engine.journal.seq,
           sealed: n,
-          entities: engine.journal.entities
+          entities: snapshot
         });
         await writeFile(dir, `sealed-${n}.json`, sealedText);
         const back = await readText(dir, `sealed-${n}.json`);
         if (!back || !parseJournal(back.text).ok) throw new Error("Koali couldn’t verify a saved part of your work. It will try again.");
         sealedRead.add(`${ownDir()}/sealed-${n}.json`);
-        engine.journal.sealed_(n);
+        engine.journal.sealed_(n, snapshot);
         text = engine.journal.serialize();
       }
       await writeFile(dir, "head.json", text);
-      ownHeadSeq = engine.journal.seq;
+      known = { writer: engine.journal.writer, seq: engine.journal.seq };
       if (writes === startWrites) engine.journal.markClean();
       status.lastFlush = now();
       return true;
@@ -6454,6 +6610,8 @@ ${serializeElement(root)}
       poll,
       flush,
       heartbeat,
+      /** Baselines listed but not (yet) readable: the project isn't complete here. */
+      baselinesPending: () => [...status.unreadable, ...status.torn].filter((p) => p.startsWith("koali/baseline/")),
       presence: () => presence,
       status,
       /** Devices seen in the last `ms`, other than this one. */
@@ -6483,10 +6641,11 @@ ${serializeElement(root)}
   var byId = (k) => splitKey(k).id;
   var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function createProjector() {
-    let prev = { segs: /* @__PURE__ */ new Map(), codings: /* @__PURE__ */ new Map(), parts: {} };
+    let prev = { segs: /* @__PURE__ */ new Map(), notes: /* @__PURE__ */ new Map(), codings: /* @__PURE__ */ new Map(), parts: {} };
     function project(store, { texts = /* @__PURE__ */ new Map(), me = null, coderFilter = "all" } = {}) {
+      let skipped = 0;
       const users = /* @__PURE__ */ new Map();
-      for (const key of store.keys("user")) {
+      for (const key of [...store.keys("user")].sort()) {
         const e = store.get(key);
         users.set(byId(key), { id: byId(key), name: val(e, "name", null), color: val(e, "color", null), sameAs: val(e, "sameAs", null) });
       }
@@ -6528,14 +6687,6 @@ ${serializeElement(root)}
         if (t && t !== id && rawCodes.has(t)) mergeEdge.set(id, { to: t, h: fieldH(e, "mergedInto") });
       }
       breakCycles(mergeEdge);
-      const parentEdge = /* @__PURE__ */ new Map();
-      for (const [id, e] of rawCodes) {
-        const p = val(e, "parentId", null);
-        if (p && p !== id && rawCodes.has(p)) parentEdge.set(id, { to: p, h: fieldH(e, "parentId") });
-      }
-      breakCycles(parentEdge);
-      const deleted = (id) => !!val(rawCodes.get(id), "deleted", false);
-      const retired = (id) => mergeEdge.has(id);
       const resolveMerge = (id) => {
         const seen = /* @__PURE__ */ new Set();
         let cur = id;
@@ -6545,10 +6696,17 @@ ${serializeElement(root)}
         }
         return cur;
       };
-      const parentOf = (id) => {
-        const p = parentEdge.get(id)?.to;
-        return p ? resolveMerge(p) : null;
-      };
+      const parentEdge = /* @__PURE__ */ new Map();
+      for (const [id, e] of rawCodes) {
+        const raw = val(e, "parentId", null);
+        if (!raw || !rawCodes.has(raw)) continue;
+        const p = resolveMerge(raw);
+        if (p !== id) parentEdge.set(id, { to: p, h: fieldH(e, "parentId") });
+      }
+      breakCycles(parentEdge);
+      const deleted = (id) => !!val(rawCodes.get(id), "deleted", false);
+      const retired = (id) => mergeEdge.has(id);
+      const parentOf = (id) => parentEdge.get(id)?.to || null;
       const hiddenCache = /* @__PURE__ */ new Map();
       const hidden = (id) => {
         if (hiddenCache.has(id)) return hiddenCache.get(id);
@@ -6599,22 +6757,26 @@ ${serializeElement(root)}
       for (const key of store.keys("source")) {
         const e = store.get(key);
         if (!e.i || val(e, "deleted", false)) continue;
-        const id = byId(key);
-        liveSources.add(id);
-        const attributes = {};
-        for (const [name, rec] of store.prefixed(key, "a.").sort(([x2], [y]) => x2 < y ? -1 : x2 > y ? 1 : 0)) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
-        manifest.push({
-          id,
-          ...e.i,
-          filename: e.i.textFile,
-          textModel: "canonical",
-          title: val(e, "title", e.i.originalName || "Untitled document"),
-          description: val(e, "description", ""),
-          attributes,
-          importedBy: canon(e.i.importedBy) || null,
-          duration: null,
-          textAvailable: texts.has(id)
-        });
+        try {
+          const id = byId(key);
+          const attributes = {};
+          for (const [name, rec] of store.prefixed(key, "a.").sort(([x2], [y]) => x2 < y ? -1 : x2 > y ? 1 : 0)) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
+          manifest.push({
+            id,
+            ...e.i,
+            filename: e.i.textFile,
+            textModel: "canonical",
+            title: val(e, "title", e.i.originalName || "Untitled document"),
+            description: val(e, "description", ""),
+            attributes,
+            importedBy: canon(e.i.importedBy) || null,
+            duration: null,
+            textAvailable: texts.has(id)
+          });
+          liveSources.add(id);
+        } catch {
+          skipped++;
+        }
       }
       manifest.sort((a, b) => String(a.imported).localeCompare(String(b.imported)) || a.id.localeCompare(b.id));
       const sourceOrder = new Map(manifest.map((m, k) => [m.id, k]));
@@ -6626,110 +6788,132 @@ ${serializeElement(root)}
         groups.push({ id: byId(key), name: val(e, "name", "Group"), sourceIds, created: e.i?.created || hlcIso(e.fields.get("name")?.h) });
       }
       groups.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
-      const noteList = [];
+      const filter = independentForMe ? "me" : coderFilter || "all";
+      const visible = (seg) => filter === "all" ? true : filter === "me" ? seg.createdBy === meC : seg.createdBy === canon(filter);
+      const noteRaw = [];
       const noteForSeg = /* @__PURE__ */ new Map();
       for (const key of store.keys("note")) {
         const e = store.get(key);
         if (val(e, "deleted", false) || !e.i && !e.fields.has("title")) continue;
         const id = byId(key);
+        noteRaw.push([key, e]);
         const linkedTo = val(e, "linkedTo", null);
-        const last = latest(e);
-        noteList.push({
-          id,
-          type: val(e, "type", "analytic"),
-          title: val(e, "title", "Untitled Note"),
-          content: val(e, "content", ""),
-          linkedTo,
-          created: e.i?.created || hlcIso(e.ic),
-          createdBy: canon(e.i?.createdBy) || null,
-          modified: hlcIso(last?.h) || e.i?.modified || null,
-          modifiedBy: canon(last?.u) || canon(e.i?.modifiedBy) || null,
-          tags: store.prefixed(key, "t.").filter(([, r]) => r.v === true).map(([t]) => t).sort(),
-          linkedNotes: store.prefixed(key, "l.").filter(([, r]) => r.v === true).map(([n]) => n).sort(),
-          _ic: e.ic || ""
-        });
-        if (linkedTo?.type === "segment" && linkedTo.id) {
+        if (linkedTo?.type === "segment" && typeof linkedTo.id === "string") {
           const cur = noteForSeg.get(linkedTo.id);
           const mine = { id, ic: e.ic || "" };
           if (!cur || mine.ic < cur.ic || mine.ic === cur.ic && id < cur.id) noteForSeg.set(linkedTo.id, mine);
         }
       }
-      const liveNotes = new Set(noteList.map((n) => n.id));
+      const liveNotes = new Set(noteRaw.map(([k]) => byId(k)));
+      const noteList = [];
+      const nextNotes = /* @__PURE__ */ new Map();
+      for (const [key, e] of noteRaw) {
+        try {
+          const id = byId(key);
+          const last = latest(e);
+          const createdBy = canon(e.i?.createdBy) || null;
+          const modifiedBy = canon(last?.u) || canon(e.i?.modifiedBy) || null;
+          const linkedNotes = store.prefixed(key, "l.").filter(([n, r]) => r.v === true && liveNotes.has(n)).map(([n]) => n).sort();
+          const fp = `${e.stamp}|${createdBy}|${modifiedBy}|${linkedNotes.join(",")}`;
+          let note = prev.notes.get(id);
+          if (!note || note._fp !== fp) {
+            note = {
+              id,
+              type: val(e, "type", "analytic"),
+              title: val(e, "title", "Untitled Note"),
+              content: val(e, "content", ""),
+              linkedTo: val(e, "linkedTo", null),
+              created: e.i?.created || hlcIso(e.ic),
+              createdBy,
+              modified: hlcIso(last?.h) || e.i?.modified || null,
+              modifiedBy,
+              tags: store.prefixed(key, "t.").filter(([, r]) => r.v === true).map(([t]) => t).sort(),
+              linkedNotes
+            };
+            Object.defineProperty(note, "_fp", { value: fp, enumerable: false });
+          }
+          nextNotes.set(id, note);
+          noteList.push({ note, ic: e.ic || "" });
+        } catch {
+          skipped++;
+        }
+      }
       const allBySource = /* @__PURE__ */ new Map();
       const review = { unplaced: [], toCheck: [] };
       const missingTexts = /* @__PURE__ */ new Set();
+      const visibleSegIds = /* @__PURE__ */ new Set();
       let pendingSegments = 0;
       const nextSegs = /* @__PURE__ */ new Map();
       for (const key of store.keys("seg")) {
-        const e = store.get(key);
-        if (!e.i || val(e, "deleted", false)) continue;
-        const i2 = e.i;
-        if (!liveSources.has(i2.sourceId)) continue;
-        const codeId = resolveCode(i2.codeId);
-        if (!codeId) {
-          if (!rawCodes.has(resolveMerge(i2.codeId))) pendingSegments++;
-          continue;
+        try {
+          const e = store.get(key);
+          if (!e.i || val(e, "deleted", false)) continue;
+          const i2 = e.i;
+          if (!liveSources.has(i2.sourceId)) continue;
+          const codeId = resolveCode(i2.codeId);
+          if (!codeId) {
+            if (!rawCodes.has(resolveMerge(i2.codeId))) pendingSegments++;
+            continue;
+          }
+          const id = byId(key);
+          const text = texts.get(i2.sourceId);
+          if (text === void 0) missingTexts.add(i2.sourceId);
+          const checked = !!val(e, "checked", false);
+          const noteId = noteForSeg.get(id)?.id || null;
+          const createdBy = canon(i2.createdBy) || null;
+          const segText = i2.unplaced ? i2.legacyText || "" : text === void 0 ? i2.legacyText || "" : text.slice(i2.start?.offset ?? 0, i2.end?.offset ?? 0);
+          const fp = `${e.stamp}|${codeId}|${noteId}|${createdBy}|${segText.length}|${segText.slice(0, 32)}`;
+          let seg = prev.segs.get(id);
+          if (!seg || seg._fp !== fp) {
+            seg = {
+              id,
+              codeId,
+              start: i2.start,
+              end: i2.end,
+              text: segText,
+              speaker: i2.speaker ?? null,
+              created: i2.created || hlcIso(e.ic),
+              createdBy,
+              noteId,
+              selectionId: i2.selectionId || null,
+              ...i2.unplaced ? { unplaced: true } : {},
+              ...i2.legacyText != null ? { legacyText: i2.legacyText } : {},
+              ...i2.status ? { status: i2.status } : {},
+              checked
+            };
+            Object.defineProperty(seg, "_fp", { value: fp, enumerable: false });
+          }
+          nextSegs.set(id, seg);
+          const shown = visible(seg);
+          if (shown) visibleSegIds.add(id);
+          if (i2.unplaced) {
+            if (shown && !checked) review.unplaced.push({ sourceId: i2.sourceId, segment: seg });
+            continue;
+          }
+          if (shown && i2.status === "ambiguous" && !checked) review.toCheck.push({ sourceId: i2.sourceId, segment: seg });
+          if (!allBySource.has(i2.sourceId)) allBySource.set(i2.sourceId, []);
+          allBySource.get(i2.sourceId).push(seg);
+        } catch {
+          skipped++;
         }
-        const id = byId(key);
-        const text = texts.get(i2.sourceId);
-        if (text === void 0) missingTexts.add(i2.sourceId);
-        const checked = !!val(e, "checked", false);
-        const noteId = noteForSeg.get(id)?.id || null;
-        const createdBy = canon(i2.createdBy) || null;
-        const segText = i2.unplaced ? i2.legacyText || "" : text === void 0 ? i2.legacyText || "" : text.slice(i2.start?.offset ?? 0, i2.end?.offset ?? 0);
-        const fp = `${e.stamp}|${codeId}|${noteId}|${createdBy}|${segText.length}|${segText.slice(0, 32)}`;
-        let seg = prev.segs.get(id);
-        if (!seg || seg._fp !== fp) {
-          seg = {
-            id,
-            codeId,
-            start: i2.start,
-            end: i2.end,
-            text: segText,
-            speaker: i2.speaker ?? null,
-            created: i2.created || hlcIso(e.ic),
-            createdBy,
-            noteId,
-            selectionId: i2.selectionId || null,
-            ...i2.unplaced ? { unplaced: true } : {},
-            ...i2.legacyText != null ? { legacyText: i2.legacyText } : {},
-            ...i2.status ? { status: i2.status } : {},
-            checked
-          };
-          Object.defineProperty(seg, "_fp", { value: fp, enumerable: false });
-        }
-        nextSegs.set(id, seg);
-        if (i2.unplaced) {
-          if (!checked) review.unplaced.push({ sourceId: i2.sourceId, segment: seg });
-          continue;
-        }
-        if (i2.status === "ambiguous" && !checked) review.toCheck.push({ sourceId: i2.sourceId, segment: seg });
-        if (!allBySource.has(i2.sourceId)) allBySource.set(i2.sourceId, []);
-        allBySource.get(i2.sourceId).push(seg);
       }
-      const filter = independentForMe ? "me" : coderFilter || "all";
-      const visible = (seg) => filter === "all" ? true : filter === "me" ? seg.createdBy === meC : seg.createdBy === canon(filter);
+      review.unplaced.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
+      review.toCheck.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
       const codings = {};
-      const visibleSegIds = /* @__PURE__ */ new Set();
       const nextCodings = /* @__PURE__ */ new Map();
       for (const src of manifest) {
         const all = (allBySource.get(src.id) || []).sort((a, b) => (a.start?.offset ?? 0) - (b.start?.offset ?? 0) || a.id.localeCompare(b.id));
         const segs = filter === "all" ? all : all.filter(visible);
-        for (const s of segs) visibleSegIds.add(s.id);
         const old = prev.codings.get(src.id);
         const reuse = old && old.segments.length === segs.length && old.segments.every((s, k) => s === segs[k]);
         const obj = reuse ? old : { sourceId: src.id, version: segs.length, segments: segs };
         codings[src.id] = obj;
         nextCodings.set(src.id, obj);
       }
-      const notesShown = noteList.filter((n) => !(independentForMe && n.linkedTo?.type === "segment" && !visibleSegIds.has(n.linkedTo.id)));
-      notesShown.sort((a, b) => String(a._ic).localeCompare(String(b._ic)) || a.id.localeCompare(b.id));
+      const notesShown = noteList.filter(({ note: n }) => !(independentForMe && n.linkedTo?.type === "segment" && !visibleSegIds.has(n.linkedTo.id)));
+      notesShown.sort((a, b) => String(a.ic).localeCompare(String(b.ic)) || a.note.id.localeCompare(b.note.id));
       const items = {};
-      for (const n of notesShown) {
-        const { _ic, ...rest } = n;
-        rest.linkedNotes = rest.linkedNotes.filter((x2) => liveNotes.has(x2));
-        items[n.id] = rest;
-      }
+      for (const { note } of notesShown) items[note.id] = note;
       const themes = [];
       for (const key of store.keys("theme")) {
         const e = store.get(key);
@@ -6771,9 +6955,10 @@ ${serializeElement(root)}
       for (const info of store.devices().values()) if (info.user) addCoder(info.user);
       for (const segs of allBySource.values()) for (const s of segs) {
         const c = addCoder(s.createdBy);
-        if (c) coderMap.get(c).segments++;
+        if (c && (!independentForMe || c === meC)) coderMap.get(c).segments++;
       }
       if (me) addCoder(me);
+      for (const c of coderMap.values()) c.aliases.sort();
       const coders = [...coderMap.values()].sort((a, b) => (a.name || "￿").localeCompare(b.name || "￿") || a.id.localeCompare(b.id));
       const parts = {
         project: { ...project2, users: [...users.values()], independentForMe, coderFilter: filter },
@@ -6787,8 +6972,13 @@ ${serializeElement(root)}
         review,
         coders
       };
-      for (const k of Object.keys(parts)) if (prev.parts[k] && same(prev.parts[k], parts[k])) parts[k] = prev.parts[k];
-      prev = { segs: nextSegs, codings: nextCodings, parts };
+      for (const k of Object.keys(parts)) {
+        const old = prev.parts[k];
+        if (!old) continue;
+        const unchanged = k === "items" ? sameMembers(old, parts[k]) : same(old, parts[k]);
+        if (unchanged) parts[k] = old;
+      }
+      prev = { segs: nextSegs, notes: nextNotes, codings: nextCodings, parts };
       return {
         project: parts.project,
         codebook: { version: 1, codes: parts.codes },
@@ -6800,12 +6990,17 @@ ${serializeElement(root)}
         queries: { saved: parts.saved },
         review: parts.review,
         coders: parts.coders,
-        pending: { missingTexts: [...missingTexts], segments: pendingSegments },
-        canon
+        pending: { missingTexts: [...missingTexts], segments: pendingSegments, skipped },
+        canon,
+        resolveCode
       };
     }
     return { project };
   }
+  var sameMembers = (a, b) => {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k, n) => k === kb[n] && a[k] === b[k]);
+  };
   var ord = (o) => typeof o === "number" && Number.isFinite(o) ? o : Number.MAX_SAFE_INTEGER;
   function breakCycles(edges) {
     const state2 = /* @__PURE__ */ new Map();
@@ -6873,8 +7068,7 @@ ${serializeElement(root)}
           f("code", id, "parentId", parentId),
           f("code", id, "order", typeof order === "number" ? order : nextOrder())
         ];
-        write(changes, `Create code “${name}”`);
-        return id;
+        return write(changes, `Create code “${name}”`) ? id : null;
       },
       updateCode(id, changes) {
         if (!codeById(id)) return null;
@@ -6892,7 +7086,7 @@ ${serializeElement(root)}
         return write([f("code", id, "deleted", true)], "Delete code");
       },
       restoreCode(id) {
-        return write([f("code", id, "deleted", false)], "Restore code");
+        return independentBlocks() ? null : write([f("code", id, "deleted", false)], "Restore code");
       },
       /** Merge `sourceId` into `targetId`: its passages show under the target; its sub-codes move. */
       mergeCodes(sourceId, targetId) {
@@ -6909,8 +7103,7 @@ ${serializeElement(root)}
       addSegment({ sourceId, codeId, start, end, speaker = null, selectionId = null }) {
         if (!codeById(codeId) || !view().sources.manifest.some((s) => s.id === sourceId)) return null;
         const id = uuid();
-        write([{ key: keyOf("seg", id), create: { sourceId, codeId, start, end, speaker, selectionId, created: nowIso(), createdBy: me() } }], "Code passage");
-        return id;
+        return write([{ key: keyOf("seg", id), create: { sourceId, codeId, start, end, speaker, selectionId, created: nowIso(), createdBy: me() } }], "Code passage") ? id : null;
       },
       removeSegment(id) {
         return write([f("seg", id, "deleted", true)], "Remove code from passage");
@@ -6933,8 +7126,7 @@ ${serializeElement(root)}
           ...[...new Set(tags)].map((t) => f("note", id, `t.${t}`, true)),
           ...[...new Set(linkedNotes)].filter((n) => n !== id).map((n) => f("note", id, `l.${n}`, true))
         ];
-        write(changes, `Create note “${title}”`);
-        return id;
+        return write(changes, `Create note “${title}”`) ? id : null;
       },
       /** Only the fields given are written, so a teammate's edit to another field survives. */
       updateNote(id, changes) {
@@ -6964,14 +7156,14 @@ ${serializeElement(root)}
       createTheme({ name, description = "", color: color2 = "#8B5CF6", codeIds = [] } = {}) {
         const id = uuid();
         const valid = codeIds.filter((c) => codeById(c));
-        write([
+        const rec = write([
           { key: keyOf("theme", id), create: { created: nowIso(), createdBy: me() } },
           f("theme", id, "name", name || "New Theme"),
           f("theme", id, "description", description),
           f("theme", id, "color", color2),
           ...[...new Set(valid)].map((c) => f("theme", id, `m.${c}`, true))
         ], `Create theme “${name}”`);
-        return id;
+        return rec ? id : null;
       },
       updateTheme(id, changes) {
         const cur = view().themes.themes.find((t) => t.id === id);
@@ -6981,7 +7173,12 @@ ${serializeElement(root)}
         if ("codeIds" in changes) {
           const next = new Set(changes.codeIds.filter((c) => codeById(c)));
           for (const c of next) if (!cur.codeIds.includes(c)) out.push(f("theme", id, `m.${c}`, true));
-          for (const c of cur.codeIds) if (!next.has(c)) out.push(f("theme", id, `m.${c}`, false));
+          const v = view();
+          const members = engine.store.prefixed(keyOf("theme", id), "m.").filter(([, r]) => r.v === true).map(([c]) => c);
+          for (const c of members) {
+            const r = v.resolveCode ? v.resolveCode(c) : c;
+            if (!r || !next.has(r)) out.push(f("theme", id, `m.${c}`, false));
+          }
         }
         return write(out, "Edit theme");
       },
@@ -6991,7 +7188,12 @@ ${serializeElement(root)}
         return write(valid.map((c) => f("theme", id, `m.${c}`, true)), "Add code to theme");
       },
       removeCodesFromTheme(id, codeIds) {
-        return write(codeIds.map((c) => f("theme", id, `m.${c}`, false)), "Remove code from theme");
+        const v = view();
+        const gone = new Set(codeIds);
+        const members = engine.store.prefixed(keyOf("theme", id), "m.").filter(([, r]) => r.v === true).map(([c]) => c);
+        const out = new Set(codeIds);
+        for (const c of members) if (gone.has(v.resolveCode ? v.resolveCode(c) : c)) out.add(c);
+        return write([...out].map((c) => f("theme", id, `m.${c}`, false)), "Remove code from theme");
       },
       deleteTheme(id) {
         return write([f("theme", id, "deleted", true)], "Delete theme");
@@ -7002,13 +7204,13 @@ ${serializeElement(root)}
       // ── Documents and groups ──
       /** `info`: what's fixed at import (type, files, sha, sizes…); the text file must already be written. */
       createSource({ id = uuid(), title, description = "", attributes = {}, info }) {
-        write([
+        const rec = write([
           { key: keyOf("source", id), create: { imported: nowIso(), importedBy: me(), ...info } },
           f("source", id, "title", title),
           f("source", id, "description", description),
           ...Object.entries(attributes).map(([k, v]) => f("source", id, `a.${k}`, v == null ? null : String(v)))
         ], `Add document “${title}”`);
-        return id;
+        return rec ? id : null;
       },
       updateSource(id, { title, description, attributes } = {}) {
         const cur = view().sources.manifest.find((s) => s.id === id);
@@ -7030,8 +7232,7 @@ ${serializeElement(root)}
       },
       createGroup({ name, sourceIds = [] }) {
         const id = uuid();
-        write([{ key: keyOf("group", id), create: { created: nowIso(), createdBy: me() } }, f("group", id, "name", name || "Group"), ...sourceIds.map((s) => f("group", id, `m.${s}`, true))], `Create group “${name}”`);
-        return id;
+        return write([{ key: keyOf("group", id), create: { created: nowIso(), createdBy: me() } }, f("group", id, "name", name || "Group"), ...sourceIds.map((s) => f("group", id, `m.${s}`, true))], `Create group “${name}”`) ? id : null;
       },
       renameGroup(id, name) {
         return write([f("group", id, "name", name)], "Rename group");
@@ -7048,8 +7249,7 @@ ${serializeElement(root)}
       // ── Saved queries ──
       saveQuery({ name, query }) {
         const id = uuid();
-        write([{ key: keyOf("query", id), create: { created: nowIso(), createdBy: me() } }, f("query", id, "name", name || "Query"), f("query", id, "def", query || {})], `Save query “${name}”`);
-        return id;
+        return write([{ key: keyOf("query", id), create: { created: nowIso(), createdBy: me() } }, f("query", id, "name", name || "Query"), f("query", id, "def", query || {})], `Save query “${name}”`) ? id : null;
       },
       renameQuery(id, name) {
         return write([f("query", id, "name", name)], "Rename query");
@@ -7087,6 +7287,7 @@ ${serializeElement(root)}
       useVersion(key, field, value) {
         const ALLOWED = /* @__PURE__ */ new Set(["title", "content", "name", "description", "color", "deleted"]);
         if (!ALLOWED.has(field)) return null;
+        if (key.startsWith("code:") && field === "deleted" && independentBlocks()) return null;
         return write([{ key, field, value }], field === "deleted" ? "Restore" : "Use another version");
       },
       /** Codebook import: the merge result's new codes and themes, and new theme members, as one change. */
@@ -7148,11 +7349,14 @@ ${serializeElement(root)}
           changes.push({ key: c.key, field: c.field, value: c.before === void 0 ? defaultFor(c.field) : c.before });
         }
       } else {
-        for (const key of record.created) changes.push({ key, field: "deleted", value: false });
+        const undone = record.undoneAt || {};
+        for (const key of record.created) if (`${key}\0deleted` in undone) changes.push({ key, field: "deleted", value: false });
         for (const c of record.changes) {
           if (createdKeys.has(c.key)) continue;
+          const k = `${c.key}\0${c.field}`;
+          if (!(k in undone)) continue;
           const cur = store.field(c.key, c.field);
-          if (cur && record.undoneAt?.[`${c.key}\0${c.field}`] && cur.h !== record.undoneAt[`${c.key}\0${c.field}`]) {
+          if (cur && cur.h !== undone[k]) {
             skipped.push(c);
             continue;
           }
@@ -7161,6 +7365,20 @@ ${serializeElement(root)}
       }
       const applied = changes.length ? engine.write(changes, { label: `${direction === "undo" ? "Undo" : "Redo"}: ${record.label}`, history: true }) : null;
       return { applied, skipped, refused };
+    }
+    function retarget(stack, applied, which) {
+      for (const w of applied?.changes || []) {
+        const v = JSON.stringify(w.after);
+        for (let i2 = stack.length - 1; i2 >= 0; i2--) {
+          const rec = stack[i2];
+          const c = rec.changes.find((x2) => x2.key === w.key && x2.field === w.field);
+          if (!c) continue;
+          if (which === "undo" && JSON.stringify(c.after) === v) c.h = w.h;
+          const k = `${w.key}\0${w.field}`;
+          if (which === "redo" && rec.undoneAt && k in rec.undoneAt && JSON.stringify(c.before === void 0 ? defaultFor(c.field) : c.before) === v) rec.undoneAt[k] = w.h;
+          break;
+        }
+      }
     }
     return {
       push(record) {
@@ -7180,6 +7398,7 @@ ${serializeElement(root)}
         const out = revert(record, "undo");
         record.undoneAt = {};
         for (const c of out.applied?.changes || []) record.undoneAt[`${c.key}\0${c.field}`] = c.h;
+        retarget(undoStack, out.applied, "undo");
         redoStack.push(record);
         return { label: record.label, ...out };
       },
@@ -7192,6 +7411,7 @@ ${serializeElement(root)}
           const h = written.get(`${c.key}\0${c.field}`);
           if (h) c.h = h;
         }
+        retarget(redoStack, out.applied, "redo");
         undoStack.push(record);
         return { label: record.label, ...out };
       },
@@ -7234,6 +7454,10 @@ ${serializeElement(root)}
       ls("koali-device", d);
     }
     return d;
+  }
+  function saveDeviceId(id) {
+    if (overrides().device || !id) return;
+    ls("koali-device", id);
   }
   function userFor(projectId, globalUser) {
     const o = overrides();
@@ -7311,6 +7535,7 @@ ${serializeElement(root)}
     const engine = createEngine({ projectId, device, user: userFor(projectId, user), writer: uuid() });
     const events = [];
     const io = createJournalIO({ root, engine, onEvent: (e) => {
+      if (e.type === "forked") saveDeviceId(e.device);
       events.push(e);
       onEvent(e);
     } });
@@ -7358,8 +7583,10 @@ ${serializeElement(root)}
         if (v.notes.manifest !== last.notesManifest || v.notes.items !== last.notesItems) state2.set("notes", v.notes);
         const ids = Object.keys(v.codings);
         const prevIds = last.codings ? Object.keys(last.codings) : null;
-        if (!prevIds || ids.length !== prevIds.length || ids.some((id) => !last.codings[id])) state2.set("codings", v.codings);
-        else for (const id of ids) if (v.codings[id] !== last.codings[id]) state2.set(`codings.${id}`, v.codings[id]);
+        const changed = prevIds ? ids.filter((id) => v.codings[id] !== last.codings[id]) : ids;
+        const documentsChanged = !prevIds || ids.length !== prevIds.length || ids.some((id) => !last.codings[id]);
+        if (documentsChanged || changed.length > 1) state2.set("codings", v.codings);
+        else if (changed.length === 1) state2.set(`codings.${changed[0]}`, v.codings[changed[0]]);
         if (v.themes.themes !== last.themes) state2.set("themes", v.themes);
         if (v.queries.saved !== last.queries) state2.set("queries", v.queries);
         if (v.review !== last.review) state2.set("review", v.review);
@@ -7379,6 +7606,13 @@ ${serializeElement(root)}
         coders: v.coders
       };
     }
+    const canSee = (v) => (kind, e) => {
+      if (!v.project.independentForMe || kind !== "note") return true;
+      const lt = e.fields.get("linkedTo")?.v;
+      if (lt?.type !== "segment") return true;
+      const seg = engine.store.get(`seg:${lt.id}`);
+      return !!seg?.i && v.canon(seg.i.createdBy) === v.canon(engine.user);
+    };
     let pendingRemote = false;
     let dragging = false;
     const busy = () => {
@@ -7387,7 +7621,6 @@ ${serializeElement(root)}
       if (!document.getElementById("modal-overlay")?.classList.contains("hidden")) return true;
       if (!document.getElementById("context-menu")?.classList.contains("hidden")) return true;
       if (document.querySelector(".segment-popover")) return true;
-      if (state2.get("ui.selectedText")) return true;
       const sel = window.getSelection?.();
       if (sel && !sel.isCollapsed && document.getElementById("document-viewer")?.contains(sel.anchorNode)) return true;
       return false;
@@ -7443,6 +7676,7 @@ ${serializeElement(root)}
         }, 0);
       });
     }
+    let saveError = null, saveFailures = 0, pollFailures = 0;
     function setStatus(extra = {}) {
       const here = io.here();
       state2.set("ui.sync", {
@@ -7455,12 +7689,18 @@ ${serializeElement(root)}
         here,
         missingTexts: [...textProblems].filter(([, p]) => p === "missing").map(([id]) => id),
         mismatch: [...textProblems].filter(([, p]) => p === "mismatch").map(([id]) => id),
+        error: saveError,
+        saveFailures,
+        pollFailures,
         ...extra
       }, { trackDirty: false });
     }
     let flushing = null;
     async function flush() {
-      if (flushing) return flushing;
+      while (flushing) {
+        await flushing;
+        if (!engine.journal.dirty || engine.readOnly) return false;
+      }
       flushing = (async () => {
         try {
           const wrote = await io.flush();
@@ -7468,22 +7708,30 @@ ${serializeElement(root)}
             const head = await readPath(root, `koali/coders/${engine.device}/head.json`).catch(() => null);
             if (head) saveMirror(projectId, engine.device, root, head.text, engine.journal.seq);
           }
-          setStatus({ error: null });
+          saveError = null;
+          saveFailures = 0;
+          setStatus();
           return wrote;
         } catch (e) {
           console.error("Saving failed:", e);
-          setStatus({ error: e.message || String(e) });
+          saveError = e.message || String(e);
+          saveFailures++;
+          setStatus();
           return false;
-        } finally {
-          flushing = null;
         }
       })();
-      return flushing;
+      try {
+        return await flushing;
+      } finally {
+        flushing = null;
+      }
     }
     async function poll(opts) {
       try {
         await io.poll(opts);
+        pollFailures = 0;
       } catch (e) {
+        pollFailures++;
         console.warn("Checking for changes failed:", e);
       }
       setStatus();
@@ -7597,6 +7845,8 @@ ${serializeElement(root)}
         project();
         applyToState();
         setStatus();
+        if (!engine.readOnly) io.heartbeat(myName()).catch(() => {
+        });
       },
       /** Give yourself a name in this project if you don't have one yet (never overwrites a name). */
       ensureMyName(name) {
@@ -7610,13 +7860,14 @@ ${serializeElement(root)}
        */
       otherVersions() {
         const v = view || project();
+        const sees = canSee(v);
         const FIELDS = { note: ["title", "content"], code: ["name", "description", "color"], source: ["title", "description"], theme: ["name", "description"], group: ["name"], query: ["name"], project: ["name", "description"] };
         const out = [];
         for (const [kind, fields] of Object.entries(FIELDS)) {
           const keys = kind === "project" ? ["project"] : [...engine.store.keys(kind)];
           for (const key of keys) {
             const e = engine.store.get(key);
-            if (!e || e.fields.get("deleted")?.v === true) continue;
+            if (!e || e.fields.get("deleted")?.v === true || !sees(kind, e)) continue;
             for (const field of fields) {
               const rec = e.fields.get(field);
               if (!rec?.alts?.length) continue;
@@ -7630,12 +7881,14 @@ ${serializeElement(root)}
       recentlyDeleted({ days = 30 } = {}) {
         const v = view || project();
         const since = Date.now() - days * 864e5;
+        const sees = canSee(v);
         const out = [];
-        for (const kind of ["code", "note", "source", "theme", "group", "query"]) {
+        const kinds = v.project.independentForMe ? ["note", "source", "theme", "group", "query"] : ["code", "note", "source", "theme", "group", "query"];
+        for (const kind of kinds) {
           for (const key of engine.store.keys(kind)) {
             const e = engine.store.get(key);
             const d = e.fields.get("deleted");
-            if (d?.v !== true) continue;
+            if (d?.v !== true || !sees(kind, e)) continue;
             const ms = Number(String(d.h).slice(0, 13));
             if (!(ms >= since)) continue;
             out.push({ key, kind, id: splitKey(key).id, label: labelOf(v, kind, splitKey(key).id, e), by: v.canon(d.u), at: new Date(ms).toISOString() });
@@ -7742,36 +7995,52 @@ ${serializeElement(root)}
     }
     return { files, unreadable };
   }
-  var json = (files, path, fallback) => {
-    const bytes = files[path];
-    if (!bytes) return fallback;
-    try {
-      return JSON.parse(new TextDecoder().decode(bytes));
-    } catch {
-      return fallback;
-    }
-  };
   function parseLegacy(files) {
-    const project = json(files, "koali.json", null);
+    const torn = [];
+    const json = (path, fallback) => {
+      const bytes = files[path];
+      if (!bytes) return fallback;
+      try {
+        const v = JSON.parse(new TextDecoder().decode(bytes));
+        if (v && typeof v === "object" && !Array.isArray(v)) return v;
+      } catch {
+      }
+      torn.push(path);
+      return fallback;
+    };
+    const project = json("koali.json", null);
     if (!project || typeof project !== "object") throw new Error("This folder’s koali.json can’t be read.");
-    const codebook = json(files, "codebook.json", { version: 1, codes: [] });
-    const sourcesManifest = json(files, "sources/manifest.json", { sources: [] });
-    const notesManifest = json(files, "notes/manifest.json", { notes: [] });
-    const queries = json(files, "queries/saved-queries.json", { queries: [] });
-    const themes = json(files, "themes.json", { version: 1, themes: [] });
+    const codebook = json("codebook.json", { version: 1, codes: [] });
+    const sourcesManifest = json("sources/manifest.json", { sources: [] });
+    const notesManifest = json("notes/manifest.json", { notes: [] });
+    const queries = json("queries/saved-queries.json", { queries: [] });
+    const themes = json("themes.json", { version: 1, themes: [] });
     const sources = Array.isArray(sourcesManifest.sources) ? sourcesManifest.sources : [];
     const codings = {};
     for (const s of sources) {
-      const c = json(files, `coding/${s?.id}.coding.json`, null);
+      const c = json(`coding/${s?.id}.coding.json`, null);
       codings[s?.id] = c && Array.isArray(c.segments) ? c : { sourceId: s?.id, version: 0, segments: [] };
     }
     const items = {};
+    const missingNotes = [];
     const noteRefs3 = Array.isArray(notesManifest.notes) ? notesManifest.notes : [];
     for (const ref of noteRefs3) {
-      const n = json(files, `notes/${ref?.id}.json`, null);
+      const path = `notes/${ref?.id}.json`;
+      const n = json(path, null);
       if (n) items[ref.id] = n;
+      else if (!files[path]) missingNotes.push(ref?.title || ref?.id || "?");
+    }
+    for (const path of Object.keys(files)) {
+      if (!/\.json$/i.test(path) || torn.includes(path) || path.startsWith(".koali/")) continue;
+      try {
+        JSON.parse(new TextDecoder().decode(files[path]));
+      } catch {
+        torn.push(path);
+      }
     }
     return {
+      torn,
+      missingNotes,
       project,
       codebook: { codes: Array.isArray(codebook.codes) ? codebook.codes : [] },
       sources: { manifest: sources, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
@@ -7815,7 +8084,7 @@ ${serializeElement(root)}
       try {
         const c = JSON.parse(await (await h.getFile()).text());
         const age = now - Date.parse(c.at);
-        out.push({ ...c, fresh: age >= 0 && age < CLAIM_FRESH_MS });
+        out.push({ ...c, done: c.done === true, fresh: Math.abs(age) < CLAIM_FRESH_MS });
       } catch {
       }
     }
@@ -7829,15 +8098,22 @@ ${serializeElement(root)}
       throw new ConversionStopped("unreadable", `${unreadable.length === 1 ? "One of this project’s files" : `${unreadable.length} of this project’s files`} couldn’t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
     }
     const data = parseLegacy(files);
+    if (data.torn.length) {
+      throw new ConversionStopped("torn", `${data.torn.length === 1 ? `This project’s file ${data.torn[0]} is` : `${data.torn.length} of this project’s files are`} incomplete or damaged, so Koali can’t update it safely. If the project is in OneDrive, Dropbox or Google Drive, ${data.torn.length === 1 ? "it" : "they"} may still be downloading; try again in a moment. Nothing was changed.`);
+    }
     const conversion = await convertLegacyProject(legacyStateView(data, user), storage2, onProgress, { pdfAsText: true, includeDocx: false });
+    const busyDocs = conversion.missingDocs.filter((d) => d.problem === "unreadable");
+    if (busyDocs.length) {
+      throw new ConversionStopped("unreadable", `${busyDocs.length === 1 ? `“${busyDocs[0].title}”` : `${busyDocs.length} documents`} couldn’t be read just now. If the project is in OneDrive, Dropbox or Google Drive, ${busyDocs.length === 1 ? "it" : "they"} may still be downloading; try again in a moment. Nothing was changed.`);
+    }
     const docs = [];
     const segments = [];
-    const missing = new Set(conversion.missingDocs.map((d) => d.title));
     for (const src of conversion.input.sources) {
       const text = typeof src.text === "string" ? src.text : "";
       const render = typeof src.text === "string" ? src.render || null : null;
       docs.push({
         entry: {
+          ...typeof src.text === "string" ? {} : { textMissing: true },
           id: src.id,
           title: src.title || src.originalName || "Untitled document",
           type: src.type || "text",
@@ -7895,20 +8171,31 @@ ${serializeElement(root)}
       placed: segments.length - unplaced,
       check: t.ambiguous || 0,
       unplaced,
-      missingDocs: [...missing],
+      missingDocs: conversion.missingDocs.map((d) => ({ title: d.title, problem: d.problem })),
+      missingNotes: data.missingNotes,
       codes: data.codebook.codes.filter((c) => c && !c.deleted).length,
       notes: shape.notes.length
     };
     return { projectId: data.project.projectId || null, created: data.project.created || null, paths, files, docs, shape, summary, conversion };
   }
+  var ALREADY = "Someone else has already updated this project. Close it and open it again in a minute (once your cloud app has caught up).";
+  async function alreadyConverted(root) {
+    if (await readPath(root, "koali/format.json").catch(() => "unreadable")) return true;
+    return (await readClaims(root)).some((c) => c.done);
+  }
   async function claim(root, { device, user, wait }) {
+    if (await alreadyConverted(root)) throw new ConversionStopped("done", ALREADY);
+    const earlier = (await readClaims(root)).find((c) => c.fresh && !c.done && c.device !== device);
+    if (earlier) throw new ConversionStopped("claimed", `${earlier.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
     const now = (/* @__PURE__ */ new Date()).toISOString();
     await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: now }));
     await wait();
-    const claims = (await readClaims(root)).filter((c) => c.fresh);
-    const first = claims[0];
-    if (first && first.device !== device) {
+    const claims = await readClaims(root);
+    const done = claims.find((c) => c.done);
+    const first = claims.filter((c) => c.fresh && !c.done)[0];
+    if (done || first && first.device !== device) {
       await removePath(root, `koali/converting/${device}.json`);
+      if (done) throw new ConversionStopped("done", ALREADY);
       throw new ConversionStopped("claimed", `${first.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
     }
   }
@@ -7925,12 +8212,16 @@ ${serializeElement(root)}
     const b = await readPath(root, `koali/baseline/${written.format.baseline.name}`);
     const parsed = b && parseBaseline(b.text);
     if (!parsed?.ok) throw new ConversionStopped("verify", "The updated project couldn’t be read back, so the old project was left as it was.");
+    const meant = JSON.parse(written.baselineText).entities;
+    if (b.text !== written.baselineText || parsed.dropped || Object.keys(parsed.baseline.entities).length !== Object.keys(meant).length || Object.keys(meant).some((k) => JSON.stringify(parsed.baseline.entities[k]) !== JSON.stringify(meant[k]))) {
+      throw new ConversionStopped("verify", "Some of the project didn’t save correctly, so the old project was left as it was.");
+    }
     const texts = /* @__PURE__ */ new Map();
     for (const d of prepared.docs) {
       const r = await readPath(root, `sources/${d.entry.textFile}`);
       if (!r || r.text !== d.text) throw new ConversionStopped("verify", `The text of “${d.entry.title}” didn’t save correctly, so the old project was left as it was.`);
       const entry = written.entries.find((e) => e.id === d.entry.id);
-      if (entry.textSha !== await sha256(r.text)) throw new ConversionStopped("verify", "A document’s text didn’t check out, so the old project was left as it was.");
+      if (!d.entry.textMissing && entry.textSha !== await sha256(r.text)) throw new ConversionStopped("verify", "A document’s text didn’t check out, so the old project was left as it was.");
       texts.set(d.entry.id, r.text);
     }
     const store = createStore();
@@ -7941,6 +8232,7 @@ ${serializeElement(root)}
     for (const seg of got) {
       if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped("verify", "A coded passage didn’t land on the same words after updating, so the old project was left as it was.");
     }
+    if (v.pending.skipped) throw new ConversionStopped("verify", "Part of the updated project couldn’t be shown, so the old project was left as it was.");
     if (v.sources.manifest.length !== prepared.docs.length) throw new ConversionStopped("verify", "Not every document made it into the updated project, so the old project was left as it was.");
   }
   async function unchangedSince(root, prepared) {
@@ -7950,8 +8242,8 @@ ${serializeElement(root)}
     if (unreadable.length) return false;
     return now.every((p) => same2(files[p], prepared.files[p]));
   }
-  async function removeLegacy(root, paths) {
-    const order = ["koali.json", ...paths.filter((p) => p !== "koali.json")];
+  async function removeAll(root, paths) {
+    const order = [...paths.filter((p) => p === "koali.json"), ...paths.filter((p) => p !== "koali.json")];
     for (const p of order) await removePath(root, p);
     for (const dir of ["coding", "notes", "queries", ".koali"]) {
       const d = await getDir(root, dir);
@@ -7963,6 +8255,7 @@ ${serializeElement(root)}
     const projectId = prepared.projectId || uuid();
     onProgress("Checking nobody else is updating this project…");
     await claim(root, { device, user, wait });
+    let committed = false;
     try {
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
       const zipName = `legacy-backup/${stamp}.zip`;
@@ -7974,7 +8267,7 @@ ${serializeElement(root)}
         created: prepared.created,
         docs: prepared.docs,
         shape: prepared.shape,
-        baselineName: "conversion.json",
+        baselineName: `conversion-${device}.json`,
         skipOriginals: true,
         writeFormat: false
       });
@@ -7983,6 +8276,7 @@ ${serializeElement(root)}
       if (!await unchangedSince(root, prepared)) {
         throw new ConversionStopped("changed", "Someone saved changes to this project while it was being updated, so it wasn’t finished. Ask everyone to close the project, then try again.");
       }
+      if (await alreadyConverted(root)) throw new ConversionStopped("done", ALREADY);
       await writePath(root, "koali/migrated.json", JSON.stringify({
         from: "koali-json",
         at: (/* @__PURE__ */ new Date()).toISOString(),
@@ -7991,11 +8285,14 @@ ${serializeElement(root)}
         files: prepared.paths,
         summary: prepared.summary
       }, null, 2));
+      if (await readPath(root, "koali/format.json").catch(() => "unreadable")) throw new ConversionStopped("done", ALREADY);
       await writePath(root, "koali/format.json", written.formatText);
-      await removeLegacy(root, prepared.paths);
-      return { format: written.format, backup: zipName, report: written.report };
+      committed = true;
+      await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: (/* @__PURE__ */ new Date()).toISOString(), done: true }));
+      const { late } = await tidyLeftovers(root);
+      return { format: written.format, backup: zipName, report: written.report, late };
     } finally {
-      await removePath(root, `koali/converting/${device}.json`);
+      if (!committed) await removePath(root, `koali/converting/${device}.json`);
     }
   }
   async function tidyLeftovers(root) {
@@ -8015,23 +8312,28 @@ ${serializeElement(root)}
       backupFiles = unzipSync(new Uint8Array(await zip.file.arrayBuffer()));
     } catch {
     }
-    const { files } = await readFiles(root, paths);
+    const { files, unreadable } = await readFiles(root, paths);
     const late = {};
     for (const p of paths) if (files[p] && !same2(files[p], backupFiles[p])) late[p] = files[p];
     if (Object.keys(late).length) {
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-      await writePath(root, `legacy-backup/${stamp}-late.zip`, zipSync(late, { level: 6 }));
+      const zipName = `legacy-backup/${stamp}-late.zip`;
+      await writePath(root, zipName, zipSync(late, { level: 6 }));
+      const back = await readPath(root, zipName).catch(() => null);
+      const unzipped = back ? unzipSync(new Uint8Array(await back.file.arrayBuffer())) : {};
+      if (Object.keys(late).some((p) => !same2(unzipped[p], late[p]))) return { late: 0 };
     }
-    await removeLegacy(root, paths);
+    await removeAll(root, paths.filter((p) => !unreadable.includes(p)));
     return { late: Object.keys(late).length };
   }
   async function repairText(root, source, { buildFromOriginal }) {
-    if (!source.originalFile || !source.textSha) return false;
+    if (!source.originalFile || !source.textSha && !source.textMissing) return false;
     const dir = await getDir(root, "sources");
     const r = dir ? await readText(dir, source.originalFile).catch(() => null) : null;
     if (!r) return false;
     const text = await buildFromOriginal(r.file, source.type);
-    if (typeof text !== "string" || await sha256(text) !== source.textSha) return false;
+    if (typeof text !== "string" || source.textSha && await sha256(text) !== source.textSha) return false;
+    if (!source.textSha && !text.length) return false;
     await writePath(root, `sources/${source.textFile}`, text);
     return true;
   }
@@ -8092,10 +8394,19 @@ ${serializeElement(root)}
         lockWhileSaving(state2, false);
         const s = prepared.summary;
         const points = [];
-        points.push(s.passages === s.placed ? s.passages ? `All ${plural5(s.passages, "coded passage", "coded passages")} will be in place.` : "There are no coded passages yet." : `${s.placed} of ${plural5(s.passages, "coded passage", "coded passages")} will be in place.`);
+        points.push(s.passages === s.placed ? s.passages > 1 ? `All ${s.passages} coded passages will be in place.` : s.passages === 1 ? "The coded passage will be in place." : "There are no coded passages yet." : `${s.placed} of ${plural5(s.passages, "coded passage", "coded passages")} will be in place.`);
         if (s.check) points.push(`${plural5(s.check, "passage appears", "passages appear")} more than once in ${s.check === 1 ? "its document" : "their documents"}, so Koali will use the closest match. ${s.check === 1 ? "It’s" : "They’re"} listed under <strong>Needs checking</strong> in Explorer.`);
         if (s.unplaced) points.push(`${plural5(s.unplaced, "passage", "passages")} couldn’t be found in ${s.unplaced === 1 ? "its document" : "their documents"}. ${s.unplaced === 1 ? "It’s" : "They’re"} kept, listed under <strong>Needs checking</strong>.`);
-        for (const title of s.missingDocs) points.push(`“${escapeHtml(title)}” couldn’t be read (its file is missing from the project folder). Its passages are kept under Needs checking.`);
+        const WHY = {
+          missing: "its file is missing from the project folder",
+          replaced: "the file in the project folder has been replaced by a different one with the same name",
+          corrupt: "its file seems to be damaged",
+          unsupported: "Koali can’t read this type of file"
+        };
+        for (const d of s.missingDocs) {
+          points.push(`“${escapeHtml(d.title)}” will have no text, because ${WHY[d.problem] || "its file couldn’t be read"}. Its coded passages are kept, listed under <strong>Needs checking</strong>. If you put the file back later, open the document to rebuild its text.`);
+        }
+        if (s.missingNotes?.length) points.push(`${plural5(s.missingNotes.length, "note is", "notes are")} listed in the project but ${s.missingNotes.length === 1 ? "its file is" : "their files are"} missing, so ${s.missingNotes.length === 1 ? "it" : "they"} can’t be kept: ${s.missingNotes.slice(0, 5).map((t) => `“${escapeHtml(t)}”`).join(", ")}${s.missingNotes.length > 5 ? "…" : ""}.`);
         const m2 = show(state2, `
         <div class="modal-header"><h2>Update “${escapeHtml(s.projectName)}”</h2></div>
         <div class="modal-body refi-report">
@@ -8105,6 +8416,7 @@ ${serializeElement(root)}
           <p class="refi-report-footnote" id="cv-progress"></p>
         </div>
         <div class="modal-footer"><button class="btn" id="cv-notnow">Not now</button><button class="btn btn-primary" id="cv-go">Update project</button></div>`);
+        state2.set("ui.modalLocked", true, { trackDirty: false });
         m2.querySelector("#cv-notnow").addEventListener("click", () => {
           close(state2);
           finish(false);
@@ -8125,7 +8437,7 @@ ${serializeElement(root)}
             });
             lockWhileSaving(state2, false);
             close(state2);
-            resolve({ updated: true, summary: s, backup: done.backup });
+            resolve({ updated: true, summary: s, backup: done.backup, late: done.late || 0 });
           } catch (e) {
             lockWhileSaving(state2, false);
             close(state2);
@@ -8136,11 +8448,12 @@ ${serializeElement(root)}
       })();
     });
   }
-  function showConversionReport(state2, { summary: s, backup: backup2 }) {
+  function showConversionReport(state2, { summary: s, backup: backup2, late = 0 }) {
     const points = [];
     points.push(`${plural5(s.documents, "document", "documents")}, ${plural5(s.codes, "code", "codes")}, ${plural5(s.passages, "coded passage", "coded passages")} and ${plural5(s.notes, "note", "notes")}.`);
     if (s.check || s.unplaced) points.push(`${plural5(s.check + s.unplaced, "passage needs", "passages need")} checking: see <strong>Needs checking</strong> in Explorer.`);
     points.push(`The old files are kept in <code>${escapeHtml(backup2)}</code> inside the project folder.`);
+    if (late) points.push(`${plural5(late, "old file was", "old files were")} saved again while the project was being updated (an older Koali still open somewhere). ${late === 1 ? "It’s" : "They’re"} kept in a “-late” backup in the legacy-backup folder, but ${late === 1 ? "its changes weren’t" : "their changes weren’t"} added to the project.`);
     const m = show(state2, `
     <div class="modal-header"><h2>Project updated</h2><button class="modal-close" id="cv-x">&times;</button></div>
     <div class="modal-body refi-report">${list2(points)}<p>Teammates can now open it at the same time; everyone sees each other’s changes as their cloud storage syncs.</p></div>
@@ -8179,8 +8492,10 @@ ${serializeElement(root)}
           <input type="text" class="coder-name" value="${escapeHtml(c.name || "")}" placeholder="${escapeHtml(coderName(state2, c.id))}" />
           <span class="coder-meta">${c.id === me ? "you · " : ""}${c.id === lead ? "lead · " : ""}${plural6(c.segments, "coded passage", "coded passages")}</span>
           ${c.id !== me ? `<select class="coder-same"><option value="">Same person as…</option>${coders.filter((o) => o.id !== c.id).map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(coderName(state2, o.id))}</option>`).join("")}</select>` : ""}
+          ${c.aliases?.length ? `<div class="coder-aliases">Joined with: ${c.aliases.map((a) => `<span class="coder-alias">${escapeHtml(coderName(state2, a))} <button class="btn-link coder-separate" data-alias="${escapeHtml(a)}" title="Show this coder separately again">Separate</button></span>`).join(", ")}</div>` : ""}
         </div>`).join("")}
     </div>
+    <p class="coders-me"><button class="btn btn-small" id="coders-change-me">Change who I am in this project</button></p>
     <div class="coders-lead">
       <p><strong>Lead:</strong> ${escapeHtml(lead ? coderName(state2, lead) : "nobody yet")}${isLead ? " (you)" : ""}. The lead turns independent coding on and off.</p>
       ${isLead ? "" : '<button class="btn btn-small" id="coders-take-lead">Make me the lead</button>'}
@@ -8200,6 +8515,26 @@ ${serializeElement(root)}
         renderCodersPanel(state2, slot);
       });
     });
+    slot.querySelectorAll(".coder-separate").forEach((b) => b.addEventListener("click", () => {
+      s.ops.setSameAs(b.dataset.alias, null);
+      renderCodersPanel(state2, slot);
+    }));
+    slot.querySelector("#coders-change-me")?.addEventListener("click", async () => {
+      const others = coders.filter((c) => c.id !== me);
+      const globalId = state2.get("user")?.id;
+      const chosen = await pickIdentity(state2, others, state2.get("user"), {
+        title: "Who are you in this project?",
+        intro: "Pick the coder you are. New coding is saved under that name from now on; what you’ve already coded stays as it is (use “Same person as” to join two coders).",
+        newLabel: me === s.view.canon(globalId) ? "Keep being me" : "Me, as myself on this browser",
+        cancellable: true
+      });
+      if (chosen === void 0) {
+        renderCodersPanel(state2, slot);
+        return;
+      }
+      s.setIdentity(chosen || globalId || s.engine.user);
+      renderCodersPanel(state2, slot);
+    });
     slot.querySelector("#coders-take-lead")?.addEventListener("click", () => {
       if (!confirm("Become the lead of this project? Everyone will see that you took over, and you’ll control independent coding.")) return;
       s.ops.takeLead();
@@ -8210,25 +8545,32 @@ ${serializeElement(root)}
       renderCodersPanel(state2, slot);
     });
   }
-  function pickIdentity(state2, coders, user) {
+  function pickIdentity(state2, coders, user, { title, intro, newLabel, cancellable = false } = {}) {
     return new Promise((resolve) => {
       const modal = document.getElementById("modal-content");
       const label = (c) => c.name ? escapeHtml(c.name) : `${escapeHtml(coderName(state2, c.id))} · ${plural6(c.segments, "coded passage", "coded passages")}`;
+      const newText = newLabel ? escapeHtml(newLabel) : `I’m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ""}`;
       modal.innerHTML = `
-      <div class="modal-header"><h2>Which of these is you?</h2></div>
+      <div class="modal-header"><h2>${escapeHtml(title || "Which of these is you?")}</h2></div>
       <div class="modal-body refi-report">
-        <p>This is the first time you’ve opened this project on this browser. If you’ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name.</p>
+        <p>${intro ? escapeHtml(intro) : "This is the first time you’ve opened this project on this browser. If you’ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name."}</p>
         <div class="identity-list">
           ${coders.map((c, i2) => `<label class="identity-option"><input type="radio" name="identity" value="${i2}" /> ${label(c)}</label>`).join("")}
-          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> I’m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ""}</label>
+          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> ${newText}</label>
         </div>
       </div>
-      <div class="modal-footer"><button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+      <div class="modal-footer">${cancellable ? '<button class="btn" id="identity-cancel">Cancel</button>' : ""}<button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+      state2.set("ui.modalLocked", true, { trackDirty: false });
       state2.set("ui.modal", "identity", { trackDirty: false });
+      const done = (value) => {
+        state2.set("ui.modalLocked", false, { trackDirty: false });
+        state2.set("ui.modal", null, { trackDirty: false });
+        resolve(value);
+      };
+      modal.querySelector("#identity-cancel")?.addEventListener("click", () => done(void 0));
       modal.querySelector("#identity-ok").addEventListener("click", () => {
         const v = modal.querySelector('input[name="identity"]:checked')?.value;
-        state2.set("ui.modal", null, { trackDirty: false });
-        resolve(v && v !== "new" ? coders[Number(v)].id : null);
+        done(v && v !== "new" ? coders[Number(v)].id : null);
       });
     });
   }
@@ -8266,6 +8608,10 @@ ${serializeElement(root)}
     async function openFolder(root) {
       const found = await detectFolder(root);
       if (found.kind === "newer") throw new Error("This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.");
+      if (found.kind === "syncing") {
+        showStillSyncing(root, null, found.converting);
+        return false;
+      }
       if (found.kind === "legacy") {
         const done = await convertFlow(state2, root);
         if (!done) return false;
@@ -8322,12 +8668,13 @@ Put your changes back?`),
       if (late) state2.set("ui.status", "Changes made in an older version of Koali after this project was updated weren’t merged; they’re kept in the legacy-backup folder.", { trackDirty: false });
       return true;
     }
-    function showStillSyncing(root, count) {
+    function showStillSyncing(root, count, converting = false) {
       const modal = document.getElementById("modal-content");
+      const what = converting ? "Someone has just updated this project to the new format, and the updated files haven’t all arrived on this computer yet." : count == null ? "Some of this project’s files haven’t fully arrived on this computer yet." : `${count === 1 ? "One file of this project hasn’t" : `${count} files of this project haven’t`} arrived on this computer yet.`;
       modal.innerHTML = `
       <div class="modal-header"><h2>Still syncing</h2><button class="modal-close" id="sync-wait-close">&times;</button></div>
       <div class="modal-body refi-report">
-        <p>${count === 1 ? "One file of this project hasn’t" : `${count} files of this project haven’t`} arrived on this computer yet. Your cloud storage app (OneDrive, Dropbox, Google Drive…) is probably still downloading ${count === 1 ? "it" : "them"}.</p>
+        <p>${what} Your cloud storage app (OneDrive, Dropbox, Google Drive…) is probably still downloading ${count === 1 ? "it" : "them"}.</p>
         <p>Keep the cloud app running, then check again.</p>
       </div>
       <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;
@@ -8489,6 +8836,32 @@ Put your changes back?`),
     return id;
   }
 
+  // app/js/utils/keep-focus.js
+  function keepFocus(container, render) {
+    const el2 = typeof document !== "undefined" ? document.activeElement : null;
+    const inside = el2 && el2.id && container?.contains(el2) && (el2.tagName === "INPUT" || el2.tagName === "TEXTAREA");
+    const id = inside ? el2.id : null;
+    let start = null, end = null;
+    if (inside) {
+      try {
+        start = el2.selectionStart;
+        end = el2.selectionEnd;
+      } catch {
+      }
+    }
+    render();
+    if (!id) return;
+    const again = container.querySelector(`#${CSS.escape(id)}`);
+    if (!again) return;
+    again.focus();
+    if (start != null) {
+      try {
+        again.setSelectionRange(start, end);
+      } catch {
+      }
+    }
+  }
+
   // app/js/components/source-panel.js
   function initSourcePanel(state2, storage2) {
     const listEl = document.getElementById("source-list");
@@ -8523,7 +8896,9 @@ Put your changes back?`),
         }
         html += ungrouped.map((s) => renderSourceItem(s, activeId)).join("");
       }
-      listEl.innerHTML = html;
+      keepFocus(listEl, () => {
+        listEl.innerHTML = html;
+      });
       const searchInput = listEl.querySelector("#source-search-input");
       if (searchInput) {
         searchInput.addEventListener("input", (e) => {
@@ -8567,7 +8942,9 @@ Put your changes back?`),
         ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ""}
       </div>`;
       }).join("");
-      noteListEl.innerHTML = html;
+      keepFocus(noteListEl, () => {
+        noteListEl.innerHTML = html;
+      });
       const searchInput = noteListEl.querySelector("#note-search-input");
       if (searchInput) {
         searchInput.addEventListener("input", (e) => {
@@ -8698,6 +9075,7 @@ Put your changes back?`),
         modal.querySelector("#meta-attrs").appendChild(div);
       });
       modal.querySelector("#meta-save").addEventListener("click", () => {
+        if (readOnlyStop()) return;
         const newAttrs = {};
         const keys = modal.querySelectorAll(".attr-key");
         const vals = modal.querySelectorAll(".attr-val");
@@ -8819,9 +9197,9 @@ Put your changes back?`),
   }
   function renderTranscript(body, text, cues) {
     body.classList.add("doc-canonical-transcript");
-    let pos = 0;
+    let pos2 = 0;
     cues.forEach((cue, i2) => {
-      if (cue.start > pos) body.appendChild(document.createTextNode(text.slice(pos, cue.start)));
+      if (cue.start > pos2) body.appendChild(document.createTextNode(text.slice(pos2, cue.start)));
       const line = document.createElement("span");
       line.className = "canonical-cue";
       line.dataset.cueIndex = i2;
@@ -8837,23 +9215,23 @@ Put your changes back?`),
       }
       line.appendChild(document.createTextNode(text.slice(cue.textStart, cue.end)));
       body.appendChild(line);
-      pos = cue.end;
+      pos2 = cue.end;
     });
-    if (pos < text.length) body.appendChild(document.createTextNode(text.slice(pos)));
+    if (pos2 < text.length) body.appendChild(document.createTextNode(text.slice(pos2)));
   }
   function renderPages(body, text, pages) {
-    let pos = 0;
+    let pos2 = 0;
     for (const page of pages) {
-      if (page.start > pos) body.appendChild(document.createTextNode(text.slice(pos, page.start)));
+      if (page.start > pos2) body.appendChild(document.createTextNode(text.slice(pos2, page.start)));
       const el2 = document.createElement("span");
       el2.className = "canonical-page";
       el2.dataset.page = page.pageNum;
       el2.dataset.label = `Page ${page.pageNum}`;
       el2.textContent = text.slice(page.start, page.end);
       body.appendChild(el2);
-      pos = page.end;
+      pos2 = page.end;
     }
-    if (pos < text.length) body.appendChild(document.createTextNode(text.slice(pos)));
+    if (pos2 < text.length) body.appendChild(document.createTextNode(text.slice(pos2)));
   }
   function canonicalOffset(root, node, offset) {
     if (!root.contains(node)) return -1;
@@ -8906,7 +9284,11 @@ Put your changes back?`),
     let contentRoot = null;
     let canonical = null;
     viewer.addEventListener("mouseup", handleSelection);
+    const dropSelection = () => {
+      if (state2.get("ui.selectedText")) state2.set("ui.selectedText", null, { trackDirty: false });
+    };
     state2.subscribe("sources.activeSourceId", async (sourceId) => {
+      if (state2.get("ui.selectedText")?.sourceId !== sourceId) dropSelection();
       const sources = state2.get("sources.manifest") || [];
       const source = sourceId ? sources.find((s) => s.id === sourceId) : null;
       if (!source) {
@@ -8955,32 +9337,33 @@ Put your changes back?`),
         } catch {
         }
       }
-      return { text, render, mismatch: session?.textProblem(source.id) === "mismatch" };
+      return { text, render, mismatch: session?.textProblem(source.id) === "mismatch", textMissing: !!source.textMissing && !text };
     }
     function renderDocument() {
       viewer.innerHTML = "";
       const container = document.createElement("div");
       container.className = "doc-content";
       contentRoot = container;
-      if (canonical.mismatch) {
+      if (canonical.mismatch || canonical.textMissing) {
+        const source = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
         const warn = document.createElement("div");
         warn.className = "warning";
-        warn.innerHTML = 'This document’s text doesn’t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+        warn.innerHTML = canonical.textMissing ? `Koali has no text for this document: its original file wasn’t available when the project was updated. Its coded passages are kept under <strong>Needs checking</strong> in Explorer. If you put the file back in the project’s <code>sources</code> folder${source?.originalFile ? ` as <code>${escapeHtml(source.originalFile)}</code>` : ""}, Koali can rebuild the text. <button class="btn btn-small" id="doc-repair">Rebuild the text</button>` : 'This document’s text doesn’t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
         viewer.appendChild(warn);
         warn.querySelector("#doc-repair").addEventListener("click", async () => {
           const session = active.session;
-          const source = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
-          const ok = source && await repairText(session.root, source, {
+          const source2 = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
+          const ok = source2 && await repairText(session.root, source2, {
             buildFromOriginal: async (file, type) => {
               const parser = PARSERS2[type];
               return parser ? buildCanonical(type, await parser(file)).text : null;
             }
           }).catch(() => false);
           if (ok) {
-            await session.reloadText(source.id);
+            await session.reloadText(source2.id);
             canonical = null;
             currentSourceId = null;
-            state2.set("sources.activeSourceId", source.id, { trackDirty: false });
+            state2.set("sources.activeSourceId", source2.id, { trackDirty: false });
           } else {
             warn.textContent = "Koali couldn’t rebuild this document’s text from its original file. Its coded passages are unchanged; check them before relying on them.";
           }
@@ -8993,10 +9376,10 @@ Put your changes back?`),
     }
     state2.subscribe("codings", (_v, _old, changedPath) => {
       if (!currentSourceId || !contentRoot) return;
-      if (changedPath === "codings" || changedPath === `codings.${currentSourceId}`) renderHighlights();
+      if (changedPath === "codings" || changedPath === `codings.${currentSourceId}`) syncHighlights();
     });
     state2.subscribe("codebook.codes", () => {
-      if (currentSourceId && contentRoot) renderHighlights();
+      if (currentSourceId && contentRoot) syncHighlights();
     });
     state2.subscribe("sources", () => {
       if (!currentSourceId) return;
@@ -9033,7 +9416,11 @@ Put your changes back?`),
     }
     function handleSelection() {
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !contentRoot || !canonical) return;
+      if (!sel || sel.isCollapsed) {
+        dropSelection();
+        return;
+      }
+      if (!contentRoot || !canonical) return;
       if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) return;
       const range = sel.getRangeAt(0);
       const { text, render } = canonical;
@@ -9064,51 +9451,98 @@ Put your changes back?`),
         speaker
       }, { trackDirty: false });
     }
+    let drawn = /* @__PURE__ */ new Map();
+    const marksOf = (id) => contentRoot.querySelectorAll(`.code-highlight[data-segment-id="${escapeAttr(id)}"]`);
     function renderHighlights() {
+      contentRoot.querySelectorAll(".highlight-tag").forEach((el2) => el2.remove());
       contentRoot.querySelectorAll(".code-highlight").forEach((el2) => {
         const parent = el2.parentNode;
         while (el2.firstChild) parent.insertBefore(el2.firstChild, el2);
         parent.removeChild(el2);
       });
-      contentRoot.querySelectorAll(".highlight-tag").forEach((el2) => el2.remove());
       contentRoot.normalize();
-      const codings = state2.get(`codings.${currentSourceId}`);
-      if (!codings || !codings.segments || codings.segments.length === 0) return;
-      const codeMap = {};
-      for (const c of state2.get("codebook.codes") || []) codeMap[c.id] = c;
-      const sortedSegments = [...codings.segments].sort((a, b) => (b.start?.offset || 0) - (a.start?.offset || 0));
-      for (const segment of sortedSegments) {
-        const code = codeMap[segment.codeId];
-        if (!code) continue;
-        try {
-          const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
-          if (!range) continue;
-          const mark = document.createElement("mark");
-          mark.className = "code-highlight";
-          mark.style.backgroundColor = hexToRGBA(safeColor(code.color, "#FFD700"), 0.3);
-          mark.dataset.segmentId = segment.id;
-          mark.dataset.codeId = segment.codeId;
-          mark.title = code.name;
-          highlightRange(range, mark);
-          if (segment.noteId && state2.get(`notes.items.${segment.noteId}`)) {
-            const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${escapeAttr(segment.id)}"]`);
-            if (domMark) {
-              const noteTag = document.createElement("span");
-              noteTag.className = "highlight-tag highlight-note-tag highlight-note-tag-css";
-              noteTag.dataset.noteId = segment.noteId;
-              noteTag.addEventListener("click", (ev) => {
-                ev.stopPropagation();
-                window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
-              });
-              noteTag.addEventListener("mouseenter", (ev) => showNoteTooltip(ev, segment.noteId));
-              noteTag.addEventListener("mouseleave", hideNoteTooltip);
-              domMark.style.position = "relative";
-              domMark.appendChild(noteTag);
-            }
-          }
-        } catch (e) {
-          console.warn("Could not highlight segment:", segment.id, e.message);
+      drawn = /* @__PURE__ */ new Map();
+      syncHighlights();
+    }
+    function removeHighlight(id) {
+      contentRoot.querySelectorAll(`.highlight-tag[data-segment-id="${escapeAttr(id)}"]`).forEach((el2) => el2.remove());
+      const parents = /* @__PURE__ */ new Set();
+      marksOf(id).forEach((el2) => {
+        const parent = el2.parentNode;
+        while (el2.firstChild) parent.insertBefore(el2.firstChild, el2);
+        parent.removeChild(el2);
+        parents.add(parent);
+      });
+      for (const p of parents) if (p.isConnected) p.normalize();
+      drawn.delete(id);
+    }
+    function syncHighlights() {
+      if (!contentRoot || !currentSourceId) return;
+      const segments = state2.get(`codings.${currentSourceId}`)?.segments || [];
+      const codeMap = new Map((state2.get("codebook.codes") || []).map((c) => [c.id, c]));
+      const want = /* @__PURE__ */ new Map();
+      for (const seg of segments) {
+        const code = codeMap.get(seg.codeId);
+        if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, "#FFD700"), 0.3), name: code.name });
+      }
+      const remove = [];
+      for (const [id, d] of drawn) {
+        const w = want.get(id);
+        if (!w || w.seg !== d.seg) {
+          remove.push(id);
+          continue;
         }
+        if (w.color !== d.color || w.name !== d.name) {
+          marksOf(id).forEach((m) => {
+            m.style.backgroundColor = w.color;
+            m.title = w.name;
+          });
+          drawn.set(id, w);
+        }
+      }
+      const removing = new Set(remove);
+      const add = [...want.values()].filter((w) => !drawn.has(w.seg.id) || removing.has(w.seg.id));
+      if (drawn.size && remove.length + add.length > Math.max(200, drawn.size / 2)) {
+        drawn.clear();
+        renderHighlights();
+        return;
+      }
+      for (const id of remove) removeHighlight(id);
+      add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
+      for (const w of add) drawHighlight(w);
+    }
+    function drawHighlight(w) {
+      const segment = w.seg;
+      try {
+        const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
+        if (!range) return;
+        const mark = document.createElement("mark");
+        mark.className = "code-highlight";
+        mark.style.backgroundColor = w.color;
+        mark.dataset.segmentId = segment.id;
+        mark.dataset.codeId = segment.codeId;
+        mark.title = w.name;
+        highlightRange(range, mark);
+        drawn.set(segment.id, w);
+        if (segment.noteId && state2.get(`notes.items.${segment.noteId}`)) {
+          const domMark = marksOf(segment.id)[0];
+          if (domMark) {
+            const noteTag = document.createElement("span");
+            noteTag.className = "highlight-tag highlight-note-tag highlight-note-tag-css";
+            noteTag.dataset.noteId = segment.noteId;
+            noteTag.dataset.segmentId = segment.id;
+            noteTag.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
+            });
+            noteTag.addEventListener("mouseenter", (ev) => showNoteTooltip(ev, segment.noteId));
+            noteTag.addEventListener("mouseleave", hideNoteTooltip);
+            domMark.style.position = "relative";
+            domMark.appendChild(noteTag);
+          }
+        }
+      } catch (e) {
+        console.warn("Could not highlight segment:", segment.id, e.message);
       }
     }
     function highlightRange(range, mark) {
@@ -9365,6 +9799,11 @@ Put your changes back?`),
     function applyCode(codeId) {
       const sel = state2.get("ui.selectedText");
       if (!sel) return;
+      if (sel.sourceId !== state2.get("sources.activeSourceId")) {
+        state2.set("ui.selectedText", null, { trackDirty: false });
+        return;
+      }
+      if (readOnlyStop()) return;
       ops().addSegment({ sourceId: sel.sourceId, codeId, start: sel.start, end: sel.end, speaker: sel.speaker ?? null });
       window.getSelection()?.removeAllRanges();
       state2.set("ui.selectedText", null, { trackDirty: false });
@@ -9479,6 +9918,7 @@ Put your changes back?`),
           alert("Please enter a code name.");
           return;
         }
+        if (readOnlyStop()) return;
         const description = descField.value.trim();
         state2.set("ui.modal", null, { trackDirty: false });
         onSave(name, description);
@@ -9541,6 +9981,7 @@ Put your changes back?`),
           newCodeDialog(codeId);
           break;
         case "merge": {
+          if (readOnlyStop()) return;
           const targets = codes.filter((c) => c.id !== codeId && !c.deleted);
           const targetName = prompt("Merge into which code? Enter name:\n" + targets.map((c) => `  - ${c.name}`).join("\n"));
           if (!targetName) return;
@@ -9553,6 +9994,7 @@ Put your changes back?`),
           break;
         }
         case "delete":
+          if (readOnlyStop()) return;
           if (!confirm(`Delete code "${code.name}"? Its sub-codes and coded segments are hidden too. You can undo this with Ctrl+Z.`)) return;
           if (!ops().deleteCode(codeId)) alert(LEAD_ONLY);
           break;
@@ -9699,7 +10141,8 @@ Put your changes back?`),
           const codings = activeSourceId ? state2.get(`codings.${activeSourceId}`) : null;
           const segments = codings?.segments || [];
           const preselectedId = segmentContext?.segmentId || existing?.linkedTo?.id;
-          linkTargetEl.innerHTML = '<option value="">Select segment...</option>' + segments.map((s) => {
+          const hiddenLink = existing?.linkedTo?.type === "segment" && existing.linkedTo.id === preselectedId && !segments.some((s) => s.id === preselectedId);
+          linkTargetEl.innerHTML = '<option value="">Select segment...</option>' + (hiddenLink ? `<option value="${escapeAttr(preselectedId)}" data-source-id="${escapeAttr(existing.linkedTo.sourceId || "")}" selected>(the linked passage, not shown in this view)</option>` : "") + segments.map((s) => {
             const label = (s.text || "").slice(0, 60) + ((s.text || "").length > 60 ? "..." : "");
             return `<option value="${escapeAttr(s.id)}" data-source-id="${escapeAttr(activeSourceId)}" ${s.id === preselectedId ? "selected" : ""}>${escapeHtml(label)}</option>`;
           }).join("");
@@ -9707,12 +10150,20 @@ Put your changes back?`),
           linkTargetEl.innerHTML = '<option value="">None</option>';
         }
       }
-      linkTypeEl.addEventListener("change", updateLinkTargets);
+      let linkTouched = false;
+      linkTypeEl.addEventListener("change", () => {
+        linkTouched = true;
+        updateLinkTargets();
+      });
+      linkTargetEl.addEventListener("change", () => {
+        linkTouched = true;
+      });
       updateLinkTargets();
       const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
       document.getElementById("note-close").addEventListener("click", close2);
       document.getElementById("note-cancel").addEventListener("click", close2);
       document.getElementById("note-save").addEventListener("click", () => {
+        if (readOnlyStop()) return;
         const title = document.getElementById("note-title").value.trim() || "Untitled Note";
         const type = document.getElementById("note-type").value;
         const tags = document.getElementById("note-tags").value.split(",").map((t) => t.trim()).filter(Boolean);
@@ -9734,7 +10185,7 @@ Put your changes back?`),
           if (title !== existing.title) changes.title = title;
           if (type !== existing.type) changes.type = type;
           if (content !== original.content) changes.content = content;
-          if (!sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
+          if (linkTouched && !sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
           if (!sameJSON([...tags].sort(), [...existing.tags || []].sort())) changes.tags = tags;
           if (!sameJSON([...linkedNotes].sort(), [...existing.linkedNotes || []].sort())) changes.linkedNotes = linkedNotes;
           if (Object.keys(changes).length) ops().updateNote(noteId, changes);
@@ -9745,6 +10196,7 @@ Put your changes back?`),
       });
       if (existing) {
         document.getElementById("note-delete").addEventListener("click", () => {
+          if (readOnlyStop()) return;
           if (!confirm("Delete this note? You can undo this with Ctrl+Z.")) return;
           ops().deleteNote(noteId);
           close2();
@@ -10037,6 +10489,7 @@ Put your changes back?`),
         alert("Select codes first.");
         return;
       }
+      if (readOnlyStop()) return;
       const name = prompt("Query name:");
       if (!name) return;
       ops().saveQuery({ name, query });
@@ -10773,8 +11226,8 @@ Put your changes back?`),
         const lines = [];
         lines.push("=== IRR Full Report ===");
         lines.push(`Generated,${(/* @__PURE__ */ new Date()).toISOString()}`);
-        lines.push(`Coder 1,"${coderName(state2, coder1).replace(/"/g, '""')}"`);
-        lines.push(`Coder 2,"${coderName(state2, coder2).replace(/"/g, '""')}"`);
+        lines.push(`Coder 1,${csvEscape(coderName(state2, coder1))}`);
+        lines.push(`Coder 2,${csvEscape(coderName(state2, coder2))}`);
         lines.push("");
         lines.push("=== Overall ===");
         lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
@@ -10785,14 +11238,14 @@ Put your changes back?`),
         lines.push("=== Per-Code ===");
         lines.push("Code,Kappa,Agreement,Coder 1 Segments,Coder 2 Segments");
         for (const r of perCode) {
-          lines.push(`"${r.code.name}",${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
+          lines.push(`${csvEscape(r.code.name)},${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
         }
         lines.push("");
         lines.push("=== Disagreements ===");
         lines.push("Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied");
         for (const d of disagreements) {
           const w = where(d.offsetStart);
-          lines.push(`"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
+          lines.push(`${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
         }
         downloadCSV(lines.join("\n"), "irr-full-report.csv");
       });
@@ -10802,7 +11255,7 @@ Put your changes back?`),
           const header = "Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied";
           const rows = disagreements.map((d) => {
             const w = where(d.offsetStart);
-            return `"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
+            return `${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
           });
           downloadCSV([header, ...rows].join("\n"), "irr-disagreements.csv");
         });
@@ -10877,6 +11330,8 @@ Put your changes back?`),
 
         <div id="coders-panel-slot"></div>
 
+        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
+
         <h3 style="margin-bottom:12px;">Actions</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn" id="settings-save-all">Save Now</button>
@@ -10943,7 +11398,7 @@ Put your changes back?`),
         const header = "Code Name,Description,Color,Parent,Created";
         const rows = codes.filter((c) => !c.deleted).map((c) => {
           const parent = c.parentId ? codes.find((p) => p.id === c.parentId)?.name || "" : "";
-          return [csvEscape3(c.name), csvEscape3(c.description), c.color, csvEscape3(parent), c.created].join(",");
+          return [csvEscape(c.name), csvEscape(c.description), c.color, csvEscape(parent), c.created].join(",");
         });
         downloadCSV([header, ...rows].join("\n"), "codebook.csv");
       });
@@ -10979,7 +11434,7 @@ Put your changes back?`),
         runExport(ev.currentTarget, "Importing…", () => importCodebookFlow(state2), { status: "Import failed", message: "Koali couldn’t import the codebook." });
       });
       document.getElementById("settings-export-segments").addEventListener("click", () => {
-        const codings = state2.get("codings") || {};
+        const codings = active.session?.exportCodings() || state2.get("codings") || {};
         const sources = state2.get("sources.manifest") || [];
         const codes = state2.get("codebook.codes") || [];
         downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state2, id)), "coded-segments.csv");
@@ -10996,13 +11451,6 @@ Put your changes back?`),
         downloadCSV(themesToCSV(themes, codes, codings, (id) => coderName(state2, id)), "themes.csv");
       });
     }
-  }
-  function csvEscape3(str2) {
-    if (!str2) return "";
-    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
-      return '"' + str2.replace(/"/g, '""') + '"';
-    }
-    return str2;
   }
 
   // app/js/components/explorer.js
@@ -11473,6 +11921,7 @@ Put your changes back?`),
           alert("Please enter a theme name.");
           return;
         }
+        if (readOnlyStop()) return;
         const description = modal.querySelector("#theme-desc-input").value.trim();
         const checkedCodes = [...modal.querySelectorAll("#theme-code-selector input:checked")].map((cb) => cb.value);
         if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes });
@@ -11630,6 +12079,9 @@ Put your changes back?`),
       }));
     }
     changesBtn.addEventListener("click", openChanges);
+    renderPresence();
+    renderFilter();
+    renderBadge();
   }
 
   // app/js/app.js
@@ -11690,10 +12142,25 @@ Put your changes back?`),
       colour = "var(--warning, #E9C46A)";
       title = "Saving…";
     }
-    if (!sync.readOnly && (sync.unreadable || sync.missingTexts?.length)) title += " · some files are still syncing to this computer";
+    if (!sync.readOnly && (sync.unreadable || sync.torn || sync.missingTexts?.length)) title += " · some files are still syncing to this computer";
     if (sync.lastPoll) title += ` · checked for changes at ${new Date(sync.lastPoll).toLocaleTimeString()}`;
     dot.style.color = colour;
     dot.title = title;
+    const banner = document.getElementById("sync-banner");
+    if (banner) {
+      let msg = "", danger = false;
+      if (sync.readOnly === "other-tab") msg = "This project is open in another tab or window on this computer. This one is read-only: changes made here aren’t saved.";
+      else if (sync.readOnly) {
+        msg = "Someone saved this project with a newer version of Koali, so it’s read-only here. Reload the page to update Koali.";
+        danger = true;
+      } else if (sync.saveFailures >= 2) {
+        msg = `Koali can’t save to the project folder (${sync.error}). It keeps trying; check the folder is still there and your cloud app is running before you close this tab.`;
+        danger = true;
+      } else if (sync.pollFailures >= 3) msg = "Koali can’t check the project folder for teammates’ changes. It keeps trying; check the folder is still there.";
+      banner.textContent = msg;
+      banner.classList.toggle("hidden", !msg);
+      banner.classList.toggle("danger", danger);
+    }
   });
   state.subscribe("project", (project) => {
     if (project) {
@@ -11711,6 +12178,7 @@ Put your changes back?`),
     } else {
       overlay.classList.add("hidden");
       document.getElementById("modal-content").innerHTML = "";
+      if (state.get("ui.modalLocked")) state.set("ui.modalLocked", false, { trackDirty: false });
     }
   });
   document.getElementById("modal-overlay").addEventListener("click", (e) => {
@@ -11766,6 +12234,10 @@ Put your changes back?`),
     });
   }
   var isTyping = (el2) => !!el2 && (el2.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el2.tagName));
+  var liveSelection = () => {
+    const sel = window.getSelection?.();
+    return !!sel && !sel.isCollapsed && !!document.getElementById("document-viewer")?.contains(sel.anchorNode);
+  };
   function showHistoryResult(r, verb) {
     if (!r) return;
     const notes = [];
@@ -11795,7 +12267,7 @@ Put your changes back?`),
       if (typing) return;
       if (e.key >= "1" && e.key <= "9" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const sel = state.get("ui.selectedText");
-        if (sel) {
+        if (sel && liveSelection()) {
           const codes = state.get("codebook.codes") || [];
           const rootCodes = codes.filter((c) => !c.parentId && !c.deleted);
           const idx = parseInt(e.key) - 1;
@@ -11805,7 +12277,7 @@ Put your changes back?`),
           }
         }
       }
-      if (e.key === "/" && state.get("ui.selectedText") && !isMod) {
+      if (e.key === "/" && state.get("ui.selectedText") && liveSelection() && !isMod) {
         e.preventDefault();
         const input = document.getElementById("quick-code-search");
         if (input) input.focus();

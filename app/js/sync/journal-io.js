@@ -14,7 +14,7 @@ import { parseJournal, parseBaseline, serializeJournal } from './schema.js';
 import { aheadBy } from './hlc.js';
 import { uuid } from '../utils/uuid.js';
 
-export const SEAL_BYTES = 512 * 1024;
+export const SEAL_BYTES = 256 * 1024;
 const FULL_RESCAN_MS = 60000;
 const SKEW_NOTICE_MS = 60 * 60 * 1000;
 
@@ -23,7 +23,8 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
   const sealedRead = new Set(); // sealed paths already merged
   const presence = new Map();  // device → { userId, name, at }
   const status = { unreadable: new Set(), torn: new Set(), lastPoll: 0, lastFlush: 0, newer: false };
-  let ownHeadSeq = 0;           // seq of our head as we last wrote or adopted it
+  let known = null;             // { writer, seq } of our head as we last adopted or wrote it
+  let ownHeadProblem = false;   // our head exists but couldn't be read at open: never overwrite it
   let lastFullScan = 0;
   let writes = 0;               // local journal changes, to know whether a flush caught everything
   engine.onChange((ev) => { if (ev.local) writes++; });
@@ -52,14 +53,17 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
 
   /** Pick up where this device's last session left off. */
   async function openOwn() {
+    ownHeadProblem = false;
     const dir = await getDir(root, ownDir());
     if (!dir) return;
-    const r = await readText(dir, 'head.json').catch(() => null);
-    const p = r && parseJournal(r.text);
-    if (p?.ok && (!p.journal.projectId || p.journal.projectId === engine.projectId)) {
-      engine.adoptOwn(p.journal);
-      ownHeadSeq = p.journal.seq;
-    }
+    let r;
+    try { r = await readText(dir, 'head.json'); } catch { ownHeadProblem = true; return; } // e.g. not downloaded yet
+    if (!r) return;
+    const p = parseJournal(r.text);
+    if (!p.ok) { if (p.reason === 'newer') markNewer(); else ownHeadProblem = true; return; }
+    if (p.journal.projectId && p.journal.projectId !== engine.projectId) { ownHeadProblem = true; return; }
+    engine.adoptOwn(p.journal);
+    known = { writer: p.journal.writer, seq: p.journal.seq };
   }
 
   function mergeJournal(path, j, deviceFromPath) {
@@ -77,6 +81,7 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
     const fullScan = full || t - lastFullScan > FULL_RESCAN_MS;
     if (fullScan) lastFullScan = t;
     let merged = 0;
+    await readBaselines(); // any that weren't readable before (still downloading)
     const codersDir = await getDir(root, 'koali/coders');
     for (const [devName, devHandle] of await list(codersDir)) {
       if (devHandle.kind !== 'directory') continue;
@@ -127,41 +132,59 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
   }
 
   /**
-   * Save this device's journal if it changed. Before writing, check nobody
-   * else has written our head since we last did (two machines with the same
-   * device id, e.g. a copied browser profile): if so, continue as a new device.
+   * Save this device's journal if it changed. We only ever overwrite a head
+   * we've read or written ourselves: if another session has written it since
+   * (two machines with the same device id, e.g. a copied browser profile), or
+   * it exists but can't be read, this session continues as a new device.
    */
   async function flush() {
     if (engine.readOnly || !engine.journal.dirty) return false;
     const startWrites = writes;
-    const dir = await getDir(root, ownDir(), { create: true });
-    const r = await readText(dir, 'head.json').catch(() => null);
-    const p = r && parseJournal(r.text);
-    if (p?.ok && p.journal.writer && p.journal.writer !== engine.journal.writer && p.journal.seq > ownHeadSeq) {
-      // Another session writes this head. Keep its fields (merge them in), and move to our own device id.
-      engine.mergeFile(p.journal.entities, { device: p.journal.device, user: p.journal.user, seq: p.journal.seq });
+    let dir = await getDir(root, ownDir(), { create: true });
+    let foreign = ownHeadProblem;
+    if (!foreign) {
+      let r = null;
+      try { r = await readText(dir, 'head.json'); } catch { foreign = true; }
+      if (r) {
+        const p = parseJournal(r.text);
+        if (!p.ok) foreign = true;
+        else {
+          const ours = p.journal.writer === engine.journal.writer;
+          const asAdopted = known && p.journal.writer === known.writer && p.journal.seq === known.seq;
+          if (!ours && !asAdopted) {
+            foreign = true;
+            engine.mergeFile(p.journal.entities, { device: p.journal.device, user: p.journal.user, seq: p.journal.seq });
+          }
+        }
+      }
+    }
+    if (foreign) {
       engine.fork(uuid(), uuid());
-      ownHeadSeq = 0;
+      ownHeadProblem = false;
+      known = null;
       onEvent({ type: 'forked', device: engine.device });
-      return flush();
+      dir = await getDir(root, ownDir(), { create: true });
     }
     let text = engine.journal.serialize();
     if (text.length > sealBytes) {
-      // Seal the current head as an immutable part, then start an empty head.
-      const n = engine.journal.sealed + 1;
+      // Seal the current fields as an immutable part (never reusing a part's
+      // name), then keep in the head only what was written meanwhile.
+      const taken = (await list(dir)).map(([n]) => /^sealed-(\d+)\.json$/.exec(n)).filter(Boolean).map(m => Number(m[1]));
+      const n = Math.max(engine.journal.sealed, ...taken, 0) + 1;
+      const snapshot = engine.journal.snapshot();
       const sealedText = serializeJournal({
         projectId: engine.projectId, device: engine.device, writer: engine.journal.writer, user: engine.user,
-        seq: engine.journal.seq, sealed: n, entities: engine.journal.entities,
+        seq: engine.journal.seq, sealed: n, entities: snapshot,
       });
       await writeFile(dir, `sealed-${n}.json`, sealedText);
       const back = await readText(dir, `sealed-${n}.json`);
       if (!back || !parseJournal(back.text).ok) throw new Error('Koali couldn\u2019t verify a saved part of your work. It will try again.');
       sealedRead.add(`${ownDir()}/sealed-${n}.json`);
-      engine.journal.sealed_(n);
+      engine.journal.sealed_(n, snapshot);
       text = engine.journal.serialize();
     }
     await writeFile(dir, 'head.json', text);
-    ownHeadSeq = engine.journal.seq;
+    known = { writer: engine.journal.writer, seq: engine.journal.seq };
     if (writes === startWrites) engine.journal.markClean();
     status.lastFlush = now();
     return true;
@@ -173,6 +196,8 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
 
   return {
     readBaselines, openOwn, poll, flush, heartbeat,
+    /** Baselines listed but not (yet) readable: the project isn't complete here. */
+    baselinesPending: () => [...status.unreadable, ...status.torn].filter(p => p.startsWith('koali/baseline/')),
     presence: () => presence,
     status,
     /** Devices seen in the last `ms`, other than this one. */

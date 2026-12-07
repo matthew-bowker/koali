@@ -49,8 +49,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         f('code', id, 'parentId', parentId),
         f('code', id, 'order', typeof order === 'number' ? order : nextOrder()),
       ];
-      write(changes, `Create code \u201C${name}\u201D`);
-      return id;
+      return write(changes, `Create code \u201C${name}\u201D`) ? id : null;
     },
     updateCode(id, changes) {
       if (!codeById(id)) return null;
@@ -67,7 +66,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       if (!codeById(id) || independentBlocks()) return null;
       return write([f('code', id, 'deleted', true)], 'Delete code');
     },
-    restoreCode(id) { return write([f('code', id, 'deleted', false)], 'Restore code'); },
+    restoreCode(id) { return independentBlocks() ? null : write([f('code', id, 'deleted', false)], 'Restore code'); },
     /** Merge `sourceId` into `targetId`: its passages show under the target; its sub-codes move. */
     mergeCodes(sourceId, targetId) {
       const src = codeById(sourceId), tgt = codeById(targetId);
@@ -84,8 +83,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     addSegment({ sourceId, codeId, start, end, speaker = null, selectionId = null }) {
       if (!codeById(codeId) || !view().sources.manifest.some(s => s.id === sourceId)) return null;
       const id = uuid();
-      write([{ key: keyOf('seg', id), create: { sourceId, codeId, start, end, speaker, selectionId, created: nowIso(), createdBy: me() } }], 'Code passage');
-      return id;
+      return write([{ key: keyOf('seg', id), create: { sourceId, codeId, start, end, speaker, selectionId, created: nowIso(), createdBy: me() } }], 'Code passage') ? id : null;
     },
     removeSegment(id) { return write([f('seg', id, 'deleted', true)], 'Remove code from passage'); },
     restoreSegment(id) { return write([f('seg', id, 'deleted', false)], 'Restore passage'); },
@@ -103,8 +101,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         ...[...new Set(tags)].map(t => f('note', id, `t.${t}`, true)),
         ...[...new Set(linkedNotes)].filter(n => n !== id).map(n => f('note', id, `l.${n}`, true)),
       ];
-      write(changes, `Create note \u201C${title}\u201D`);
-      return id;
+      return write(changes, `Create note \u201C${title}\u201D`) ? id : null;
     },
     /** Only the fields given are written, so a teammate's edit to another field survives. */
     updateNote(id, changes) {
@@ -131,14 +128,14 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     createTheme({ name, description = '', color = '#8B5CF6', codeIds = [] } = {}) {
       const id = uuid();
       const valid = codeIds.filter(c => codeById(c));
-      write([
+      const rec = write([
         { key: keyOf('theme', id), create: { created: nowIso(), createdBy: me() } },
         f('theme', id, 'name', name || 'New Theme'),
         f('theme', id, 'description', description),
         f('theme', id, 'color', color),
         ...[...new Set(valid)].map(c => f('theme', id, `m.${c}`, true)),
       ], `Create theme \u201C${name}\u201D`);
-      return id;
+      return rec ? id : null;
     },
     updateTheme(id, changes) {
       const cur = view().themes.themes.find(t => t.id === id);
@@ -148,7 +145,9 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       if ('codeIds' in changes) {
         const next = new Set(changes.codeIds.filter(c => codeById(c)));
         for (const c of next) if (!cur.codeIds.includes(c)) out.push(f('theme', id, `m.${c}`, true));
-        for (const c of cur.codeIds) if (!next.has(c)) out.push(f('theme', id, `m.${c}`, false));
+        const v = view();
+        const members = engine.store.prefixed(keyOf('theme', id), 'm.').filter(([, r]) => r.v === true).map(([c]) => c);
+        for (const c of members) { const r = v.resolveCode ? v.resolveCode(c) : c; if (!r || !next.has(r)) out.push(f('theme', id, `m.${c}`, false)); }
       }
       return write(out, 'Edit theme');
     },
@@ -157,20 +156,28 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       if (!valid.length) return null;
       return write(valid.map(c => f('theme', id, `m.${c}`, true)), 'Add code to theme');
     },
-    removeCodesFromTheme(id, codeIds) { return write(codeIds.map(c => f('theme', id, `m.${c}`, false)), 'Remove code from theme'); },
+    removeCodesFromTheme(id, codeIds) {
+      // A theme can hold a code through codes later merged into it: clear those too.
+      const v = view();
+      const gone = new Set(codeIds);
+      const members = engine.store.prefixed(keyOf('theme', id), 'm.').filter(([, r]) => r.v === true).map(([c]) => c);
+      const out = new Set(codeIds);
+      for (const c of members) if (gone.has(v.resolveCode ? v.resolveCode(c) : c)) out.add(c);
+      return write([...out].map(c => f('theme', id, `m.${c}`, false)), 'Remove code from theme');
+    },
     deleteTheme(id) { return write([f('theme', id, 'deleted', true)], 'Delete theme'); },
     restoreTheme(id) { return write([f('theme', id, 'deleted', false)], 'Restore theme'); },
 
     // ── Documents and groups ──
     /** `info`: what's fixed at import (type, files, sha, sizes…); the text file must already be written. */
     createSource({ id = uuid(), title, description = '', attributes = {}, info }) {
-      write([
+      const rec = write([
         { key: keyOf('source', id), create: { imported: nowIso(), importedBy: me(), ...info } },
         f('source', id, 'title', title),
         f('source', id, 'description', description),
         ...Object.entries(attributes).map(([k, v]) => f('source', id, `a.${k}`, v == null ? null : String(v))),
       ], `Add document \u201C${title}\u201D`);
-      return id;
+      return rec ? id : null;
     },
     updateSource(id, { title, description, attributes } = {}) {
       const cur = view().sources.manifest.find(s => s.id === id);
@@ -188,8 +195,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     restoreSource(id) { return write([f('source', id, 'deleted', false)], 'Restore document'); },
     createGroup({ name, sourceIds = [] }) {
       const id = uuid();
-      write([{ key: keyOf('group', id), create: { created: nowIso(), createdBy: me() } }, f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group \u201C${name}\u201D`);
-      return id;
+      return write([{ key: keyOf('group', id), create: { created: nowIso(), createdBy: me() } }, f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group \u201C${name}\u201D`) ? id : null;
     },
     renameGroup(id, name) { return write([f('group', id, 'name', name)], 'Rename group'); },
     addToGroup(id, sourceId) { return write([f('group', id, `m.${sourceId}`, true)], 'Add to group'); },
@@ -199,8 +205,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     // ── Saved queries ──
     saveQuery({ name, query }) {
       const id = uuid();
-      write([{ key: keyOf('query', id), create: { created: nowIso(), createdBy: me() } }, f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query \u201C${name}\u201D`);
-      return id;
+      return write([{ key: keyOf('query', id), create: { created: nowIso(), createdBy: me() } }, f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query \u201C${name}\u201D`) ? id : null;
     },
     renameQuery(id, name) { return write([f('query', id, 'name', name)], 'Rename query'); },
     deleteQuery(id) { return write([f('query', id, 'deleted', true)], 'Delete query'); },
@@ -230,6 +235,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     useVersion(key, field, value) {
       const ALLOWED = new Set(['title', 'content', 'name', 'description', 'color', 'deleted']);
       if (!ALLOWED.has(field)) return null;
+      if (key.startsWith('code:') && field === 'deleted' && independentBlocks()) return null; // only the lead, while coding independently
       return write([{ key, field, value }], field === 'deleted' ? 'Restore' : 'Use another version');
     },
     /** Codebook import: the merge result's new codes and themes, and new theme members, as one change. */

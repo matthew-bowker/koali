@@ -37,6 +37,16 @@ export function deviceId() {
   return d;
 }
 
+/**
+ * Keep using `id` as this browser's device id from now on: after another
+ * computer turned out to share this browser's id (a copied profile), this one
+ * moved to a new id, and it should stay there rather than collide again.
+ */
+export function saveDeviceId(id) {
+  if (overrides().device || !id) return;
+  ls('koali-device', id);
+}
+
 /** Your coder id in a project: one you picked for it here, else your Koali identity. */
 export function userFor(projectId, globalUser) {
   const o = overrides();

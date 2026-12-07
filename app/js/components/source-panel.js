@@ -1,8 +1,9 @@
 import { getSourceIcon, isTranscriptType } from '../models/source.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 import { coderName } from '../utils/coders.js';
-import { ops, active } from '../project/active.js';
+import { ops, active, readOnlyStop } from '../project/active.js';
 import { addDocument } from '../project/add-documents.js';
+import { keepFocus } from '../utils/keep-focus.js';
 
 export function initSourcePanel(state, storage) {
   const listEl = document.getElementById('source-list');
@@ -56,7 +57,7 @@ export function initSourcePanel(state, storage) {
       html += ungrouped.map(s => renderSourceItem(s, activeId)).join('');
     }
 
-    listEl.innerHTML = html;
+    keepFocus(listEl, () => { listEl.innerHTML = html; });
 
     // Search input handler
     const searchInput = listEl.querySelector('#source-search-input');
@@ -114,7 +115,7 @@ export function initSourcePanel(state, storage) {
       </div>`;
     }).join('');
 
-    noteListEl.innerHTML = html;
+    keepFocus(noteListEl, () => { noteListEl.innerHTML = html; });
 
     const searchInput = noteListEl.querySelector('#note-search-input');
     if (searchInput) {
@@ -266,6 +267,7 @@ export function initSourcePanel(state, storage) {
     });
 
     modal.querySelector('#meta-save').addEventListener('click', () => {
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const newAttrs = {};
       const keys = modal.querySelectorAll('.attr-key');
       const vals = modal.querySelectorAll('.attr-val');

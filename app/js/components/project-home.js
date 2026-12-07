@@ -53,6 +53,7 @@ export function initProjectHome(state) {
   async function openFolder(root) {
     const found = await detectFolder(root);
     if (found.kind === 'newer') throw new Error('This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.');
+    if (found.kind === 'syncing') { showStillSyncing(root, null, found.converting); return false; }
     if (found.kind === 'legacy') {
       const done = await convertFlow(state, root);
       if (!done) return false;
@@ -99,12 +100,16 @@ export function initProjectHome(state) {
     return true;
   }
 
-  function showStillSyncing(root, count) {
+  function showStillSyncing(root, count, converting = false) {
     const modal = document.getElementById('modal-content');
+    const what = converting
+      ? 'Someone has just updated this project to the new format, and the updated files haven\u2019t all arrived on this computer yet.'
+      : count == null ? 'Some of this project\u2019s files haven\u2019t fully arrived on this computer yet.'
+      : `${count === 1 ? 'One file of this project hasn\u2019t' : `${count} files of this project haven\u2019t`} arrived on this computer yet.`;
     modal.innerHTML = `
       <div class="modal-header"><h2>Still syncing</h2><button class="modal-close" id="sync-wait-close">&times;</button></div>
       <div class="modal-body refi-report">
-        <p>${count === 1 ? 'One file of this project hasn\u2019t' : `${count} files of this project haven\u2019t`} arrived on this computer yet. Your cloud storage app (OneDrive, Dropbox, Google Drive\u2026) is probably still downloading ${count === 1 ? 'it' : 'them'}.</p>
+        <p>${what} Your cloud storage app (OneDrive, Dropbox, Google Drive\u2026) is probably still downloading ${count === 1 ? 'it' : 'them'}.</p>
         <p>Keep the cloud app running, then check again.</p>
       </div>
       <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;

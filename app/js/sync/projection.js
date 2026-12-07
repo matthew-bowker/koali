@@ -27,12 +27,13 @@ const byId = (k) => splitKey(k).id;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function createProjector() {
-  let prev = { segs: new Map(), codings: new Map(), parts: {} };
+  let prev = { segs: new Map(), notes: new Map(), codings: new Map(), parts: {} };
 
   function project(store, { texts = new Map(), me = null, coderFilter = 'all' } = {}) {
+    let skipped = 0; // entities that couldn't be shown (malformed data from a newer or broken app)
     // ── Users and identity ──
     const users = new Map();
-    for (const key of store.keys('user')) {
+    for (const key of [...store.keys('user')].sort()) {
       const e = store.get(key);
       users.set(byId(key), { id: byId(key), name: val(e, 'name', null), color: val(e, 'color', null), sameAs: val(e, 'sameAs', null) });
     }
@@ -73,15 +74,22 @@ export function createProjector() {
     const mergeEdge = new Map();
     for (const [id, e] of rawCodes) { const t = val(e, 'mergedInto', null); if (t && t !== id && rawCodes.has(t)) mergeEdge.set(id, { to: t, h: fieldH(e, 'mergedInto') }); }
     breakCycles(mergeEdge);
+    // Follow merges to the code a passage or theme now belongs to.
+    const resolveMerge = (id) => { const seen = new Set(); let cur = id; while (mergeEdge.has(cur) && !seen.has(cur)) { seen.add(cur); cur = mergeEdge.get(cur).to; } return cur; };
+    // Parent edges point at the code the parent now lives on (after merges),
+    // so a cycle made through a merge is found and broken like any other.
     const parentEdge = new Map();
-    for (const [id, e] of rawCodes) { const p = val(e, 'parentId', null); if (p && p !== id && rawCodes.has(p)) parentEdge.set(id, { to: p, h: fieldH(e, 'parentId') }); }
+    for (const [id, e] of rawCodes) {
+      const raw = val(e, 'parentId', null);
+      if (!raw || !rawCodes.has(raw)) continue;
+      const p = resolveMerge(raw);
+      if (p !== id) parentEdge.set(id, { to: p, h: fieldH(e, 'parentId') });
+    }
     breakCycles(parentEdge);
 
     const deleted = (id) => !!val(rawCodes.get(id), 'deleted', false);
     const retired = (id) => mergeEdge.has(id);
-    // Follow merges to the code a passage or theme now belongs to.
-    const resolveMerge = (id) => { const seen = new Set(); let cur = id; while (mergeEdge.has(cur) && !seen.has(cur)) { seen.add(cur); cur = mergeEdge.get(cur).to; } return cur; };
-    const parentOf = (id) => { const p = parentEdge.get(id)?.to; return p ? resolveMerge(p) : null; };
+    const parentOf = (id) => parentEdge.get(id)?.to || null;
     const hiddenCache = new Map();
     const hidden = (id) => {
       if (hiddenCache.has(id)) return hiddenCache.get(id);
@@ -128,22 +136,24 @@ export function createProjector() {
     for (const key of store.keys('source')) {
       const e = store.get(key);
       if (!e.i || val(e, 'deleted', false)) continue;
-      const id = byId(key);
-      liveSources.add(id);
-      const attributes = {};
-      for (const [name, rec] of store.prefixed(key, 'a.').sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
-      manifest.push({
-        id,
-        ...e.i,
-        filename: e.i.textFile,
-        textModel: 'canonical',
-        title: val(e, 'title', e.i.originalName || 'Untitled document'),
-        description: val(e, 'description', ''),
-        attributes,
-        importedBy: canon(e.i.importedBy) || null,
-        duration: null,
-        textAvailable: texts.has(id),
-      });
+      try {
+        const id = byId(key);
+        const attributes = {};
+        for (const [name, rec] of store.prefixed(key, 'a.').sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
+        manifest.push({
+          id,
+          ...e.i,
+          filename: e.i.textFile,
+          textModel: 'canonical',
+          title: val(e, 'title', e.i.originalName || 'Untitled document'),
+          description: val(e, 'description', ''),
+          attributes,
+          importedBy: canon(e.i.importedBy) || null,
+          duration: null,
+          textAvailable: texts.has(id),
+        });
+        liveSources.add(id);
+      } catch { skipped++; }
     }
     manifest.sort((a, b) => String(a.imported).localeCompare(String(b.imported)) || a.id.localeCompare(b.id));
     const sourceOrder = new Map(manifest.map((m, k) => [m.id, k]));
@@ -157,91 +167,115 @@ export function createProjector() {
     }
     groups.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
 
+    // ── Views ──
+    const filter = independentForMe ? 'me' : coderFilter || 'all';
+    const visible = (seg) => filter === 'all' ? true : filter === 'me' ? seg.createdBy === meC : seg.createdBy === canon(filter);
+
     // ── Notes (before segments: a passage's badge comes from its notes) ──
-    const noteList = [];
+    const noteRaw = [];
     const noteForSeg = new Map(); // segId → { id, ic }
     for (const key of store.keys('note')) {
       const e = store.get(key);
       if (val(e, 'deleted', false) || (!e.i && !e.fields.has('title'))) continue;
       const id = byId(key);
+      noteRaw.push([key, e]);
       const linkedTo = val(e, 'linkedTo', null);
-      const last = latest(e);
-      noteList.push({
-        id,
-        type: val(e, 'type', 'analytic'),
-        title: val(e, 'title', 'Untitled Note'),
-        content: val(e, 'content', ''),
-        linkedTo,
-        created: e.i?.created || hlcIso(e.ic),
-        createdBy: canon(e.i?.createdBy) || null,
-        modified: hlcIso(last?.h) || e.i?.modified || null, modifiedBy: canon(last?.u) || canon(e.i?.modifiedBy) || null,
-        tags: store.prefixed(key, 't.').filter(([, r]) => r.v === true).map(([t]) => t).sort(),
-        linkedNotes: store.prefixed(key, 'l.').filter(([, r]) => r.v === true).map(([n]) => n).sort(),
-        _ic: e.ic || '',
-      });
-      if (linkedTo?.type === 'segment' && linkedTo.id) {
+      if (linkedTo?.type === 'segment' && typeof linkedTo.id === 'string') {
         const cur = noteForSeg.get(linkedTo.id);
         const mine = { id, ic: e.ic || '' };
         if (!cur || mine.ic < cur.ic || (mine.ic === cur.ic && id < cur.id)) noteForSeg.set(linkedTo.id, mine);
       }
     }
-    const liveNotes = new Set(noteList.map(n => n.id));
+    const liveNotes = new Set(noteRaw.map(([k]) => byId(k)));
+    const noteList = [];
+    const nextNotes = new Map();
+    for (const [key, e] of noteRaw) {
+      try {
+        const id = byId(key);
+        const last = latest(e);
+        const createdBy = canon(e.i?.createdBy) || null;
+        const modifiedBy = canon(last?.u) || canon(e.i?.modifiedBy) || null;
+        const linkedNotes = store.prefixed(key, 'l.').filter(([n, r]) => r.v === true && liveNotes.has(n)).map(([n]) => n).sort();
+        // A note is rebuilt only when it (or who wrote it, or which linked notes still exist) changed.
+        const fp = `${e.stamp}|${createdBy}|${modifiedBy}|${linkedNotes.join(',')}`;
+        let note = prev.notes.get(id);
+        if (!note || note._fp !== fp) {
+          note = {
+            id,
+            type: val(e, 'type', 'analytic'),
+            title: val(e, 'title', 'Untitled Note'),
+            content: val(e, 'content', ''),
+            linkedTo: val(e, 'linkedTo', null),
+            created: e.i?.created || hlcIso(e.ic),
+            createdBy,
+            modified: hlcIso(last?.h) || e.i?.modified || null, modifiedBy,
+            tags: store.prefixed(key, 't.').filter(([, r]) => r.v === true).map(([t]) => t).sort(),
+            linkedNotes,
+          };
+          Object.defineProperty(note, '_fp', { value: fp, enumerable: false });
+        }
+        nextNotes.set(id, note);
+        noteList.push({ note, ic: e.ic || '' });
+      } catch { skipped++; }
+    }
 
     // ── Segments ──
     const allBySource = new Map(); // unfiltered (for IRR, the lead's exports)
     const review = { unplaced: [], toCheck: [] };
     const missingTexts = new Set();
+    const visibleSegIds = new Set();
     let pendingSegments = 0;
     const nextSegs = new Map();
     for (const key of store.keys('seg')) {
-      const e = store.get(key);
-      if (!e.i || val(e, 'deleted', false)) continue;
-      const i = e.i;
-      if (!liveSources.has(i.sourceId)) continue;
-      const codeId = resolveCode(i.codeId);
-      if (!codeId) { if (!rawCodes.has(resolveMerge(i.codeId))) pendingSegments++; continue; }
-      const id = byId(key);
-      const text = texts.get(i.sourceId);
-      if (text === undefined) missingTexts.add(i.sourceId);
-      const checked = !!val(e, 'checked', false);
-      const noteId = noteForSeg.get(id)?.id || null;
-      const createdBy = canon(i.createdBy) || null;
-      const segText = i.unplaced ? (i.legacyText || '') : text === undefined ? (i.legacyText || '') : text.slice(i.start?.offset ?? 0, i.end?.offset ?? 0);
-      const fp = `${e.stamp}|${codeId}|${noteId}|${createdBy}|${segText.length}|${segText.slice(0, 32)}`;
-      let seg = prev.segs.get(id);
-      if (!seg || seg._fp !== fp) {
-        seg = {
-          id, codeId,
-          start: i.start, end: i.end,
-          text: segText,
-          speaker: i.speaker ?? null,
-          created: i.created || hlcIso(e.ic), createdBy,
-          noteId,
-          selectionId: i.selectionId || null,
-          ...(i.unplaced ? { unplaced: true } : {}),
-          ...(i.legacyText != null ? { legacyText: i.legacyText } : {}),
-          ...(i.status ? { status: i.status } : {}),
-          checked,
-        };
-        Object.defineProperty(seg, '_fp', { value: fp, enumerable: false });
-      }
-      nextSegs.set(id, seg);
-      if (i.unplaced) { if (!checked) review.unplaced.push({ sourceId: i.sourceId, segment: seg }); continue; }
-      if (i.status === 'ambiguous' && !checked) review.toCheck.push({ sourceId: i.sourceId, segment: seg });
-      if (!allBySource.has(i.sourceId)) allBySource.set(i.sourceId, []);
-      allBySource.get(i.sourceId).push(seg);
+      try {
+        const e = store.get(key);
+        if (!e.i || val(e, 'deleted', false)) continue;
+        const i = e.i;
+        if (!liveSources.has(i.sourceId)) continue;
+        const codeId = resolveCode(i.codeId);
+        if (!codeId) { if (!rawCodes.has(resolveMerge(i.codeId))) pendingSegments++; continue; }
+        const id = byId(key);
+        const text = texts.get(i.sourceId);
+        if (text === undefined) missingTexts.add(i.sourceId);
+        const checked = !!val(e, 'checked', false);
+        const noteId = noteForSeg.get(id)?.id || null;
+        const createdBy = canon(i.createdBy) || null;
+        const segText = i.unplaced ? (i.legacyText || '') : text === undefined ? (i.legacyText || '') : text.slice(i.start?.offset ?? 0, i.end?.offset ?? 0);
+        const fp = `${e.stamp}|${codeId}|${noteId}|${createdBy}|${segText.length}|${segText.slice(0, 32)}`;
+        let seg = prev.segs.get(id);
+        if (!seg || seg._fp !== fp) {
+          seg = {
+            id, codeId,
+            start: i.start, end: i.end,
+            text: segText,
+            speaker: i.speaker ?? null,
+            created: i.created || hlcIso(e.ic), createdBy,
+            noteId,
+            selectionId: i.selectionId || null,
+            ...(i.unplaced ? { unplaced: true } : {}),
+            ...(i.legacyText != null ? { legacyText: i.legacyText } : {}),
+            ...(i.status ? { status: i.status } : {}),
+            checked,
+          };
+          Object.defineProperty(seg, '_fp', { value: fp, enumerable: false });
+        }
+        nextSegs.set(id, seg);
+        const shown = visible(seg);
+        if (shown) visibleSegIds.add(id);
+        if (i.unplaced) { if (shown && !checked) review.unplaced.push({ sourceId: i.sourceId, segment: seg }); continue; }
+        if (shown && i.status === 'ambiguous' && !checked) review.toCheck.push({ sourceId: i.sourceId, segment: seg });
+        if (!allBySource.has(i.sourceId)) allBySource.set(i.sourceId, []);
+        allBySource.get(i.sourceId).push(seg);
+      } catch { skipped++; }
     }
+    review.unplaced.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
+    review.toCheck.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
 
-    // ── Views ──
-    const filter = independentForMe ? 'me' : coderFilter || 'all';
-    const visible = (seg) => filter === 'all' ? true : filter === 'me' ? seg.createdBy === meC : seg.createdBy === canon(filter);
     const codings = {};
-    const visibleSegIds = new Set();
     const nextCodings = new Map();
     for (const src of manifest) {
       const all = (allBySource.get(src.id) || []).sort((a, b) => (a.start?.offset ?? 0) - (b.start?.offset ?? 0) || a.id.localeCompare(b.id));
       const segs = filter === 'all' ? all : all.filter(visible);
-      for (const s of segs) visibleSegIds.add(s.id);
       const old = prev.codings.get(src.id);
       const reuse = old && old.segments.length === segs.length && old.segments.every((s, k) => s === segs[k]);
       const obj = reuse ? old : { sourceId: src.id, version: segs.length, segments: segs };
@@ -249,10 +283,10 @@ export function createProjector() {
       nextCodings.set(src.id, obj);
     }
     // Notes on passages you can't see are hidden in independent coding.
-    const notesShown = noteList.filter(n => !(independentForMe && n.linkedTo?.type === 'segment' && !visibleSegIds.has(n.linkedTo.id)));
-    notesShown.sort((a, b) => String(a._ic).localeCompare(String(b._ic)) || a.id.localeCompare(b.id));
+    const notesShown = noteList.filter(({ note: n }) => !(independentForMe && n.linkedTo?.type === 'segment' && !visibleSegIds.has(n.linkedTo.id)));
+    notesShown.sort((a, b) => String(a.ic).localeCompare(String(b.ic)) || a.note.id.localeCompare(b.note.id));
     const items = {};
-    for (const n of notesShown) { const { _ic, ...rest } = n; rest.linkedNotes = rest.linkedNotes.filter(x => liveNotes.has(x)); items[n.id] = rest; }
+    for (const { note } of notesShown) items[note.id] = note;
 
     // ── Themes and queries ──
     const themes = [];
@@ -283,8 +317,10 @@ export function createProjector() {
     const addCoder = (id) => { const c = canon(id); if (c && !coderMap.has(c)) coderMap.set(c, { id: c, name: users.get(c)?.name || null, color: users.get(c)?.color || null, segments: 0, aliases: [] }); return c; };
     for (const u of users.keys()) { const c = addCoder(u); if (c !== u) coderMap.get(c).aliases.push(u); }
     for (const info of store.devices().values()) if (info.user) addCoder(info.user);
-    for (const segs of allBySource.values()) for (const s of segs) { const c = addCoder(s.createdBy); if (c) coderMap.get(c).segments++; }
+    // In independent coding you don't learn how much others have coded.
+    for (const segs of allBySource.values()) for (const s of segs) { const c = addCoder(s.createdBy); if (c && (!independentForMe || c === meC)) coderMap.get(c).segments++; }
     if (me) addCoder(me);
+    for (const c of coderMap.values()) c.aliases.sort();
     const coders = [...coderMap.values()].sort((a, b) => (a.name || '\uFFFF').localeCompare(b.name || '\uFFFF') || a.id.localeCompare(b.id));
 
     const parts = {
@@ -296,8 +332,14 @@ export function createProjector() {
       review, coders,
     };
     // Reuse identical parts so callers can compare by identity.
-    for (const k of Object.keys(parts)) if (prev.parts[k] && same(prev.parts[k], parts[k])) parts[k] = prev.parts[k];
-    prev = { segs: nextSegs, codings: nextCodings, parts };
+    for (const k of Object.keys(parts)) {
+      const old = prev.parts[k];
+      if (!old) continue;
+      // Notes are compared one by one (each is rebuilt only when it changed).
+      const unchanged = k === 'items' ? sameMembers(old, parts[k]) : same(old, parts[k]);
+      if (unchanged) parts[k] = old;
+    }
+    prev = { segs: nextSegs, notes: nextNotes, codings: nextCodings, parts };
 
     return {
       project: parts.project,
@@ -310,13 +352,19 @@ export function createProjector() {
       queries: { saved: parts.saved },
       review: parts.review,
       coders: parts.coders,
-      pending: { missingTexts: [...missingTexts], segments: pendingSegments },
+      pending: { missingTexts: [...missingTexts], segments: pendingSegments, skipped },
       canon,
+      resolveCode,
     };
   }
 
   return { project };
 }
+
+const sameMembers = (a, b) => {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k, n) => k === kb[n] && a[k] === b[k]);
+};
 
 const ord = (o) => (typeof o === 'number' && Number.isFinite(o) ? o : Number.MAX_SAFE_INTEGER);
 

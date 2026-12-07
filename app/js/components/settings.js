@@ -6,6 +6,7 @@ import { renderCodersPanel } from './coders-panel.js';
 import { coderName } from '../utils/coders.js';
 import { storeSet } from '../sync/identity.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
+import { csvEscape } from '../utils/csv.js';
 
 export function initSettings(state, storage) {
   // Listen for settings modal
@@ -61,6 +62,8 @@ export function initSettings(state, storage) {
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <div id="coders-panel-slot"></div>
+
+        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <h3 style="margin-bottom:12px;">Actions</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -177,7 +180,9 @@ export function initSettings(state, storage) {
     });
 
     document.getElementById('settings-export-segments').addEventListener('click', () => {
-      const codings = state.get('codings') || {};
+      // Everyone's passages (whatever "Show coding from" says), like the REFI-QDA export;
+      // only your own while you're coding independently and aren't the lead.
+      const codings = active.session?.exportCodings() || state.get('codings') || {};
       const sources = state.get('sources.manifest') || [];
       const codes = state.get('codebook.codes') || [];
       downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state, id)), 'coded-segments.csv');
@@ -198,10 +203,3 @@ export function initSettings(state, storage) {
   }
 }
 
-function csvEscape(str) {
-  if (!str) return '';
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
-}

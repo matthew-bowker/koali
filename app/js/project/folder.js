@@ -8,21 +8,39 @@
  *   syncing" instead of a half-empty project.
  */
 import { getDir, list, readPath, writePath, sha256 } from '../sync/fs.js';
-import { parseFormat, FOLDER_FORMAT, FOLDER_VERSION, serializeBaseline } from '../sync/schema.js';
+import { parseFormat, parseBaseline, FOLDER_FORMAT, FOLDER_VERSION, serializeBaseline } from '../sync/schema.js';
 import { shapeToBaseline } from '../sync/baseline.js';
 import { uuid } from '../utils/uuid.js';
 
 const SYSTEM_FILES = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
 
-/** 'v2' | 'newer' | 'legacy' | 'empty' | 'other', plus the parsed format for v2. */
-export async function detectFolder(root) {
-  const f = await readPath(root, 'koali/format.json').catch(() => null);
+/** How long a finished conversion's format.json may take to arrive before the old files count as not converted. */
+export const CONVERT_ARRIVAL_MS = 10 * 60 * 1000;
+
+/**
+ * 'v2' | 'newer' | 'legacy' | 'syncing' | 'empty' | 'other', plus the parsed
+ * format for v2. 'syncing': a format.json (or a conversion) that's still
+ * arriving from the cloud. Never 'legacy' then: converting again would clash.
+ */
+export async function detectFolder(root, { now = Date.now() } = {}) {
+  let f;
+  try { f = await readPath(root, 'koali/format.json'); } catch { return { kind: 'syncing' }; }
   if (f) {
     const format = parseFormat(f.text);
     if (format) return { kind: format.newer ? 'newer' : 'v2', format };
+    return { kind: 'syncing' }; // there, but not all of it yet
   }
   const legacy = await readPath(root, 'koali.json').catch(() => null);
-  if (legacy) return { kind: 'legacy' };
+  if (legacy) {
+    // Someone finished updating it, but their format.json hasn't arrived here yet.
+    const migrated = await readPath(root, 'koali/migrated.json').catch(() => null);
+    if (migrated) {
+      let at = NaN;
+      try { at = Date.parse(JSON.parse(migrated.text).at); } catch { /* half-arrived */ }
+      if (!(Math.abs(now - at) > CONVERT_ARRIVAL_MS)) return { kind: 'syncing', converting: true };
+    }
+    return { kind: 'legacy' };
+  }
   const names = (await list(root)).map(([n]) => n).filter(n => !SYSTEM_FILES.test(n));
   return { kind: names.length ? 'other' : 'empty' };
 }
@@ -47,7 +65,7 @@ export async function createProjectFolder(root) {
 
 /** Files listed in format.json that aren't here yet (or are still arriving). */
 export async function missingFiles(root, format) {
-  const needed = [...(format.baseline ? [{ path: `koali/baseline/${format.baseline.name}`, size: format.baseline.size }] : []), ...format.files];
+  const needed = [...(format.baseline ? [{ path: `koali/baseline/${format.baseline.name}`, size: format.baseline.size, baseline: true }] : []), ...format.files];
   const missing = [];
   for (const f of needed) {
     const parts = f.path.split('/');
@@ -57,9 +75,21 @@ export async function missingFiles(root, format) {
       try {
         const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
         ok = f.size == null || file.size === f.size;
+        // The baseline must also be complete (a newer one is the session's to report).
+        if (ok && f.baseline) { const p = parseBaseline(await file.text()); ok = p.ok || p.reason === 'newer'; }
       } catch { ok = false; }
     }
     if (!ok) missing.push(f.path);
+  }
+  // Any other baseline here (e.g. from two updates that raced) must be complete too:
+  // the project is read from all of them.
+  const dir = await getDir(root, 'koali/baseline');
+  for (const [name, h] of await list(dir)) {
+    const path = `koali/baseline/${name}`;
+    if (h.kind !== 'file' || !name.endsWith('.json') || needed.some(f => f.path === path)) continue;
+    let ok = false;
+    try { const p = parseBaseline(await (await h.getFile()).text()); ok = p.ok || p.reason === 'newer'; } catch { ok = false; }
+    if (!ok) missing.push(path);
   }
   return missing;
 }
@@ -78,9 +108,11 @@ export async function writeProjectFolder(root, { projectId, created, docs, shape
   const total = docs.length + 2;
   for (const d of docs) {
     onProgress(n++, total);
-    const textSha = await sha256(d.text);
+    // A document whose text couldn't be made (its original is missing) has no
+    // text to check against yet: its .txt is empty until it's rebuilt.
+    const textSha = d.entry.textMissing ? null : await sha256(d.text);
     await writePath(root, `sources/${d.entry.textFile}`, d.text);
-    files.push({ path: `sources/${d.entry.textFile}`, size: new TextEncoder().encode(d.text).length, sha256: textSha });
+    if (!d.entry.textMissing) files.push({ path: `sources/${d.entry.textFile}`, size: new TextEncoder().encode(d.text).length, sha256: textSha });
     if (d.render) await writePath(root, `sources/${d.entry.renderFile}`, JSON.stringify(d.render));
     if (d.original && !skipOriginals) await writePath(root, `sources/${d.original.file}`, d.original.bytes);
     entries.push({ ...d.entry, textSha });

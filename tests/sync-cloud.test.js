@@ -194,7 +194,8 @@ test('a journal from a newer Koali makes the project read-only instead of misrea
   await put(a.root, 'koali/coders/future/head.json', JSON.stringify({ format: 'koali-journal', schema: 99, seq: 1, entities: {}, end: { seq: 1, count: 0 } }));
   await a.io.poll();
   assert.equal(a.engine.readOnly, 'newer-version');
-  assert.equal(a.ops.createCode({ name: 'x' }) && a.view().codebook.codes.some(c => c.name === 'x'), false);
+  assert.equal(a.ops.createCode({ name: 'x' }), null, 'a refused create says so (so dialogs can stay open)');
+  assert.equal(a.view().codebook.codes.some(c => c.name === 'x'), false);
 });
 
 test('reopening continues the same journal without losing earlier fields', async () => {

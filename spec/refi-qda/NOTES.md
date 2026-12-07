@@ -153,7 +153,7 @@ A project folder can be shared through a cloud app (OneDrive, Dropbox, Google Dr
 
 **One writer per file.**
 - Every change goes through `sync/ops.js`.
-- An op writes fields `[value, hlc, baseHlc]` into this device's journal, `koali/coders/<device>/head.json`. When the head grows past about 512 KB it becomes an immutable `sealed-n.json`.
+- An op writes fields `[value, hlc, baseHlc]` into this device's journal, `koali/coders/<device>/head.json`. When the head grows past about 256 KB it becomes an immutable `sealed-n.json`.
 - No device ever writes another device's file.
 - Every parseable journal under `coders/` is merged, including cloud "conflicted copies". Merging only moves fields forward, so extra copies are harmless.
 
@@ -179,36 +179,43 @@ A project folder can be shared through a cloud app (OneDrive, Dropbox, Google Dr
 
 **Session** (`sync/session.js`).
 - Your ops apply at once.
-- Teammates' changes, polled every 3 s visible and 15 s hidden, wait while you have a selection, drag, menu or dialog open.
+- Teammates' changes, polled every 3 s visible and 15 s hidden, wait while you have a live text selection in the document, a drag, a menu or a dialog open. A selection you've let go of (`ui.selectedText` left over) doesn't hold them back; it's dropped when you click in the text or open another document, and number keys only code a live selection.
+- A save that keeps failing, or checks for changes that keep failing, show a banner (not just the status dot); so does a read-only tab. A save already in progress is followed by another if you changed something meanwhile, including when closing.
 - Flushing:
   - happens every 5 s, on Ctrl+S and when the tab is hidden; `beforeunload` asks first;
-  - before writing, the head is re-read: another session's `writer` nonce means two machines share this device id, and this session forks to a new id;
+  - before writing, the head is re-read: another session's `writer` nonce (or a head that can't be read) means two machines share this device id, and this session forks to a new id, which this browser then keeps;
+  - sealing writes the snapshot as `sealed-<n>.json` (numbered past any part already there) and keeps in the head only what was written meanwhile;
   - the head is mirrored to IndexedDB with the folder handle. If the folder's copy is missing or older, Koali asks before putting it back (a version-history restore may be deliberate).
-- Web Lock `koali:<projectId>:<device>`: a second tab is read-only and reloads from the folder when it gets the lock.
+- Web Lock `koali:<projectId>:<device>`: a second tab is read-only and reloads from the folder when it gets the lock. Operations there return null; dialogs that save stay open and say why, so nothing typed is lost.
 - Presence heartbeat: every 30 s.
 
 **Folder.**
-- `koali/format.json` is the commit marker and is written last. It lists the baseline and texts (size and sha); a missing or short file shows "Still syncing".
+- `koali/format.json` is the commit marker and is written last. It lists the baseline and texts (size and sha); a missing or short file, or any baseline that doesn't parse, shows "Still syncing". So does a `format.json` that's there but incomplete, and old files next to a `migrated.json` less than 10 minutes old (an update whose `format.json` hasn't arrived): never "convert again".
+- Every file read from the folder is type-checked field by field (`validField` in `sync/schema.js`); a wrong-typed value is set aside, never shown. Koali refuses to write one (`engine.write` throws). The projection skips, and counts, any entity it still can't show.
 - Documents: `sources/<id>.txt` (with sha recorded in `_i.textSha`), `.render.json`, `.original.<ext>`.
 
 **Updating version-1 projects** (`project/convert.js`) runs in this order:
 1. read the old files as bytes;
 2. dry run (`convertLegacyProject`) with a report;
-3. a claim in `koali/converting/<device>.json` (5 s, then the earliest claim wins);
+3. a claim in `koali/converting/<device>.json`: stop if `format.json` exists, a claim is marked `done`, or someone else's claim is fresh (within 10 minutes either way, for clocks that are off); otherwise write ours, wait 5 s, and the earliest claim wins;
 4. a byte-exact zip in `legacy-backup/` (read back and checked);
-5. texts plus `koali/baseline/conversion.json` (verified against the dry run);
+5. texts plus `koali/baseline/conversion-<device>.json` (one per device, so two updates that raced anyway merge instead of overwriting each other), verified field by field against what was meant and against the dry run's passage texts;
 6. stop if the old files changed meanwhile;
-7. `migrated.json`, then `format.json`, then the old files are deleted (`koali.json` first).
+7. `migrated.json`, then `format.json` (refused if one has appeared meanwhile), then our claim is marked `done`, then the old files are deleted (`koali.json` first): any that changed since the backup are first zipped as `-late` (read back), so an old tab's last-moment save is kept.
+
+Before any of this, files that are there but aren't readable JSON (half-synced) stop the update, and so does a document whose original can't be read right now. A document whose original is truly missing gets an empty text with `textMissing` and no `textSha`; its passages are kept as unplaced, and the viewer offers to rebuild the text once the file is back.
 
 Old files that reappear later are deleted if identical to the backup, otherwise zipped as `-late`.
 
 **Identity.**
 - `koali-device` and `koali-identity:<projectId>` live in localStorage (namespaced in tests through the iframe name).
-- A browser new to a project with coders asks "Which of these is you?".
+- A browser new to a project with coders asks "Which of these is you?" (it can't be clicked away). Settings → Coders has "Change who I am in this project", and each joined identity ("Same person as") has "Separate".
+- In independent coding, non-leads see only their own passages everywhere, including Needs checking, coder counts and Recent changes (notes on others' passages are left out; codes can only be restored by the lead).
 
 **Tests.**
 - `tests/sync.test.js`: unit tests.
 - `tests/sync-cloud.test.js`: three replicas with late, reordered, half-written and conflicted-copy delivery must converge (stress-checked over 40 seeds).
 - `tests/convert.test.js`.
-- `tests/browser/together.html`: two app instances on one folder, 31 checks.
+- `tests/review-*.test.js`: regressions from the adversarial reviews (sealing, forks, undo/redo, cycles, conversion races, torn files, independent-coding leaks, CSV formulas).
+- `tests/browser/together.html`: two app instances on one folder, 43 checks.
 - `tests/browser/convert.html`.

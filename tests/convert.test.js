@@ -96,7 +96,9 @@ test('converting an old project: everything placed, backed up, old files gone, o
   assert.deepEqual([...after['sources/talk.vtt']], [...before['sources/talk.vtt']]);
   const zip = unzipSync(after[backup]);
   for (const p of prepared.paths) assert.deepEqual([...zip[p]], [...before[p]], `${p} backed up byte for byte`);
-  assert.ok(!Object.keys(after).some(p => p.startsWith('koali/converting/')), 'claim removed');
+  const claims = Object.keys(after).filter(p => p.startsWith('koali/converting/'));
+  assert.deepEqual(claims, ['koali/converting/dev-a.json'], 'only our claim, now marked done');
+  assert.equal(JSON.parse(new TextDecoder().decode(after[claims[0]])).done, true);
 
   const v = await openConverted(root);
   const texts = Object.values(v.codings).flatMap(c => c.segments).map(s => s.text).sort();
@@ -137,11 +139,12 @@ test('a second person converting at the same time stops instead of racing', asyn
 test('a document whose file is missing keeps its passages as "couldn’t be placed"', async () => {
   const root = await legacyProject({ withMissingDoc: true });
   const prepared = await prepareConversion(root, { storage: storageFor(root), user: ME });
-  assert.deepEqual(prepared.summary.missingDocs, ['Gone']);
+  assert.deepEqual(prepared.summary.missingDocs, [{ title: 'Gone', problem: 'missing' }]);
   assert.equal(prepared.summary.unplaced, 1);
   await commitConversion(root, prepared, { device: 'dev-a', user: ME, wait: async () => {} });
   const v = await openConverted(root);
-  assert.ok(v.sources.manifest.some(s => s.title === 'Gone'));
+  const gone = v.sources.manifest.find(s => s.title === 'Gone');
+  assert.ok(gone && gone.textMissing && gone.textSha === null, 'marked as having no text yet (nothing to check it against)');
   assert.deepEqual(v.review.unplaced.map(r => r.segment.text), ['lost']);
 });
 

@@ -117,4 +117,9 @@ export function initCollab(state) {
     }));
   }
   changesBtn.addEventListener('click', openChanges);
+
+  // The project may already be open when this starts: draw once now.
+  renderPresence();
+  renderFilter();
+  renderBadge();
 }

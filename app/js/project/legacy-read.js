@@ -35,34 +35,53 @@ export async function readFiles(root, paths) {
   return { files, unreadable };
 }
 
-const json = (files, path, fallback) => {
-  const bytes = files[path];
-  if (!bytes) return fallback;
-  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { return fallback; }
-};
-
-/** The old project's data, shaped like Koali's state, from file bytes. */
+/**
+ * The old project's data, shaped like Koali's state, from file bytes.
+ * `torn` lists files that are there but aren't readable JSON (half-synced, or
+ * damaged): the caller must not convert them as if they were empty.
+ * `missingNotes` lists notes the notes list names but whose file isn't there.
+ */
 export function parseLegacy(files) {
-  const project = json(files, 'koali.json', null);
+  const torn = [];
+  const json = (path, fallback) => {
+    const bytes = files[path];
+    if (!bytes) return fallback;
+    try {
+      const v = JSON.parse(new TextDecoder().decode(bytes));
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+    } catch { /* below */ }
+    torn.push(path);
+    return fallback;
+  };
+  const project = json('koali.json', null);
   if (!project || typeof project !== 'object') throw new Error('This folder\u2019s koali.json can\u2019t be read.');
-  const codebook = json(files, 'codebook.json', { version: 1, codes: [] });
-  const sourcesManifest = json(files, 'sources/manifest.json', { sources: [] });
-  const notesManifest = json(files, 'notes/manifest.json', { notes: [] });
-  const queries = json(files, 'queries/saved-queries.json', { queries: [] });
-  const themes = json(files, 'themes.json', { version: 1, themes: [] });
+  const codebook = json('codebook.json', { version: 1, codes: [] });
+  const sourcesManifest = json('sources/manifest.json', { sources: [] });
+  const notesManifest = json('notes/manifest.json', { notes: [] });
+  const queries = json('queries/saved-queries.json', { queries: [] });
+  const themes = json('themes.json', { version: 1, themes: [] });
   const sources = Array.isArray(sourcesManifest.sources) ? sourcesManifest.sources : [];
   const codings = {};
   for (const s of sources) {
-    const c = json(files, `coding/${s?.id}.coding.json`, null);
+    const c = json(`coding/${s?.id}.coding.json`, null);
     codings[s?.id] = c && Array.isArray(c.segments) ? c : { sourceId: s?.id, version: 0, segments: [] };
   }
   const items = {};
+  const missingNotes = [];
   const noteRefs = Array.isArray(notesManifest.notes) ? notesManifest.notes : [];
   for (const ref of noteRefs) {
-    const n = json(files, `notes/${ref?.id}.json`, null);
+    const path = `notes/${ref?.id}.json`;
+    const n = json(path, null);
     if (n) items[ref.id] = n;
+    else if (!files[path]) missingNotes.push(ref?.title || ref?.id || '?');
+  }
+  // Other JSON files of the project that are there but unreadable (not read above).
+  for (const path of Object.keys(files)) {
+    if (!/\.json$/i.test(path) || torn.includes(path) || path.startsWith('.koali/')) continue;
+    try { JSON.parse(new TextDecoder().decode(files[path])); } catch { torn.push(path); }
   }
   return {
+    torn, missingNotes,
     project,
     codebook: { codes: Array.isArray(codebook.codes) ? codebook.codes : [] },
     sources: { manifest: sources, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },

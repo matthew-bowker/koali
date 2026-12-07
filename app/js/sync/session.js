@@ -18,7 +18,7 @@ import { createOps } from './ops.js';
 import { createHistory } from './undo.js';
 import { parseJournal } from './schema.js';
 import { readPath, readText, getDir, sha256 } from './fs.js';
-import { deviceId, userFor, namespace, rememberIdentity } from './identity.js';
+import { deviceId, saveDeviceId, userFor, namespace, rememberIdentity } from './identity.js';
 import { splitKey } from './schema.js';
 import { saveMirror, loadMirror, sameFolder } from './mirror.js';
 import { uuid } from '../utils/uuid.js';
@@ -30,7 +30,10 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   const device = deviceId();
   const engine = createEngine({ projectId, device, user: userFor(projectId, user), writer: uuid() });
   const events = [];
-  const io = createJournalIO({ root, engine, onEvent: (e) => { events.push(e); onEvent(e); } });
+  const io = createJournalIO({ root, engine, onEvent: (e) => {
+    if (e.type === 'forked') saveDeviceId(e.device);
+    events.push(e); onEvent(e);
+  } });
   await io.readBaselines();
   await io.openOwn();
   await io.poll({ full: true });
@@ -79,8 +82,11 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       if (v.notes.manifest !== last.notesManifest || v.notes.items !== last.notesItems) state.set('notes', v.notes);
       const ids = Object.keys(v.codings);
       const prevIds = last.codings ? Object.keys(last.codings) : null;
-      if (!prevIds || ids.length !== prevIds.length || ids.some(id => !last.codings[id])) state.set('codings', v.codings);
-      else for (const id of ids) if (v.codings[id] !== last.codings[id]) state.set(`codings.${id}`, v.codings[id]);
+      const changed = prevIds ? ids.filter(id => v.codings[id] !== last.codings[id]) : ids;
+      // One document changed: say which. Several: one notice for all of them.
+      const documentsChanged = !prevIds || ids.length !== prevIds.length || ids.some(id => !last.codings[id]);
+      if (documentsChanged || changed.length > 1) state.set('codings', v.codings);
+      else if (changed.length === 1) state.set(`codings.${changed[0]}`, v.codings[changed[0]]);
       if (v.themes.themes !== last.themes) state.set('themes', v.themes);
       if (v.queries.saved !== last.queries) state.set('queries', v.queries);
       if (v.review !== last.review) state.set('review', v.review);
@@ -93,6 +99,18 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     };
   }
 
+  /**
+   * In independent coding, a note on someone else's passage is theirs to see:
+   * Recent changes leaves it out like the rest of the view does.
+   */
+  const canSee = (v) => (kind, e) => {
+    if (!v.project.independentForMe || kind !== 'note') return true;
+    const lt = e.fields.get('linkedTo')?.v;
+    if (lt?.type !== 'segment') return true;
+    const seg = engine.store.get(`seg:${lt.id}`);
+    return !!seg?.i && v.canon(seg.i.createdBy) === v.canon(engine.user);
+  };
+
   // ── Teammates' changes wait while you're busy ──
   let pendingRemote = false;
   let dragging = false;
@@ -102,7 +120,8 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     if (!document.getElementById('modal-overlay')?.classList.contains('hidden')) return true;
     if (!document.getElementById('context-menu')?.classList.contains('hidden')) return true;
     if (document.querySelector('.segment-popover')) return true;
-    if (state.get('ui.selectedText')) return true;
+    // Only a live selection in the document counts (a stale ui.selectedText
+    // would hold back teammates' changes indefinitely).
     const sel = window.getSelection?.();
     if (sel && !sel.isCollapsed && document.getElementById('document-viewer')?.contains(sel.anchorNode)) return true;
     return false;
@@ -150,6 +169,8 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   }
 
   // ── Status ──
+  // A save or check problem stays on show until a save (or check) succeeds.
+  let saveError = null, saveFailures = 0, pollFailures = 0;
   function setStatus(extra = {}) {
     const here = io.here();
     state.set('ui.sync', {
@@ -159,6 +180,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       unreadable: io.status.unreadable.size, torn: io.status.torn.size,
       here, missingTexts: [...textProblems].filter(([, p]) => p === 'missing').map(([id]) => id),
       mismatch: [...textProblems].filter(([, p]) => p === 'mismatch').map(([id]) => id),
+      error: saveError, saveFailures, pollFailures,
       ...extra,
     }, { trackDirty: false });
   }
@@ -166,7 +188,12 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   // ── Saving ──
   let flushing = null;
   async function flush() {
-    if (flushing) return flushing;
+    // A save already under way may have started before your latest change:
+    // wait for it, then save again if anything is still unsaved.
+    while (flushing) {
+      await flushing;
+      if (!engine.journal.dirty || engine.readOnly) return false;
+    }
     flushing = (async () => {
       try {
         const wrote = await io.flush();
@@ -174,19 +201,21 @@ export async function openSession({ root, state, format, user, confirmRestore = 
           const head = await readPath(root, `koali/coders/${engine.device}/head.json`).catch(() => null);
           if (head) saveMirror(projectId, engine.device, root, head.text, engine.journal.seq);
         }
-        setStatus({ error: null });
+        saveError = null; saveFailures = 0;
+        setStatus();
         return wrote;
       } catch (e) {
         console.error('Saving failed:', e);
-        setStatus({ error: e.message || String(e) });
+        saveError = e.message || String(e); saveFailures++;
+        setStatus();
         return false;
-      } finally { flushing = null; }
+      }
     })();
-    return flushing;
+    try { return await flushing; } finally { flushing = null; }
   }
 
   async function poll(opts) {
-    try { await io.poll(opts); } catch (e) { console.warn('Checking for changes failed:', e); }
+    try { await io.poll(opts); pollFailures = 0; } catch (e) { pollFailures++; console.warn('Checking for changes failed:', e); }
     setStatus();
   }
 
@@ -261,6 +290,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       engine.setUser(userId);
       history.clear();
       project(); applyToState(); setStatus();
+      if (!engine.readOnly) io.heartbeat(myName()).catch(() => {}); // so presence shows who you are now
     },
     /** Give yourself a name in this project if you don't have one yet (never overwrites a name). */
     ensureMyName(name) {
@@ -274,13 +304,14 @@ export async function openSession({ root, state, format, user, confirmRestore = 
      */
     otherVersions() {
       const v = view || project();
+      const sees = canSee(v);
       const FIELDS = { note: ['title', 'content'], code: ['name', 'description', 'color'], source: ['title', 'description'], theme: ['name', 'description'], group: ['name'], query: ['name'], project: ['name', 'description'] };
       const out = [];
       for (const [kind, fields] of Object.entries(FIELDS)) {
         const keys = kind === 'project' ? ['project'] : [...engine.store.keys(kind)];
         for (const key of keys) {
           const e = engine.store.get(key);
-          if (!e || e.fields.get('deleted')?.v === true) continue;
+          if (!e || e.fields.get('deleted')?.v === true || !sees(kind, e)) continue;
           for (const field of fields) {
             const rec = e.fields.get(field);
             if (!rec?.alts?.length) continue;
@@ -294,12 +325,15 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     recentlyDeleted({ days = 30 } = {}) {
       const v = view || project();
       const since = Date.now() - days * 86400000;
+      const sees = canSee(v);
       const out = [];
-      for (const kind of ['code', 'note', 'source', 'theme', 'group', 'query']) {
+      // In independent coding only the lead deletes (and so restores) codes.
+      const kinds = v.project.independentForMe ? ['note', 'source', 'theme', 'group', 'query'] : ['code', 'note', 'source', 'theme', 'group', 'query'];
+      for (const kind of kinds) {
         for (const key of engine.store.keys(kind)) {
           const e = engine.store.get(key);
           const d = e.fields.get('deleted');
-          if (d?.v !== true) continue;
+          if (d?.v !== true || !sees(kind, e)) continue;
           const ms = Number(String(d.h).slice(0, 13));
           if (!(ms >= since)) continue;
           out.push({ key, kind, id: splitKey(key).id, label: labelOf(v, kind, splitKey(key).id, e), by: v.canon(d.u), at: new Date(ms).toISOString() });

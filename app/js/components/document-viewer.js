@@ -22,7 +22,11 @@ export function initDocumentViewer(state) {
 
   viewer.addEventListener('mouseup', handleSelection);
 
+  // A selection belongs to the document it was made in: drop it when another opens.
+  const dropSelection = () => { if (state.get('ui.selectedText')) state.set('ui.selectedText', null, { trackDirty: false }); };
+
   state.subscribe('sources.activeSourceId', async (sourceId) => {
+    if (state.get('ui.selectedText')?.sourceId !== sourceId) dropSelection();
     const sources = state.get('sources.manifest') || [];
     const source = sourceId ? sources.find(s => s.id === sourceId) : null;
     if (!source) {
@@ -74,7 +78,7 @@ export function initDocumentViewer(state) {
         if (r) render = JSON.parse(r.text);
       } catch { /* shown as plain text */ }
     }
-    return { text, render, mismatch: session?.textProblem(source.id) === 'mismatch' };
+    return { text, render, mismatch: session?.textProblem(source.id) === 'mismatch', textMissing: !!source.textMissing && !text };
   }
 
   function renderDocument() {
@@ -82,11 +86,15 @@ export function initDocumentViewer(state) {
     const container = document.createElement('div');
     container.className = 'doc-content';
     contentRoot = container;
-    if (canonical.mismatch) {
-      // Only possible if two people updated an old project at the same moment.
+    if (canonical.mismatch || canonical.textMissing) {
+      const source = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
       const warn = document.createElement('div');
       warn.className = 'warning';
-      warn.innerHTML = 'This document\u2019s text doesn\u2019t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+      warn.innerHTML = canonical.textMissing
+        // Its original was missing or unreadable when the old project was updated.
+        ? `Koali has no text for this document: its original file wasn\u2019t available when the project was updated. Its coded passages are kept under <strong>Needs checking</strong> in Explorer. If you put the file back in the project\u2019s <code>sources</code> folder${source?.originalFile ? ` as <code>${escapeHtml(source.originalFile)}</code>` : ''}, Koali can rebuild the text. <button class="btn btn-small" id="doc-repair">Rebuild the text</button>`
+        // Only possible if two people updated an old project at the same moment.
+        : 'This document\u2019s text doesn\u2019t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
       viewer.appendChild(warn);
       warn.querySelector('#doc-repair').addEventListener('click', async () => {
         const session = active.session;
@@ -112,9 +120,9 @@ export function initDocumentViewer(state) {
   // Redraw highlights when this document's passages change, or a code's name or colour does.
   state.subscribe('codings', (_v, _old, changedPath) => {
     if (!currentSourceId || !contentRoot) return;
-    if (changedPath === 'codings' || changedPath === `codings.${currentSourceId}`) renderHighlights();
+    if (changedPath === 'codings' || changedPath === `codings.${currentSourceId}`) syncHighlights();
   });
-  state.subscribe('codebook.codes', () => { if (currentSourceId && contentRoot) renderHighlights(); });
+  state.subscribe('codebook.codes', () => { if (currentSourceId && contentRoot) syncHighlights(); });
   // The open document was removed (by you or a teammate).
   state.subscribe('sources', () => {
     if (!currentSourceId) return;
@@ -163,7 +171,9 @@ export function initDocumentViewer(state) {
    */
   function handleSelection() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !contentRoot || !canonical) return;
+    // Clicking in the text without selecting anything lets go of the last selection.
+    if (!sel || sel.isCollapsed) { dropSelection(); return; }
+    if (!contentRoot || !canonical) return;
     if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) return;
     const range = sel.getRangeAt(0);
     const { text, render } = canonical;
@@ -193,64 +203,102 @@ export function initDocumentViewer(state) {
   }
 
   // ── Highlight Rendering ──
+  // What's on the page now: segId → { seg, color, name }. Updates redraw only
+  // the passages that changed (a teammate's coding elsewhere costs nothing).
+  let drawn = new Map();
+  const marksOf = (id) => contentRoot.querySelectorAll(`.code-highlight[data-segment-id="${escapeAttr(id)}"]`);
+
+  /** Clear every highlight and draw them all again (a newly opened document). */
   function renderHighlights() {
-    // Remove existing highlights
+    contentRoot.querySelectorAll('.highlight-tag').forEach(el => el.remove());
     contentRoot.querySelectorAll('.code-highlight').forEach(el => {
       const parent = el.parentNode;
       while (el.firstChild) parent.insertBefore(el.firstChild, el);
       parent.removeChild(el);
     });
-    contentRoot.querySelectorAll('.highlight-tag').forEach(el => el.remove());
-
     // Merge adjacent text nodes to prevent fragmentation from splitText calls
     contentRoot.normalize();
+    drawn = new Map();
+    syncHighlights();
+  }
 
-    const codings = state.get(`codings.${currentSourceId}`);
-    if (!codings || !codings.segments || codings.segments.length === 0) return;
+  function removeHighlight(id) {
+    contentRoot.querySelectorAll(`.highlight-tag[data-segment-id="${escapeAttr(id)}"]`).forEach(el => el.remove());
+    const parents = new Set();
+    marksOf(id).forEach(el => {
+      const parent = el.parentNode;
+      while (el.firstChild) parent.insertBefore(el.firstChild, el);
+      parent.removeChild(el);
+      parents.add(parent);
+    });
+    for (const p of parents) if (p.isConnected) p.normalize();
+    drawn.delete(id);
+  }
 
-    const codeMap = {};
-    for (const c of state.get('codebook.codes') || []) codeMap[c.id] = c;
-
-    // Apply from the end so earlier offsets are unaffected.
-    const sortedSegments = [...codings.segments].sort((a, b) => (b.start?.offset || 0) - (a.start?.offset || 0));
-
-    for (const segment of sortedSegments) {
-      const code = codeMap[segment.codeId];
-      if (!code) continue;
-
-      try {
-        const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
-        if (!range) continue;
-
-        const mark = document.createElement('mark');
-        mark.className = 'code-highlight';
-        mark.style.backgroundColor = hexToRGBA(safeColor(code.color, '#FFD700'), 0.3);
-        mark.dataset.segmentId = segment.id;
-        mark.dataset.codeId = segment.codeId;
-        mark.title = code.name;
-
-        highlightRange(range, mark);
-
-        // Note marker, drawn by CSS so it adds no characters to the text.
-        if (segment.noteId && state.get(`notes.items.${segment.noteId}`)) {
-          const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${escapeAttr(segment.id)}"]`);
-          if (domMark) {
-            const noteTag = document.createElement('span');
-            noteTag.className = 'highlight-tag highlight-note-tag highlight-note-tag-css';
-            noteTag.dataset.noteId = segment.noteId;
-            noteTag.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
-            });
-            noteTag.addEventListener('mouseenter', (ev) => showNoteTooltip(ev, segment.noteId));
-            noteTag.addEventListener('mouseleave', hideNoteTooltip);
-            domMark.style.position = 'relative';
-            domMark.appendChild(noteTag);
-          }
-        }
-      } catch (e) {
-        console.warn('Could not highlight segment:', segment.id, e.message);
+  function syncHighlights() {
+    if (!contentRoot || !currentSourceId) return;
+    const segments = state.get(`codings.${currentSourceId}`)?.segments || [];
+    const codeMap = new Map((state.get('codebook.codes') || []).map(c => [c.id, c]));
+    const want = new Map();
+    for (const seg of segments) {
+      const code = codeMap.get(seg.codeId);
+      if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, '#FFD700'), 0.3), name: code.name });
+    }
+    const remove = [];
+    for (const [id, d] of drawn) {
+      const w = want.get(id);
+      if (!w || w.seg !== d.seg) { remove.push(id); continue; }
+      if (w.color !== d.color || w.name !== d.name) {
+        marksOf(id).forEach(m => { m.style.backgroundColor = w.color; m.title = w.name; });
+        drawn.set(id, w);
       }
+    }
+    const removing = new Set(remove);
+    const add = [...want.values()].filter(w => !drawn.has(w.seg.id) || removing.has(w.seg.id));
+    // Most of the page changed (e.g. "Show coding from"): one clean redraw is quicker.
+    if (drawn.size && remove.length + add.length > Math.max(200, drawn.size / 2)) { drawn.clear(); renderHighlights(); return; }
+    for (const id of remove) removeHighlight(id);
+    // Apply from the end so earlier offsets are unaffected.
+    add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
+    for (const w of add) drawHighlight(w);
+  }
+
+  function drawHighlight(w) {
+    const segment = w.seg;
+    try {
+      const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
+      if (!range) return;
+
+      const mark = document.createElement('mark');
+      mark.className = 'code-highlight';
+      mark.style.backgroundColor = w.color;
+      mark.dataset.segmentId = segment.id;
+      mark.dataset.codeId = segment.codeId;
+      mark.title = w.name;
+
+      highlightRange(range, mark);
+      drawn.set(segment.id, w);
+
+      // Note marker, drawn by CSS so it adds no characters to the text.
+      if (segment.noteId && state.get(`notes.items.${segment.noteId}`)) {
+        const domMark = marksOf(segment.id)[0];
+        if (domMark) {
+          const noteTag = document.createElement('span');
+          noteTag.className = 'highlight-tag highlight-note-tag highlight-note-tag-css';
+          noteTag.dataset.noteId = segment.noteId;
+          noteTag.dataset.segmentId = segment.id;
+          noteTag.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
+          });
+          noteTag.addEventListener('mouseenter', (ev) => showNoteTooltip(ev, segment.noteId));
+          noteTag.addEventListener('mouseleave', hideNoteTooltip);
+          domMark.style.position = 'relative';
+          domMark.appendChild(noteTag);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not highlight segment:', segment.id, e.message);
     }
   }
 

@@ -1,5 +1,5 @@
 import { executeQuery } from '../models/query.js';
-import { ops } from '../project/active.js';
+import { ops, readOnlyStop } from '../project/active.js';
 import { coderName } from '../utils/coders.js';
 import { queryResultsToCSV, downloadCSV } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
@@ -202,6 +202,7 @@ export function initQueryBuilder(state, storage) {
   function saveQuery() {
     const query = getQuery();
     if (query.codes.length === 0) { alert('Select codes first.'); return; }
+    if (readOnlyStop()) return;
     const name = prompt('Query name:');
     if (!name) return;
     ops().saveQuery({ name, query });

@@ -26,8 +26,10 @@ export function renderCodersPanel(state, slot) {
           <input type="text" class="coder-name" value="${escapeHtml(c.name || '')}" placeholder="${escapeHtml(coderName(state, c.id))}" />
           <span class="coder-meta">${c.id === me ? 'you \u00B7 ' : ''}${c.id === lead ? 'lead \u00B7 ' : ''}${plural(c.segments, 'coded passage', 'coded passages')}</span>
           ${c.id !== me ? `<select class="coder-same"><option value="">Same person as\u2026</option>${coders.filter(o => o.id !== c.id).map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(coderName(state, o.id))}</option>`).join('')}</select>` : ''}
+          ${c.aliases?.length ? `<div class="coder-aliases">Joined with: ${c.aliases.map(a => `<span class="coder-alias">${escapeHtml(coderName(state, a))} <button class="btn-link coder-separate" data-alias="${escapeHtml(a)}" title="Show this coder separately again">Separate</button></span>`).join(', ')}</div>` : ''}
         </div>`).join('')}
     </div>
+    <p class="coders-me"><button class="btn btn-small" id="coders-change-me">Change who I am in this project</button></p>
     <div class="coders-lead">
       <p><strong>Lead:</strong> ${escapeHtml(lead ? coderName(state, lead) : 'nobody yet')}${isLead ? ' (you)' : ''}. The lead turns independent coding on and off.</p>
       ${isLead ? '' : '<button class="btn btn-small" id="coders-take-lead">Make me the lead</button>'}
@@ -47,6 +49,23 @@ export function renderCodersPanel(state, slot) {
       renderCodersPanel(state, slot);
     });
   });
+  slot.querySelectorAll('.coder-separate').forEach(b => b.addEventListener('click', () => {
+    s.ops.setSameAs(b.dataset.alias, null);
+    renderCodersPanel(state, slot);
+  }));
+  slot.querySelector('#coders-change-me')?.addEventListener('click', async () => {
+    const others = coders.filter(c => c.id !== me);
+    const globalId = state.get('user')?.id;
+    const chosen = await pickIdentity(state, others, state.get('user'), {
+      title: 'Who are you in this project?',
+      intro: 'Pick the coder you are. New coding is saved under that name from now on; what you\u2019ve already coded stays as it is (use \u201CSame person as\u201D to join two coders).',
+      newLabel: me === s.view.canon(globalId) ? 'Keep being me' : 'Me, as myself on this browser',
+      cancellable: true,
+    });
+    if (chosen === undefined) { renderCodersPanel(state, slot); return; } // cancelled
+    s.setIdentity(chosen || globalId || s.engine.user);
+    renderCodersPanel(state, slot);
+  });
   slot.querySelector('#coders-take-lead')?.addEventListener('click', () => {
     if (!confirm('Become the lead of this project? Everyone will see that you took over, and you\u2019ll control independent coding.')) return;
     s.ops.takeLead();
@@ -60,27 +79,35 @@ export function renderCodersPanel(state, slot) {
 
 /**
  * First time this browser opens a project that already has coders: which one
- * are you? Resolves to a coder id, or null for "I'm new to this project".
+ * are you? Resolves to a coder id, or null for "I'm new to this project"
+ * (or undefined if `cancellable` and cancelled). It can't be clicked away.
  */
-export function pickIdentity(state, coders, user) {
+export function pickIdentity(state, coders, user, { title, intro, newLabel, cancellable = false } = {}) {
   return new Promise((resolve) => {
     const modal = document.getElementById('modal-content');
     const label = (c) => c.name ? escapeHtml(c.name) : `${escapeHtml(coderName(state, c.id))} \u00B7 ${plural(c.segments, 'coded passage', 'coded passages')}`;
+    const newText = newLabel ? escapeHtml(newLabel) : `I\u2019m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ''}`;
     modal.innerHTML = `
-      <div class="modal-header"><h2>Which of these is you?</h2></div>
+      <div class="modal-header"><h2>${escapeHtml(title || 'Which of these is you?')}</h2></div>
       <div class="modal-body refi-report">
-        <p>This is the first time you\u2019ve opened this project on this browser. If you\u2019ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name.</p>
+        <p>${intro ? escapeHtml(intro) : 'This is the first time you\u2019ve opened this project on this browser. If you\u2019ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name.'}</p>
         <div class="identity-list">
           ${coders.map((c, i) => `<label class="identity-option"><input type="radio" name="identity" value="${i}" /> ${label(c)}</label>`).join('')}
-          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> I\u2019m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ''}</label>
+          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> ${newText}</label>
         </div>
       </div>
-      <div class="modal-footer"><button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+      <div class="modal-footer">${cancellable ? '<button class="btn" id="identity-cancel">Cancel</button>' : ''}<button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+    state.set('ui.modalLocked', true, { trackDirty: false });
     state.set('ui.modal', 'identity', { trackDirty: false });
+    const done = (value) => {
+      state.set('ui.modalLocked', false, { trackDirty: false });
+      state.set('ui.modal', null, { trackDirty: false });
+      resolve(value);
+    };
+    modal.querySelector('#identity-cancel')?.addEventListener('click', () => done(undefined));
     modal.querySelector('#identity-ok').addEventListener('click', () => {
       const v = modal.querySelector('input[name="identity"]:checked')?.value;
-      state.set('ui.modal', null, { trackDirty: false });
-      resolve(v && v !== 'new' ? coders[Number(v)].id : null);
+      done(v && v !== 'new' ? coders[Number(v)].id : null);
     });
   });
 }

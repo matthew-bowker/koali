@@ -32,16 +32,39 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
         changes.push({ key: c.key, field: c.field, value: c.before === undefined ? defaultFor(c.field) : c.before });
       }
     } else {
-      for (const key of record.created) changes.push({ key, field: 'deleted', value: false });
+      const undone = record.undoneAt || {};
+      // Only what the undo actually changed is redone (not what it left for a teammate).
+      for (const key of record.created) if (`${key}\u0000deleted` in undone) changes.push({ key, field: 'deleted', value: false });
       for (const c of record.changes) {
         if (createdKeys.has(c.key)) continue;
+        const k = `${c.key}\u0000${c.field}`;
+        if (!(k in undone)) continue;
         const cur = store.field(c.key, c.field);
-        if (cur && record.undoneAt?.[`${c.key}\u0000${c.field}`] && cur.h !== record.undoneAt[`${c.key}\u0000${c.field}`]) { skipped.push(c); continue; }
+        if (cur && cur.h !== undone[k]) { skipped.push(c); continue; }
         changes.push({ key: c.key, field: c.field, value: c.after });
       }
     }
     const applied = changes.length ? engine.write(changes, { label: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${record.label}`, history: true }) : null;
     return { applied, skipped, refused };
+  }
+
+  /**
+   * After undo/redo writes a field, the nearest earlier step touching that field
+   * now expects the new clock (it was us, not a teammate), so it can still be undone/redone.
+   */
+  function retarget(stack, applied, which) {
+    for (const w of applied?.changes || []) {
+      const v = JSON.stringify(w.after);
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const rec = stack[i];
+        const c = rec.changes.find(x => x.key === w.key && x.field === w.field);
+        if (!c) continue;
+        if (which === 'undo' && JSON.stringify(c.after) === v) c.h = w.h;
+        const k = `${w.key}\u0000${w.field}`;
+        if (which === 'redo' && rec.undoneAt && k in rec.undoneAt && JSON.stringify(c.before === undefined ? defaultFor(c.field) : c.before) === v) rec.undoneAt[k] = w.h;
+        break;
+      }
+    }
   }
 
   return {
@@ -59,6 +82,7 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
       // Remember the clocks the undo wrote, so a redo can tell if a teammate changed them since.
       record.undoneAt = {};
       for (const c of out.applied?.changes || []) record.undoneAt[`${c.key}\u0000${c.field}`] = c.h;
+      retarget(undoStack, out.applied, 'undo');
       redoStack.push(record);
       return { label: record.label, ...out };
     },
@@ -69,6 +93,7 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
       // The redo wrote new clocks: a later undo compares against these.
       const written = new Map((out.applied?.changes || []).map(c => [`${c.key}\u0000${c.field}`, c.h]));
       for (const c of record.changes) { const h = written.get(`${c.key}\u0000${c.field}`); if (h) c.h = h; }
+      retarget(redoStack, out.applied, 'redo');
       undoStack.push(record);
       return { label: record.label, ...out };
     },

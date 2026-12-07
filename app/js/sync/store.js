@@ -40,7 +40,15 @@ export function createStore() {
     const cur = e.fields.get(name);
     const rec = { v, h, b: b ?? null, d, u };
     if (!cur) { e.fields.set(name, rec); bump(key, e); return true; }
-    if (h === cur.h) return false;
+    if (h === cur.h) {
+      // Same clock, different value: only possible between two baselines (e.g. a
+      // project converted twice at once). Pick by value, so every device agrees.
+      const a = JSON.stringify(v), b = JSON.stringify(cur.v);
+      if (a <= b) return false;
+      e.fields.set(name, cur.alts ? { ...rec, alts: cur.alts } : rec);
+      bump(key, e);
+      return true;
+    }
     if (h > cur.h) {
       const alts = [cur, ...(cur.alts || [])].filter(a => concurrent(rec, a));
       if (alts.length) rec.alts = dedupe(alts);
@@ -63,7 +71,7 @@ export function createStore() {
 
   function mergeCreation(key, i, ic) {
     const e = entity(key, true);
-    if (e.ic == null || ic < e.ic) { e.i = i; e.ic = ic; bump(key, e); return true; }
+    if (e.ic == null || ic < e.ic || (ic === e.ic && JSON.stringify(i) > JSON.stringify(e.i))) { e.i = i; e.ic = ic; bump(key, e); return true; }
     return false;
   }
 

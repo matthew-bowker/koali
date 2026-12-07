@@ -1,5 +1,5 @@
 import { getThemeSegments, getThemesForCode } from '../models/theme.js';
-import { ops } from '../project/active.js';
+import { ops, readOnlyStop } from '../project/active.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initThemePanel(state, storage) {
@@ -226,6 +226,7 @@ export function initThemePanel(state, storage) {
     modal.querySelector('#theme-save-btn').addEventListener('click', () => {
       const name = modal.querySelector('#theme-name-input').value.trim();
       if (!name) { alert('Please enter a theme name.'); return; }
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const description = modal.querySelector('#theme-desc-input').value.trim();
       const checkedCodes = [...modal.querySelectorAll('#theme-code-selector input:checked')].map(cb => cb.value);
 

@@ -30,8 +30,45 @@ export function splitKey(key) {
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
+const HLC_RE = /^\d{13}:\d{4}:./;
+const isHlc = (h) => typeof h === 'string' && HLC_RE.test(h);
+
 /** A stored field: [value, hlc, baseHlc?]. */
-export const isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && typeof t[1] === 'string';
+export const isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && isHlc(t[1]) && (t[2] == null || typeof t[2] === 'string');
+
+// What each field's value may be (null always allowed: "not set").
+const str = (v) => typeof v === 'string';
+const bool = (v) => typeof v === 'boolean';
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const FIELD_TYPES = {
+  name: str, title: str, description: str, color: str, type: str, content: str,
+  deleted: bool, checked: bool, independentCoding: bool,
+  parentId: str, mergedInto: str, lead: str, noteId: str, sameAs: str,
+  order: num,
+  settings: isObj, def: isObj,
+  linkedTo: (v) => isObj(v) && str(v.type) && (v.id == null || str(v.id)),
+};
+const PREFIX_TYPES = { 'm.': bool, 't.': bool, 'l.': bool, 'a.': (v) => str(v) || num(v) || bool(v) };
+const pos = (p) => p == null || (isObj(p) && num(p.offset));
+// Creation data the projection relies on.
+const CREATION_TYPES = {
+  seg: (i) => str(i.sourceId) && str(i.codeId) && (i.unplaced === true || (pos(i.start) && pos(i.end))) && (i.legacyText == null || str(i.legacyText)),
+  source: (i) => str(i.textFile) && (i.originalName == null || str(i.originalName)),
+};
+
+/** Whether creation data has what the projection relies on. */
+export function validCreation(key, i) {
+  if (!isObj(i)) return false;
+  const check = CREATION_TYPES[splitKey(key).kind];
+  return !check || check(i);
+}
+
+/** Whether a field's value has the type Koali expects (unknown fields pass). */
+export function validField(name, value) {
+  if (value == null) return true;
+  const check = FIELD_TYPES[name] || PREFIX_TYPES[name.slice(0, 2)];
+  return !check || check(value);
+}
 
 /**
  * Check the shape of an entities map read from a file written by someone else.
@@ -46,9 +83,9 @@ export function cleanEntities(entities) {
     if (!KINDS.includes(kind) || !isObj(fields)) { dropped++; continue; }
     const clean = {};
     for (const [name, t] of Object.entries(fields)) {
-      if (name === '_i') { if (isObj(t)) clean._i = t; else dropped++; continue; }
-      if (name === '_ic') { if (typeof t === 'string') clean._ic = t; else dropped++; continue; }
-      if (isFieldTuple(t)) clean[name] = t; else dropped++;
+      if (name === '_i') { if (isObj(t) && (CREATION_TYPES[kind] || isObj)(t)) clean._i = t; else dropped++; continue; }
+      if (name === '_ic') { if (isHlc(t)) clean._ic = t; else dropped++; continue; }
+      if (isFieldTuple(t) && validField(name, t[0])) clean[name] = t; else dropped++;
     }
     if (clean._i && !clean._ic) { delete clean._i; dropped++; }
     out[key] = clean;

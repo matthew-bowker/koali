@@ -98,6 +98,9 @@ async function run() {
   bob.w.document.getElementById('btn-open-project').click();
   await waitFor(() => bob.w.document.getElementById('identity-ok'));
   check('a new computer is asked "Which of these is you?"', /Ann/.test(bob.w.document.getElementById('modal-content').textContent));
+  const overlay = bob.w.document.getElementById('modal-overlay');
+  overlay.dispatchEvent(new bob.w.MouseEvent('click', { bubbles: true }));
+  check('"Which of these is you?" can’t be clicked away', !!bob.w.document.getElementById('identity-ok'));
   bob.w.document.getElementById('identity-ok').click(); // "I'm new to this project"
   await waitFor(() => bob.s() && bob.state.get('ui.view') === 'workspace');
   check('Bob sees Ann’s project, document and code', bob.state.get('project.name') === 'Team study' && bob.state.get('sources.manifest').length === 1 && !!codeNamed(bob, 'Pay'));
@@ -175,6 +178,55 @@ async function run() {
   await waitFor(() => allSegs(ann).some(s => s.text === 'We'));
   check('then arrives once she’s done', allSegs(ann).some(s => s.text === 'morale') && allSegs(ann).some(s => s.text === 'We'));
 
+  // ── Highlights follow every change, drawn one passage at a time ──
+  const viewer = ann.w.document.getElementById('document-viewer');
+  const marked = () => [...new Set([...viewer.querySelectorAll('.code-highlight')].map(m => m.dataset.segmentId))].sort();
+  const docSegIds = () => (ann.state.get(`codings.${docId}`)?.segments || []).map(x => x.id).sort();
+  const shownText = viewer.querySelector('.doc-content').textContent;
+  check('every passage of the open document is highlighted', JSON.stringify(marked()) === JSON.stringify(docSegIds()), `${marked().length} / ${docSegIds().length}`);
+  const moraleSeg = allSegs(ann).find(x => x.text === 'morale');
+  ann.ops().removeSegment(moraleSeg.id);
+  check('uncoding removes just that highlight', !marked().includes(moraleSeg.id) && JSON.stringify(marked()) === JSON.stringify(docSegIds()) && viewer.querySelector('.doc-content').textContent === shownText);
+  bob.ops().updateCode(team, { name: 'Team spirit', color: '#2A9D8F' });
+  await sync(bob, ann);
+  const teamMark = viewer.querySelector(`.code-highlight[data-code-id="${team}"]`);
+  check('a teammate renaming a code updates its highlights in place', teamMark && teamMark.title === 'Team spirit' && /42, 157, 143/.test(teamMark.style.backgroundColor), teamMark?.title);
+
+  // ── A selection left behind ──
+  ann.w.getSelection().removeAllRanges();
+  viewer.dispatchEvent(new ann.w.MouseEvent('mouseup', { bubbles: true }));
+  check('clicking in the text lets go of the selection', !ann.state.get('ui.selectedText'));
+  ann.state.set('ui.selectedText', { sourceId: docId, start: { offset: 3 }, end: { offset: 9 }, text: 'talked' }, { trackDirty: false }); // no live selection on the page
+  bob.ops().updateCode(team, { name: 'Team mood' });
+  await sync(bob, ann);
+  check('a left-over selection doesn’t hold back teammates’ changes', !!codeNamed(ann, 'Team mood'));
+  ann.w.document.body.dispatchEvent(new ann.w.KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  check('number keys don’t code a selection that’s no longer there', !allSegs(ann).some(x => x.text === 'talked'));
+  ann.state.set('sources.activeSourceId', null, { trackDirty: false });
+  check('closing the document drops its selection', !ann.state.get('ui.selectedText'));
+
+  // ── Search boxes keep their focus when the list changes ──
+  ann.ops().createNote({ title: 'A first note' });
+  await sync(ann, bob);
+  const search = bob.w.document.getElementById('note-search-input');
+  search.focus();
+  ann.ops().createNote({ title: 'Arrives while Bob types' });
+  await sync(ann, bob);
+  check('a teammate’s note arriving doesn’t take Bob out of the search box', bob.w.document.activeElement?.id === 'note-search-input' && bob.state.get('notes.manifest').length > 0);
+  search.blur?.();
+
+  // ── Editing a note keeps its link to a passage this view doesn't show ──
+  const workloadSeg = allSegs(ann).find(x => x.text === 'workload');
+  const noteId = ann.ops().createNote({ title: 'On workload', linkedTo: { type: 'segment', id: workloadSeg.id, sourceId: docId } });
+  ann.state.set('ui.coderFilter', 'me', { trackDirty: false }); ann.s().refresh(); // Bob's passage hidden
+  ann.w.dispatchEvent(new ann.w.CustomEvent('koali-edit-note', { detail: { noteId } }));
+  await waitFor(() => ann.w.document.getElementById('note-save'));
+  ann.w.document.getElementById('note-title').value = 'On workload (edited)';
+  ann.w.document.getElementById('note-save').click();
+  const edited = ann.state.get(`notes.items.${noteId}`);
+  check('a note’s link survives editing it while its passage is filtered out', edited?.title === 'On workload (edited)' && edited?.linkedTo?.id === workloadSeg.id, JSON.stringify(edited?.linkedTo));
+  ann.state.set('ui.coderFilter', 'all', { trackDirty: false }); ann.s().refresh();
+
   // ── Independent coding ──
   bob.ops().setIndependentCoding(true);
   await sync(ann, bob);
@@ -196,7 +248,18 @@ async function run() {
   ann2.w.document.getElementById('btn-open-project').click();
   await waitFor(() => ann2.s() && ann2.state.get('ui.view') === 'workspace');
   check('a second tab on the same computer opens read-only', ann2.state.get('ui.sync')?.readOnly === 'other-tab');
-  check('and can’t change anything', ann2.ops().createCode({ name: 'Nope' }) && !codeNamed(ann2, 'Nope'));
+  check('and can’t change anything', ann2.ops().createCode({ name: 'Nope' }) === null && !codeNamed(ann2, 'Nope'));
+  check('it says so on screen', !ann2.w.document.getElementById('sync-banner').classList.contains('hidden') && /read-only/.test(ann2.w.document.getElementById('sync-banner').textContent));
+  const alerts = [];
+  const realAlert = ann2.w.alert;
+  ann2.w.alert = (m) => alerts.push(m);
+  ann2.w.dispatchEvent(new ann2.w.CustomEvent('koali-new-code'));
+  await waitFor(() => ann2.w.document.getElementById('code-form-save'));
+  ann2.w.document.getElementById('code-form-name').value = 'Typed in a read-only tab';
+  ann2.w.document.getElementById('code-form-save').click();
+  check('saving there keeps the dialog open and says why', alerts.length === 1 && /read-only/.test(alerts[0]) && ann2.w.document.getElementById('code-form-name')?.value === 'Typed in a read-only tab');
+  ann2.w.alert = realAlert;
+  ann2.state.set('ui.modal', null, { trackDirty: false });
 
   for (const c of [ann, bob, ann2]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
   for (const c of [ann, bob, ann2]) await c.s()?.close();

@@ -1,6 +1,6 @@
 import { codesToTree, codesToCSV, isSelfOrDescendant, nextColor } from '../models/codebook.js';
 import { countSegmentsByCode } from '../models/coding.js';
-import { ops } from '../project/active.js';
+import { ops, readOnlyStop } from '../project/active.js';
 import { getThemesForCode } from '../models/theme.js';
 import { printCodebookPDF } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
@@ -163,6 +163,9 @@ export function initCodePanel(state, storage) {
   function applyCode(codeId) {
     const sel = state.get('ui.selectedText');
     if (!sel) return;
+    // Never code a selection left over from a document that's no longer open.
+    if (sel.sourceId !== state.get('sources.activeSourceId')) { state.set('ui.selectedText', null, { trackDirty: false }); return; }
+    if (readOnlyStop()) return;
 
     ops().addSegment({ sourceId: sel.sourceId, codeId, start: sel.start, end: sel.end, speaker: sel.speaker ?? null });
 
@@ -300,6 +303,7 @@ export function initCodePanel(state, storage) {
     modal.querySelector('#code-form-save').addEventListener('click', () => {
       const name = modal.querySelector('#code-form-name').value.trim();
       if (!name) { alert('Please enter a code name.'); return; }
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const description = descField.value.trim();
       state.set('ui.modal', null, { trackDirty: false });
       onSave(name, description);
@@ -375,6 +379,7 @@ export function initCodePanel(state, storage) {
         break;
 
       case 'merge': {
+        if (readOnlyStop()) return;
         const targets = codes.filter(c => c.id !== codeId && !c.deleted);
         const targetName = prompt('Merge into which code? Enter name:\n' + targets.map(c => `  - ${c.name}`).join('\n'));
         if (!targetName) return;
@@ -386,6 +391,7 @@ export function initCodePanel(state, storage) {
       }
 
       case 'delete':
+        if (readOnlyStop()) return;
         if (!confirm(`Delete code "${code.name}"? Its sub-codes and coded segments are hidden too. You can undo this with Ctrl+Z.`)) return;
         if (!ops().deleteCode(codeId)) alert(LEAD_ONLY);
         break;

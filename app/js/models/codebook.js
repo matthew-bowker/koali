@@ -1,4 +1,5 @@
 import { uuid } from '../utils/uuid.js';
+import { csvEscape } from '../utils/csv.js';
 
 const DEFAULT_COLORS = [
   '#E63946', '#457B9D', '#2A9D8F', '#E9C46A', '#F4A261',
@@ -169,10 +170,3 @@ export function codesToCSV(codes, segmentCounts = {}) {
   return [header, ...rows].join('\n');
 }
 
-function csvEscape(str) {
-  if (!str) return '';
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
-}

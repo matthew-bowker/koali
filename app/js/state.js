@@ -99,7 +99,9 @@ export class KoaliState {
 
   _notify(changedPath, newValue, oldValue) {
     for (const [subPath, callbacks] of this._subscribers) {
-      if (changedPath.startsWith(subPath) || subPath.startsWith(changedPath)) {
+      // A change notifies subscribers of that path, of anything inside it, and of
+      // anything containing it ("ui.modalLocked" is not inside "ui.modal").
+      if (changedPath === subPath || changedPath.startsWith(subPath + '.') || subPath.startsWith(changedPath + '.')) {
         for (const cb of callbacks) {
           try {
             cb(this.get(subPath), oldValue, changedPath);
