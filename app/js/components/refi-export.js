@@ -26,6 +26,7 @@ import { parsePDF } from '../parsers/pdf.js';
 import { downloadBlob } from '../utils/export.js';
 import { escapeHtml, htmlToPlainText } from '../utils/html-safety.js';
 import { KOALI_ORIGIN } from '../version.js';
+import { active } from '../project/active.js';
 
 const PARSERS = {
   'text': parseText,
@@ -147,7 +148,7 @@ function documentProblemMessage(title, problem, lostCount) {
 export async function convertLegacyProject(state, storage, onProgress = () => {}, opts = {}) {
   const { pdfAsText = true, includeDocx = true } = opts;
   const manifest = Array.isArray(state.get('sources.manifest')) ? state.get('sources.manifest') : [];
-  const codings = state.get('codings') || {};
+  const codings = opts.codings || state.get('codings') || {};
   const rows = []; // one per segment: { source, seg, status, newText }
   const totals = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
   const missingDocs = []; // { title, problem, segmentIds }
@@ -346,7 +347,8 @@ export async function exportProjectQdpx(state, storage, { pdfAsText = true, crlf
   const setStatus = (s) => state.set('ui.status', s, { trackDirty: false });
   try {
     // 1. Build everything in memory. No file anywhere is touched yet.
-    const conversion = await convertLegacyProject(state, storage, setStatus, { pdfAsText, includeDocx: true });
+    // Everyone's passages, or only yours while you code independently and aren't the lead.
+    const conversion = await convertLegacyProject(state, storage, setStatus, { pdfAsText, includeDocx: true, codings: active.session?.exportCodings() });
     setStatus('Building the REFI-QDA project\u2026');
     await tick();
     const result = koaliToRefi(conversion.input, { origin: KOALI_ORIGIN, pdfAsText, crlf, htmlToText: htmlToPlainText });

@@ -2,20 +2,30 @@
  * KoaliState — path-based pub/sub state container.
  * Components subscribe to dot-separated paths (e.g. 'codebook.codes').
  * Mutations via set() notify all matching subscribers.
+ *
+ * Project data (project, codebook, sources, codings, notes, themes, queries)
+ * is written only by the sync session, from the merged view of everyone's
+ * work (inside `batch`). Components change it through operations
+ * (sync/ops.js), never with set(); a set() on those paths from anywhere else
+ * is a bug and is reported (and throws in tests).
  */
+const PROJECT_ROOTS = new Set(['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']);
+// UI choices that happen to live under a project path.
+const UI_PATHS = new Set(['sources.activeSourceId']);
+
 export class KoaliState {
   constructor() {
     this._data = {
       user: { id: null, displayName: '', color: '#2196F3' },
       project: null,
-      codebook: { version: 1, modified: null, modifiedBy: null, codes: [] },
+      codebook: { version: 1, codes: [] },
       sources: { manifest: [], activeSourceId: null, groups: [] },
       codings: {},
       notes: { manifest: [], items: {} },
       themes: { version: 1, themes: [] },
       queries: { saved: [] },
-      activityLog: [],
-      conflicts: [],
+      review: { unplaced: [], toCheck: [] },
+      coders: [],
       ui: {
         view: 'home',
         panels: { left: true, right: true },
@@ -23,13 +33,15 @@ export class KoaliState {
         activeCodeId: null,
         modal: null,
         status: '',
-        activeTab: 'sources'
+        activeTab: 'sources',
+        sync: null,
+        coderFilter: 'all',
       }
     };
     this._subscribers = new Map();
-    this._dirty = new Set();
-    this._undoStack = [];
-    this._redoStack = [];
+    this._projecting = 0;
+    /** Set to true (tests) to make writes that bypass operations throw. */
+    this.strict = false;
   }
 
   get(path) {
@@ -43,7 +55,18 @@ export class KoaliState {
     return current;
   }
 
-  set(path, value, { silent = false, trackDirty = true } = {}) {
+  /** Run `fn` as the sync session applying the merged view (the only writer of project data). */
+  batch(fn) {
+    this._projecting++;
+    try { return fn(); } finally { this._projecting--; }
+  }
+
+  set(path, value, { silent = false } = {}) {
+    if (!this._projecting && PROJECT_ROOTS.has(path.split('.')[0]) && !UI_PATHS.has(path)) {
+      const msg = `[koali] "${path}" was changed directly instead of through an operation; the change won't be saved.`;
+      if (this.strict) throw new Error(msg);
+      console.error(msg);
+    }
     const parts = path.split('.');
     let current = this._data;
     for (let i = 0; i < parts.length - 1; i++) {
@@ -55,10 +78,6 @@ export class KoaliState {
     const lastKey = parts[parts.length - 1];
     const oldValue = current[lastKey];
     current[lastKey] = value;
-
-    if (trackDirty && !path.startsWith('ui.')) {
-      this._markDirty(path);
-    }
 
     if (!silent) {
       this._notify(path, value, oldValue);
@@ -92,82 +111,16 @@ export class KoaliState {
     }
   }
 
-  _markDirty(path) {
-    const root = path.split('.')[0];
-    this._dirty.add(root);
-    if (path.startsWith('codings.')) {
-      const sourceId = path.split('.')[1];
-      this._dirty.add(`codings.${sourceId}`);
-    }
-  }
-
-  getDirtyPaths() {
-    return new Set(this._dirty);
-  }
-
-  clearDirty() {
-    this._dirty.clear();
-  }
-
-  get isDirty() {
-    return this._dirty.size > 0;
-  }
-
-  logActivity(action, summary) {
-    const log = this._data.activityLog || [];
-    log.push({
-      timestamp: new Date().toISOString(),
-      userId: this._data.user?.id || null,
-      action,
-      summary
+  /** Clear project data (closing a project). */
+  resetProject() {
+    this.batch(() => {
+      this.set('project', null);
+      this.set('codebook', { version: 1, codes: [] });
+      this.set('sources', { manifest: [], activeSourceId: null, groups: [] });
+      this.set('codings', {});
+      this.set('notes', { manifest: [], items: {} });
+      this.set('themes', { version: 1, themes: [] });
+      this.set('queries', { saved: [] });
     });
-    if (log.length > 500) log.splice(0, log.length - 500);
-    this._data.activityLog = log;
-  }
-
-  canEdit() {
-    const project = this._data.project;
-    if (!project || !project.members || project.members.length === 0) return true;
-    const userId = this._data.user?.id;
-    const member = project.members.find(m => m.userId === userId);
-    if (!member) return true; // not in members list = owner/legacy
-    return member.role !== 'viewer';
-  }
-
-  snapshot() {
-    return JSON.parse(JSON.stringify(this._data));
-  }
-
-  /**
-   * Restore project data from an undo/redo snapshot. The current user and UI
-   * state are kept (undo shouldn't change who you are or what's on screen), and
-   * every saved part of the project is marked changed so autosave writes the
-   * restored state; otherwise an undo would vanish on the next reload.
-   */
-  restore(snapshot) {
-    this._data = { ...snapshot, user: this._data.user, ui: this._data.ui };
-    for (const key of ['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']) this._dirty.add(key);
-    for (const sourceId of Object.keys(this._data.codings || {})) this._dirty.add(`codings.${sourceId}`);
-    this._notify('', this._data, null);
-  }
-
-  pushUndo() {
-    this._undoStack.push(this.snapshot());
-    if (this._undoStack.length > 50) this._undoStack.shift();
-    this._redoStack = [];
-  }
-
-  undo() {
-    if (this._undoStack.length === 0) return false;
-    this._redoStack.push(this.snapshot());
-    this.restore(this._undoStack.pop());
-    return true;
-  }
-
-  redo() {
-    if (this._redoStack.length === 0) return false;
-    this._undoStack.push(this.snapshot());
-    this.restore(this._redoStack.pop());
-    return true;
   }
 }

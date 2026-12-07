@@ -1,4 +1,5 @@
-import { executeQuery, createSavedQuery } from '../models/query.js';
+import { executeQuery } from '../models/query.js';
+import { ops } from '../project/active.js';
 import { queryResultsToCSV, downloadCSV } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
@@ -120,17 +121,13 @@ export function initQueryBuilder(state, storage) {
         const sq = savedQueries.find(q => q.id === btn.dataset.queryId);
         if (!sq) return;
         const name = prompt('Rename query:', sq.name);
-        if (name && name !== sq.name) {
-          sq.name = name;
-          state.set('queries.saved', [...savedQueries]);
-        }
+        if (name && name !== sq.name) ops().renameQuery(sq.id, name);
       });
     });
     container.querySelectorAll('.saved-query-delete').forEach(btn => {
       btn.addEventListener('click', () => {
         if (!confirm('Delete this saved query?')) return;
-        const filtered = savedQueries.filter(q => q.id !== btn.dataset.queryId);
-        state.set('queries.saved', filtered);
+        ops().deleteQuery(btn.dataset.queryId);
       });
     });
   }
@@ -206,10 +203,7 @@ export function initQueryBuilder(state, storage) {
     if (query.codes.length === 0) { alert('Select codes first.'); return; }
     const name = prompt('Query name:');
     if (!name) return;
-    const saved = createSavedQuery(name, query);
-    const list = [...(state.get('queries.saved') || []), saved];
-    state.set('queries.saved', list);
-    render();
+    ops().saveQuery({ name, query });
   }
 
   function exportResults() {
@@ -223,6 +217,8 @@ export function initQueryBuilder(state, storage) {
   state.subscribe('ui.activeTab', (tab) => {
     if (tab === 'queries') render();
   });
+  // Saved queries (yours or a teammate's) appear as soon as they change.
+  state.subscribe('queries', () => { if (state.get('ui.activeTab') === 'queries') render(); });
 
   render();
 }

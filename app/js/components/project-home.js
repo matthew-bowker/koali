@@ -1,9 +1,11 @@
-import { createProject } from '../models/project.js';
 import { uuid } from '../utils/uuid.js';
 import { escapeHtml } from '../utils/html-safety.js';
-import { importProjectFlow } from './refi-import.js';
+import { importProjectFlow, projectFolderIn } from './refi-import.js';
+import { detectFolder, createProjectFolder, missingFiles } from '../project/folder.js';
+import { openSession } from '../sync/session.js';
+import { active } from '../project/active.js';
 
-export function initProjectHome(state, storage) {
+export function initProjectHome(state) {
   const btnCreate = document.getElementById('btn-create-project');
   const btnOpen = document.getElementById('btn-open-project');
   const btnImport = document.getElementById('btn-import-project');
@@ -12,7 +14,7 @@ export function initProjectHome(state, storage) {
   const warningEl = document.getElementById('no-fs-warning');
 
   // Check File System Access API
-  if (!storage.hasFileSystemAccess) {
+  if (!('showDirectoryPicker' in window)) {
     warningEl.classList.remove('hidden');
     btnCreate.disabled = true;
     btnOpen.disabled = true;
@@ -32,8 +34,7 @@ export function initProjectHome(state, storage) {
   }
 
   nameInput.addEventListener('change', () => {
-    const user = state.get('user');
-    user.displayName = nameInput.value.trim();
+    const user = { ...state.get('user'), displayName: nameInput.value.trim() };
     state.set('user', user, { trackDirty: false });
     localStorage.setItem('koali-user', JSON.stringify(user));
   });
@@ -41,30 +42,74 @@ export function initProjectHome(state, storage) {
   // Render recent projects
   renderRecent();
 
+  /**
+   * Open a project folder in the workspace. A project whose files are still
+   * arriving from the cloud waits for them.
+   */
+  async function openFolder(root) {
+    const found = await detectFolder(root);
+    if (found.kind === 'newer') throw new Error('This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.');
+    if (found.kind === 'legacy') throw new Error('This project uses Koali’s older format and needs updating before it can be opened.');
+    if (found.kind !== 'v2') throw new Error('This folder doesn’t contain a Koali project.');
+    const missing = await missingFiles(root, found.format);
+    if (missing.length) { showStillSyncing(root, missing.length); return false; }
+    if (active.session) { await active.session.close(); active.session = null; }
+    state.resetProject();
+    state.set('sources.activeSourceId', null, { trackDirty: false });
+    active.session = await openSession({
+      root, state, format: found.format, user: state.get('user'),
+      confirmRestore: async ({ savedAt }) => confirm(`This computer has changes to this project that aren’t in the project folder (last saved ${new Date(savedAt).toLocaleString()}). This can happen if your cloud storage lost them, or if the folder was restored to an earlier version.\n\nPut your changes back?`),
+      onEvent: (e) => {
+        if (e.type === 'forked') state.set('ui.status', 'Another computer was using this browser’s identity, so Koali gave this one its own.', { trackDirty: false });
+        if (e.type === 'clock-skew') state.set('ui.status', `A teammate’s computer clock is ${Math.round(e.aheadMs / 3600000)} hours ahead; their changes may look out of order.`, { trackDirty: false });
+      },
+    });
+    state.set('ui.view', 'workspace', { trackDirty: false });
+    addRecent(state.get('project.name'));
+    return true;
+  }
+
+  function showStillSyncing(root, count) {
+    const modal = document.getElementById('modal-content');
+    modal.innerHTML = `
+      <div class="modal-header"><h2>Still syncing</h2><button class="modal-close" id="sync-wait-close">&times;</button></div>
+      <div class="modal-body refi-report">
+        <p>${count === 1 ? 'One file of this project hasn’t' : `${count} files of this project haven’t`} arrived on this computer yet. Your cloud storage app (OneDrive, Dropbox, Google Drive…) is probably still downloading ${count === 1 ? 'it' : 'them'}.</p>
+        <p>Keep the cloud app running, then check again.</p>
+      </div>
+      <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;
+    state.set('ui.modal', 'still-syncing', { trackDirty: false });
+    const close = () => state.set('ui.modal', null, { trackDirty: false });
+    modal.querySelector('#sync-wait-close').addEventListener('click', close);
+    modal.querySelector('#sync-wait-cancel').addEventListener('click', close);
+    modal.querySelector('#sync-wait-again').addEventListener('click', async () => {
+      close();
+      try { await openFolder(root); } catch (e) { alert(e.message || String(e)); }
+    });
+  }
+
+  btnImport?.addEventListener('click', () => {
+    importProjectFlow(state, { openFolder, ensureUser }).catch(e => {
+      console.error('Import failed:', e);
+      alert(`Import failed: ${e.message || e}`);
+    });
+  });
+
   btnCreate.addEventListener('click', async () => {
     try {
       ensureUser();
-      await storage.pickFolder();
-      const manifest = createProject('Untitled Project', '', state.get('user.id'));
-
-      // Prompt for name
+      const parent = await window.showDirectoryPicker({ mode: 'readwrite' });
       const name = prompt('Project name:', 'My Research Project');
       if (name === null) return;
-      manifest.name = name || 'Untitled Project';
-
-      await storage.createProject(manifest);
-
-      // Load into state
-      state.set('project', manifest);
-      state.set('codebook', { version: 1, modified: manifest.created, modifiedBy: state.get('user.id'), codes: [] });
-      state.set('sources', { manifest: [], activeSourceId: null });
-      state.set('codings', {});
-      state.set('notes', { manifest: [], items: {} });
-      state.set('themes', { version: 1, themes: [] });
-      state.set('queries', { saved: [] });
-      state.set('ui.view', 'workspace', { trackDirty: false });
-
-      addRecent(manifest.name);
+      // An empty folder is used as it is; otherwise the project gets its own new folder inside it.
+      const target = await projectFolderIn(parent, name || 'Untitled Project');
+      await createProjectFolder(target.dir);
+      if (await openFolder(target.dir)) {
+        active.session.ops.setProjectInfo({ name: name || 'Untitled Project' });
+        active.session.ops.takeLead();
+        active.session.history.clear();
+        addRecent(name || 'Untitled Project');
+      }
     } catch (e) {
       if (e.name !== 'AbortError') {
         console.error('Create project failed:', e);
@@ -73,39 +118,11 @@ export function initProjectHome(state, storage) {
     }
   });
 
-  /** Show a project read from disk in the workspace. */
-  function openLoadedProject(data) {
-    state.set('project', data.project);
-    state.set('codebook', data.codebook);
-    state.set('sources', data.sources);
-    state.set('codings', data.codings);
-    state.set('notes', data.notes);
-    state.set('themes', data.themes);
-    state.set('queries', data.queries);
-    state.set('conflicts', data.conflicts);
-    state.set('ui.view', 'workspace', { trackDirty: false });
-
-    addRecent(data.project.name);
-
-    // If conflicts exist, notify
-    if (data.conflicts.length > 0) {
-      state.set('ui.modal', 'conflicts', { trackDirty: false });
-    }
-  }
-
-  btnImport?.addEventListener('click', () => {
-    importProjectFlow(state, storage, { openProject: openLoadedProject, ensureUser }).catch(e => {
-      console.error('Import failed:', e);
-      alert(`Import failed: ${e.message || e}`);
-    });
-  });
-
   btnOpen.addEventListener('click', async () => {
     try {
       ensureUser();
-      await storage.pickFolder();
-      const data = await storage.openProject();
-      openLoadedProject(data);
+      const root = await window.showDirectoryPicker({ mode: 'readwrite' });
+      await openFolder(root);
     } catch (e) {
       if (e.name !== 'AbortError') {
         console.error('Open project failed:', e);
@@ -119,14 +136,17 @@ export function initProjectHome(state, storage) {
     if (!user.displayName) {
       const name = nameInput.value.trim() || prompt('Enter your name:');
       if (!name) throw new Error('Name required');
-      user.displayName = name;
+      const updated = { ...user, displayName: name };
       nameInput.value = name;
-      state.set('user', user, { trackDirty: false });
+      state.set('user', updated, { trackDirty: false });
+      localStorage.setItem('koali-user', JSON.stringify(updated));
+    } else if (!localStorage.getItem('koali-user')) {
       localStorage.setItem('koali-user', JSON.stringify(user));
     }
   }
 
   function addRecent(name) {
+    if (!name) return;
     const recent = JSON.parse(localStorage.getItem('koali-recent') || '[]');
     const filtered = recent.filter(r => r.name !== name);
     filtered.unshift({ name, lastOpened: new Date().toISOString() });

@@ -282,3 +282,16 @@ test('journal files: torn or newer files are refused; good ones round-trip', () 
   j.schema = 1; j.entities['bogus:1'] = { x: 1 }; j.end.count = 2;
   assert.equal(parseJournal(JSON.stringify(j)).dropped, 1);
 });
+
+test('undoing the creation of a theme, group or saved query removes it', () => {
+  const a = withBaseline(device({ id: 'A', user: ANN }));
+  a.ops.createTheme({ name: 'T', codeIds: [g(10)] });
+  a.history.undo();
+  assert.deepEqual(a.view().themes.themes, []);
+  a.ops.createGroup({ name: 'G', sourceIds: [g(20)] });
+  a.history.undo();
+  assert.deepEqual(a.view().sources.groups, []);
+  a.ops.saveQuery({ name: 'Q', query: { codes: [g(10)] } });
+  a.history.undo();
+  assert.deepEqual(a.view().queries.saved, []);
+});

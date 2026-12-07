@@ -1,6 +1,7 @@
 import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../utils/export.js';
 import { exportProjectQdpx, exportCodebookQdc } from './refi-export.js';
 import { importCodebookFlow } from './refi-import.js';
+import { ops, active } from '../project/active.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initSettings(state, storage) {
@@ -56,31 +57,11 @@ export function initSettings(state, storage) {
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
-        <h3 style="margin-bottom:12px;">Team Members</h3>
-        <div id="settings-members">
-          ${renderMembers(project)}
-        </div>
-        <div style="margin-top:8px;display:flex;gap:6px;">
-          <input type="text" id="settings-add-member-id" placeholder="User ID" style="flex:1;" />
-          <select id="settings-add-member-role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select>
-          <button class="btn btn-small" id="settings-add-member">Add</button>
-        </div>
-
-        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
-
-        <h3 style="margin-bottom:12px;">Activity Log</h3>
-        <div style="max-height:200px;overflow-y:auto;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:8px;">
-          ${(state.get('activityLog') || []).slice(-50).reverse().map(e =>
-            `<div style="margin-bottom:4px;"><span style="color:var(--text-muted);">${new Date(e.timestamp).toLocaleString()}</span> <strong>${escapeHtml(e.action)}</strong> ${escapeHtml(e.summary || '')}</div>`
-          ).join('') || '<div style="color:var(--text-muted);">No activity yet.</div>'}
-        </div>
-
-        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
+        <div id="coders-panel-slot"></div>
 
         <h3 style="margin-bottom:12px;">Actions</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="settings-save-all">Save All Now</button>
-          <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+          <button class="btn" id="settings-save-all">Save Now</button>
         </div>
 
         <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">REFI-QDA (for NVivo, ATLAS.ti, MAXQDA, QualCoder and other QDA tools)</h4>
@@ -132,40 +113,22 @@ export function initSettings(state, storage) {
       const newUser = { ...user, displayName: name, color: selectedColor };
       state.set('user', newUser, { trackDirty: false });
       localStorage.setItem('koali-user', JSON.stringify(newUser));
+      // Your name in this project, as your teammates see it.
+      if (name && name !== user.displayName && active.session) ops().setUserName(active.session.engine.user, name);
 
+      // Only what changed is saved, so a teammate's edit to the other field isn't overwritten.
       const projName = document.getElementById('settings-project-name').value.trim();
       const projDesc = document.getElementById('settings-project-desc').value.trim();
-      if (project) {
-        state.set('project', {
-          ...project,
-          name: projName || project.name,
-          description: projDesc,
-          modified: new Date().toISOString()
-        });
-      }
+      const changes = {};
+      if (projName && projName !== project.name) changes.name = projName;
+      if (projDesc !== (project.description || '')) changes.description = projDesc;
+      if (Object.keys(changes).length) ops().setProjectInfo(changes);
 
       close();
     });
 
     document.getElementById('settings-save-all').addEventListener('click', () => {
-      storage.saveAll();
-    });
-
-    document.getElementById('settings-backup').addEventListener('click', () => {
-      storage.backupProject();
-    });
-
-    document.getElementById('settings-add-member').addEventListener('click', () => {
-      const memberId = document.getElementById('settings-add-member-id').value.trim();
-      const role = document.getElementById('settings-add-member-role').value;
-      if (!memberId) return;
-      const proj = state.get('project') || {};
-      const members = proj.members || [];
-      if (members.find(m => m.userId === memberId)) { alert('Already a member.'); return; }
-      members.push({ userId: memberId, role });
-      state.set('project', { ...proj, members });
-      document.getElementById('settings-members').innerHTML = renderMembers(state.get('project'));
-      document.getElementById('settings-add-member-id').value = '';
+      active.session?.flush();
     });
 
     document.getElementById('settings-export-codebook').addEventListener('click', () => {
@@ -229,17 +192,6 @@ export function initSettings(state, storage) {
       downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
     });
   }
-}
-
-function renderMembers(project) {
-  const members = (project && project.members) || [];
-  if (members.length === 0) return '<div style="color:var(--text-muted);font-size:13px;">No team members added. All users have full access.</div>';
-  return members.map(m =>
-    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px;">
-      <span>${escapeHtml(m.userId)}</span>
-      <span style="color:var(--text-secondary);">(${escapeHtml(m.role)})</span>
-    </div>`
-  ).join('');
 }
 
 function csvEscape(str) {

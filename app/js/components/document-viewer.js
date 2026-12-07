@@ -1,117 +1,84 @@
-import { detectSourceType, isTranscriptType } from '../models/source.js';
 import { safeColor, htmlToPlainText, escapeHtml, escapeAttr } from '../utils/html-safety.js';
-import { sanitizeHtmlForDisplay } from '../text/canonical.js';
 import { renderCanonical, canonicalOffset, canonicalRange, locateInRender } from './canonical-view.js';
-import { parseText } from '../parsers/text.js';
-import { parseVTT } from '../parsers/vtt.js';
-import { parseSRT } from '../parsers/srt.js';
-import { parseZoomJSON } from '../parsers/zoom-json.js';
-import { parseDOCX } from '../parsers/docx.js';
-import { parsePDF } from '../parsers/pdf.js';
+import { active, ops } from '../project/active.js';
+import { getDir, readText } from '../sync/fs.js';
 
-const parserMap = {
-  'text': parseText,
-  'transcript-vtt': parseVTT,
-  'transcript-srt': parseSRT,
-  'transcript-zoom-json': parseZoomJSON,
-  'docx': parseDOCX,
-  // parseDOCX detects Teams transcripts and returns this type, so the
-  // stored source type must map back to the same parser.
-  'transcript-teams-docx': parseDOCX,
-  'pdf': parsePDF,
-};
-
-export function initDocumentViewer(state, storage) {
+/**
+ * The document viewer. Every document is shown from its canonical text
+ * (sources/<id>.txt): what's on the page is exactly that text, so a position
+ * in the text and a position on screen are the same number. Note markers are
+ * drawn by CSS and add no characters.
+ */
+export function initDocumentViewer(state) {
   const viewer = document.getElementById('document-viewer');
   const toolbar = document.getElementById('document-toolbar');
   const titleEl = document.getElementById('doc-title');
   const searchEl = document.getElementById('doc-search');
-  let currentParsed = null;
   let currentSourceId = null;
   let contentRoot = null;
-  // Imported documents (canonical text model): { text, render }. Null for older documents.
-  let canonical = null;
+  let canonical = null; // { text, render } of the open document
 
-  // One listener for the life of the viewer (it used to be added again for every document opened).
   viewer.addEventListener('mouseup', handleSelection);
 
   state.subscribe('sources.activeSourceId', async (sourceId) => {
-    if (!sourceId) {
+    const sources = state.get('sources.manifest') || [];
+    const source = sourceId ? sources.find(s => s.id === sourceId) : null;
+    if (!source) {
+      if (sourceId && currentSourceId === sourceId) return; // a teammate's change hasn't arrived yet
       viewer.innerHTML = '<div class="empty-state">Select a document from the left panel to begin coding.</div>';
       toolbar.classList.add('hidden');
-      currentParsed = null;
       currentSourceId = null;
       canonical = null;
       contentRoot = null;
       return;
     }
-
-    const sources = state.get('sources.manifest') || [];
-    const source = sources.find(s => s.id === sourceId);
-    if (!source) return;
+    titleEl.textContent = source.title;
+    // Already showing it (the documents list changed for another reason): keep the page as it is.
+    if (sourceId === currentSourceId && canonical) return;
 
     currentSourceId = sourceId;
     toolbar.classList.remove('hidden');
-    titleEl.textContent = source.title;
     viewer.innerHTML = '<div class="empty-state">Loading...</div>';
     contentRoot = null;
     canonical = null;
     // A slower load must not replace a document opened after it.
     const stillCurrent = () => currentSourceId === sourceId;
-
-    if (source.textModel === 'canonical') {
-      try {
-        const loaded = await loadCanonical(source);
-        if (!stillCurrent()) return;
-        canonical = loaded;
-        currentParsed = null;
-        renderCanonicalDocument();
-      } catch (e) {
-        if (!stillCurrent()) return;
-        console.error('Failed to load document:', e);
-        const why = e?.name === 'NotFoundError' ? 'its text file is missing from the project folder' : e.message;
-        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(why)}</div>`;
-      }
-      return;
-    }
-
-    // Try cache first
-    let parsed = await storage.getCached(`parsed-${sourceId}`);
-    if (!parsed) {
-      // Re-parse from file
-      try {
-        const file = await storage.readFile(`sources/${source.filename}`);
-        const parser = parserMap[source.type];
-        if (!parser) {
-          viewer.innerHTML = `<div class="empty-state">Unsupported file type: ${escapeHtml(source.type)}</div>`;
-          return;
-        }
-        parsed = await parser(file);
-        await storage.setCached(`parsed-${sourceId}`, parsed);
-      } catch (e) {
-        if (!stillCurrent()) return;
-        console.error('Failed to load document:', e);
-        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message)}</div>`;
+    try {
+      const loaded = await loadDocument(source);
+      if (!stillCurrent()) return;
+      if (!loaded) {
+        viewer.innerHTML = '<div class="empty-state">This document is still syncing to this computer. It will open once your cloud storage app has finished downloading it.</div>';
+        currentSourceId = null; // try again next time it's selected or the list updates
         return;
       }
+      canonical = loaded;
+      renderDocument();
+    } catch (e) {
+      if (!stillCurrent()) return;
+      console.error('Failed to load document:', e);
+      viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message || String(e))}</div>`;
     }
-    if (!stillCurrent()) return;
-
-    currentParsed = parsed;
-    renderDocument(parsed, source);
   });
 
-  async function loadCanonical(source) {
-    const file = await storage.readFile(`sources/${source.textFile}`);
-    const text = await file.text();
+  async function loadDocument(source) {
+    const session = active.session;
+    const text = session?.text(source.id) ?? await session?.loadText(source.id);
+    if (text === undefined) return null;
     let render = null;
     if (source.renderFile) {
-      try { render = JSON.parse(await (await storage.readFile(`sources/${source.renderFile}`)).text()); } catch { /* shown as plain text */ }
+      try {
+        const dir = await getDir(session.root, 'sources');
+        const r = dir ? await readText(dir, source.renderFile) : null;
+        if (r) render = JSON.parse(r.text);
+      } catch { /* shown as plain text */ }
+    }
+    if (session?.textProblem(source.id) === 'mismatch') {
+      state.set('ui.status', `“${source.title}” doesn’t match its coding exactly; its highlights may be out of place.`, { trackDirty: false });
     }
     return { text, render };
   }
 
-  function renderCanonicalDocument() {
+  function renderDocument() {
     viewer.innerHTML = '';
     const container = document.createElement('div');
     container.className = 'doc-content';
@@ -122,95 +89,19 @@ export function initDocumentViewer(state, storage) {
     renderHighlights();
   }
 
-  // Re-render highlights when codings change
-  state.subscribe('codings', () => {
-    if (currentSourceId && contentRoot) {
-      renderHighlights();
-    }
+  // Redraw highlights when this document's passages change, or a code's name or colour does.
+  state.subscribe('codings', (_v, _old, changedPath) => {
+    if (!currentSourceId || !contentRoot) return;
+    if (changedPath === 'codings' || changedPath === `codings.${currentSourceId}`) renderHighlights();
   });
-
-  function renderDocument(parsed, source) {
-    viewer.innerHTML = '';
-    const container = document.createElement('div');
-    container.className = 'doc-content';
-    contentRoot = container;
-
-    if (isTranscriptType(source.type) || parsed.cues) {
-      renderTranscript(container, parsed);
-    } else if (parsed.html) {
-      renderHTML(container, parsed);
-    } else if (parsed.pages && parsed.pages.length > 1) {
-      renderPages(container, parsed);
-    } else {
-      renderPlainText(container, parsed);
-    }
-
-    viewer.appendChild(container);
-    setupSelectionHandler();
-    renderHighlights();
-  }
-
-  function renderTranscript(container, parsed) {
-    const cues = parsed.cues || [];
-    for (const cue of cues) {
-      const row = document.createElement('div');
-      row.className = 'transcript-cue';
-      row.dataset.cueIndex = cue.index;
-
-      const timeEl = document.createElement('span');
-      timeEl.className = 'cue-time';
-      timeEl.textContent = cue.startTime || '';
-
-      const speakerEl = document.createElement('span');
-      speakerEl.className = 'cue-speaker';
-      speakerEl.textContent = cue.speaker || '';
-
-      const textEl = document.createElement('span');
-      textEl.className = 'cue-text';
-      textEl.textContent = cue.text;
-
-      row.appendChild(timeEl);
-      row.appendChild(speakerEl);
-      row.appendChild(textEl);
-      container.appendChild(row);
-    }
-  }
-
-  function renderHTML(container, parsed) {
-    const div = document.createElement('div');
-    div.className = 'doc-html-content';
-    // Same text, safe markup: links, handlers and active elements are neutralised.
-    div.innerHTML = sanitizeHtmlForDisplay(parsed.html);
-    container.appendChild(div);
-  }
-
-  function renderPages(container, parsed) {
-    for (const page of parsed.pages) {
-      const pageDiv = document.createElement('div');
-      pageDiv.className = 'doc-page';
-      pageDiv.dataset.page = page.pageNum;
-
-      const numEl = document.createElement('div');
-      numEl.className = 'doc-page-num';
-      numEl.textContent = `Page ${page.pageNum}`;
-
-      const textEl = document.createElement('div');
-      textEl.className = 'doc-page-text';
-      textEl.textContent = page.text;
-
-      pageDiv.appendChild(numEl);
-      pageDiv.appendChild(textEl);
-      container.appendChild(pageDiv);
-    }
-  }
-
-  function renderPlainText(container, parsed) {
-    const pre = document.createElement('div');
-    pre.className = 'doc-plain-text';
-    pre.style.whiteSpace = 'pre-wrap';
-    pre.textContent = parsed.text || '';
-    container.appendChild(pre);
-  }
+  state.subscribe('codebook.codes', () => { if (currentSourceId && contentRoot) renderHighlights(); });
+  // The open document was removed (by you or a teammate).
+  state.subscribe('sources', () => {
+    if (!currentSourceId) return;
+    const src = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
+    if (src) titleEl.textContent = src.title;
+    else if (state.get('sources.activeSourceId') === currentSourceId) state.set('sources.activeSourceId', null, { trackDirty: false });
+  });
 
   // ── Text Selection ──
   function setupSelectionHandler() {
@@ -246,74 +137,15 @@ export function initDocumentViewer(state, storage) {
     });
   }
 
+  /**
+   * A selection: offsets count the document's own text, the passage is trimmed
+   * of surrounding spaces, and its text is taken from the document itself.
+   */
   function handleSelection() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !contentRoot) {
-      return;
-    }
-
-    // Ensure selection is within our content
-    if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) {
-      return;
-    }
-
+    if (!sel || sel.isCollapsed || !contentRoot || !canonical) return;
+    if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) return;
     const range = sel.getRangeAt(0);
-    if (canonical) return handleCanonicalSelection(range);
-    const text = sel.toString().trim();
-    if (!text) return;
-
-    const startOffset = computeOffset(contentRoot, range.startContainer, range.startOffset);
-    const endOffset = computeOffset(contentRoot, range.endContainer, range.endOffset);
-
-    // Reject if offset computation failed (node not found in document tree)
-    if (startOffset < 0 || endOffset < 0 || endOffset <= startOffset) return;
-
-    // Resolve container nodes to nearest element for closest() lookups
-    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
-      ? range.startContainer : range.startContainer.parentElement;
-    const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
-      ? range.endContainer : range.endContainer.parentElement;
-
-    // For transcripts, also capture cue info
-    let cueInfo = null;
-    const startCue = startEl?.closest('.transcript-cue');
-    const endCue = endEl?.closest('.transcript-cue');
-    if (startCue) {
-      cueInfo = {
-        startCueIndex: parseInt(startCue.dataset.cueIndex),
-        endCueIndex: endCue ? parseInt(endCue.dataset.cueIndex) : parseInt(startCue.dataset.cueIndex)
-      };
-    }
-
-    // For pages, capture page info
-    let pageInfo = null;
-    const startPage = startEl?.closest('.doc-page');
-    if (startPage) {
-      pageInfo = { page: parseInt(startPage.dataset.page) };
-    }
-
-    // Get speaker if transcript
-    let speaker = null;
-    if (startCue) {
-      const speakerEl = startCue.querySelector('.cue-speaker');
-      if (speakerEl) speaker = speakerEl.textContent;
-    }
-
-    state.set('ui.selectedText', {
-      sourceId: currentSourceId,
-      start: { offset: startOffset, ...pageInfo, ...(cueInfo ? { cueIndex: cueInfo.startCueIndex } : {}) },
-      end: { offset: endOffset, ...(cueInfo ? { cueIndex: cueInfo.endCueIndex } : {}) },
-      text,
-      speaker
-    }, { trackDirty: false });
-  }
-
-  /**
-   * Selection in an imported document: offsets count the document's own text,
-   * the passage is trimmed of surrounding spaces, and its text is taken from the
-   * document itself, so what's stored is exactly what's in the .txt.
-   */
-  function handleCanonicalSelection(range) {
     const { text, render } = canonical;
     let start = canonicalOffset(contentRoot, range.startContainer, range.startOffset);
     let end = canonicalOffset(contentRoot, range.endContainer, range.endOffset);
@@ -340,43 +172,6 @@ export function initDocumentViewer(state, storage) {
     }, { trackDirty: false });
   }
 
-  function computeOffset(root, node, offset) {
-    // If node is an element (not a text node), resolve to equivalent text position.
-    // The Selection API can provide element nodes where offset is a child index.
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      if (offset < node.childNodes.length) {
-        node = node.childNodes[offset];
-        offset = 0;
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          if (inner.nextNode()) {
-            node = inner.currentNode;
-            offset = 0;
-          }
-        }
-      } else {
-        // Past all children — resolve to end of last text node within element
-        const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        let last = null;
-        while (inner.nextNode()) last = inner.currentNode;
-        if (last) {
-          node = last;
-          offset = last.textContent.length;
-        }
-      }
-    }
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    while (walker.nextNode()) {
-      if (walker.currentNode === node) {
-        return charCount + offset;
-      }
-      charCount += walker.currentNode.textContent.length;
-    }
-    return -1;
-  }
-
   // ── Highlight Rendering ──
   function renderHighlights() {
     // Remove existing highlights
@@ -393,23 +188,18 @@ export function initDocumentViewer(state, storage) {
     const codings = state.get(`codings.${currentSourceId}`);
     if (!codings || !codings.segments || codings.segments.length === 0) return;
 
-    const codes = state.get('codebook.codes') || [];
     const codeMap = {};
-    for (const c of codes) codeMap[c.id] = c;
+    for (const c of state.get('codebook.codes') || []) codeMap[c.id] = c;
 
-    // Sort segments by start offset descending (apply from end to avoid offset shifts)
-    const sortedSegments = [...codings.segments].sort((a, b) => {
-      return (b.start?.offset || 0) - (a.start?.offset || 0);
-    });
+    // Apply from the end so earlier offsets are unaffected.
+    const sortedSegments = [...codings.segments].sort((a, b) => (b.start?.offset || 0) - (a.start?.offset || 0));
 
     for (const segment of sortedSegments) {
       const code = codeMap[segment.codeId];
       if (!code) continue;
 
       try {
-        const range = canonical
-          ? canonicalRange(contentRoot, segment.start.offset, segment.end.offset)
-          : offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
+        const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
         if (!range) continue;
 
         const mark = document.createElement('mark');
@@ -421,19 +211,12 @@ export function initDocumentViewer(state, storage) {
 
         highlightRange(range, mark);
 
-        // Show note indicator if segment has a note attached
-        if (segment.noteId) {
-          // Find the first mark in the DOM (mark itself if surroundContents worked,
-          // otherwise the first clone from highlightRange's multi-node fallback)
+        // Note marker, drawn by CSS so it adds no characters to the text.
+        if (segment.noteId && state.get(`notes.items.${segment.noteId}`)) {
           const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${escapeAttr(segment.id)}"]`);
           if (domMark) {
             const noteTag = document.createElement('span');
-            noteTag.className = 'highlight-tag highlight-note-tag';
-            // In imported documents the marker is drawn by CSS, so it adds no
-            // characters and positions in the text stay exact. Older documents
-            // keep the text marker: their stored positions count it.
-            if (canonical) noteTag.classList.add('highlight-note-tag-css');
-            else noteTag.textContent = '\u{1F4DD}';
+            noteTag.className = 'highlight-tag highlight-note-tag highlight-note-tag-css';
             noteTag.dataset.noteId = segment.noteId;
             noteTag.addEventListener('click', (ev) => {
               ev.stopPropagation();
@@ -491,36 +274,6 @@ export function initDocumentViewer(state, storage) {
     }
   }
 
-  function offsetToRange(root, startOffset, endOffset) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    let startNode = null, startOff = 0;
-    let endNode = null, endOff = 0;
-
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const len = node.textContent.length;
-
-      if (!startNode && charCount + len > startOffset) {
-        startNode = node;
-        startOff = startOffset - charCount;
-      }
-      if (!endNode && charCount + len >= endOffset) {
-        endNode = node;
-        endOff = endOffset - charCount;
-        break;
-      }
-      charCount += len;
-    }
-
-    if (!startNode || !endNode) return null;
-
-    const range = document.createRange();
-    range.setStart(startNode, startOff);
-    range.setEnd(endNode, endOff);
-    return range;
-  }
-
   // ── Segment Popover (Uncode) ──
   function showSegmentPopover(e, segment, code) {
     // Remove any existing popover
@@ -557,15 +310,8 @@ export function initDocumentViewer(state, storage) {
     });
 
     popover.querySelector('.segment-uncode-btn').addEventListener('click', () => {
-      state.pushUndo();
-      const coding = state.get(`codings.${currentSourceId}`);
-      if (coding) {
-        coding.segments = coding.segments.filter(s => s.id !== segment.id);
-        coding.version++;
-        coding.modified = new Date().toISOString();
-        state.set(`codings.${currentSourceId}`, { ...coding });
-      }
       popover.remove();
+      ops().removeSegment(segment.id);
     });
 
     // Close on outside click

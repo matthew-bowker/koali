@@ -1,5 +1,6 @@
 import { countSegmentsByCode } from '../models/coding.js';
-import { createTheme } from '../models/theme.js';
+import { nextThemeColor } from '../models/theme.js';
+import { ops } from '../project/active.js';
 import { escapeHtml, safeColor } from '../utils/html-safety.js';
 
 export function initExplorer(state) {
@@ -103,7 +104,7 @@ export function initExplorer(state) {
     }
 
     if (sortBy === 'date') {
-      segments.sort((a, b) => (b.created || 0) - (a.created || 0));
+      segments.sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
     } else if (sortBy === 'code') {
       segments.sort((a, b) => (codeMap[a.codeId]?.name || '').localeCompare(codeMap[b.codeId]?.name || ''));
     } else {
@@ -166,9 +167,7 @@ export function initExplorer(state) {
       if (!codeId || !codeMap[codeId]) return;
       const name = prompt('Theme name:');
       if (!name) return;
-      const theme = createTheme(name, '', null, [codeId], state.get('user.id'));
-      const themes = [...(state.get('themes.themes') || []), theme];
-      state.set('themes.themes', themes);
+      ops().createTheme({ name, color: nextThemeColor(), codeIds: [codeId] });
       renderContent();
     });
     contentEl.appendChild(newZone);
@@ -200,14 +199,8 @@ export function initExplorer(state) {
         ${escapeHtml(code.name)}
         <span class="remove" title="Remove from theme">\u00D7</span>`;
       chip.querySelector('.remove').addEventListener('click', () => {
-        const themes = state.get('themes.themes') || [];
-        const t = themes.find(th => th.id === theme.id);
-        if (t) {
-          t.codeIds = t.codeIds.filter(id => id !== codeId);
-          t.modified = new Date().toISOString();
-          state.set('themes.themes', [...themes]);
-          renderContent();
-        }
+        ops().removeCodesFromTheme(theme.id, [codeId]);
+        renderContent();
       });
       zone.appendChild(chip);
     }
@@ -219,14 +212,7 @@ export function initExplorer(state) {
       zone.classList.remove('drag-over');
       const codeId = e.dataTransfer.getData('text/plain');
       if (!codeId) return;
-      const themes = state.get('themes.themes') || [];
-      const t = themes.find(th => th.id === theme.id);
-      if (t && !t.codeIds.includes(codeId)) {
-        t.codeIds.push(codeId);
-        t.modified = new Date().toISOString();
-        state.set('themes.themes', [...themes]);
-        renderContent();
-      }
+      if (!theme.codeIds.includes(codeId) && ops().addCodesToTheme(theme.id, [codeId])) renderContent();
     });
     return zone;
   }

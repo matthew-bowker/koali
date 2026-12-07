@@ -1,4 +1,5 @@
-import { createTheme, updateTheme, deleteTheme, addCodesToTheme, removeCodesFromTheme, getThemeSegments, getThemesForCode } from '../models/theme.js';
+import { getThemeSegments, getThemesForCode } from '../models/theme.js';
+import { ops } from '../project/active.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initThemePanel(state, storage) {
@@ -108,14 +109,7 @@ export function initThemePanel(state, storage) {
     container.querySelectorAll('.theme-code-remove').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        state.pushUndo();
-        const themes = removeCodesFromTheme(
-          state.get('themes.themes'),
-          btn.dataset.themeId,
-          [btn.dataset.codeId],
-          state.get('user.id')
-        );
-        state.set('themes.themes', themes);
+        ops().removeCodesFromTheme(btn.dataset.themeId, [btn.dataset.codeId]);
       });
     });
 
@@ -130,16 +124,7 @@ export function initThemePanel(state, storage) {
         e.preventDefault();
         card.classList.remove('drag-over');
         const codeId = e.dataTransfer.getData('text/plain');
-        if (codeId) {
-          state.pushUndo();
-          const themes = addCodesToTheme(
-            state.get('themes.themes'),
-            card.dataset.themeId,
-            [codeId],
-            state.get('user.id')
-          );
-          state.set('themes.themes', themes);
-        }
+        if (codeId) ops().addCodesToTheme(card.dataset.themeId, [codeId]); // ignored unless it's a real code
       });
     });
 
@@ -244,18 +229,8 @@ export function initThemePanel(state, storage) {
       const description = modal.querySelector('#theme-desc-input').value.trim();
       const checkedCodes = [...modal.querySelectorAll('#theme-code-selector input:checked')].map(cb => cb.value);
 
-      state.pushUndo();
-
-      if (isEdit) {
-        const themes = updateTheme(state.get('themes.themes'), existingTheme.id, {
-          name, description, color: selectedColor, codeIds: checkedCodes
-        }, state.get('user.id'));
-        state.set('themes.themes', themes);
-      } else {
-        const theme = createTheme(name, description, selectedColor, checkedCodes, state.get('user.id'));
-        const themes = [...(state.get('themes.themes') || []), theme];
-        state.set('themes.themes', themes);
-      }
+      if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes });
+      else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes });
 
       state.set('ui.modal', null, { trackDirty: false });
     });
@@ -274,9 +249,7 @@ export function initThemePanel(state, storage) {
     const code = codes.find(c => c.name.toLowerCase() === name.toLowerCase());
     if (!code) { alert('Code not found.'); return; }
 
-    state.pushUndo();
-    const updated = addCodesToTheme(themes, themeId, [code.id], state.get('user.id'));
-    state.set('themes.themes', updated);
+    ops().addCodesToTheme(themeId, [code.id]);
   }
 
   function showThemeContextMenu(e, themeId) {
@@ -301,8 +274,7 @@ export function initThemePanel(state, storage) {
           showThemeDialog(theme);
         } else if (item.dataset.action === 'delete') {
           if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
-          state.pushUndo();
-          state.set('themes.themes', deleteTheme(themes, themeId));
+          ops().deleteTheme(themeId);
         }
       }, { once: true });
     });

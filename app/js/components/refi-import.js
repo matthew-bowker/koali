@@ -17,10 +17,10 @@ import { refiToKoali, mergeImportedCodebook } from '../refi/refi-to-koali.js';
 import { escapeHtml, htmlToPlainText, sanitizeNoteHtml, plainTextToHtml } from '../utils/html-safety.js';
 import { safeName } from './refi-export.js';
 import { uuid } from '../utils/uuid.js';
-import { KoaliStorage } from '../storage.js';
+import { writeProjectFolder, importResultToShape } from '../project/folder.js';
+import { ops } from '../project/active.js';
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const tick = () => new Promise(r => setTimeout(r, 0));
 const isZip = (bytes) => bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4B;
 // Files the system puts in folders; a folder holding only these counts as empty.
 const SYSTEM_FILES = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
@@ -117,7 +117,7 @@ async function isEmptyFolder(dir) {
  * disks do (ignoring case and accent encoding), and the new folder is checked to
  * be empty after it's made, so an existing folder is never written into.
  */
-async function projectFolderIn(parent, projectName) {
+export async function projectFolderIn(parent, projectName) {
   if (await isEmptyFolder(parent)) return { dir: parent, name: parent.name, created: false };
   const key = (n) => n.normalize('NFC').toLowerCase();
   const taken = new Set();
@@ -142,36 +142,11 @@ function lockWhileSaving(state, locked) {
   }
 }
 
-/** Write a converted project into storage.dirHandle. koali.json goes last. */
-async function writeProject(storage, result, onProgress) {
-  const jobs = [];
-  for (const s of result.sources) {
-    jobs.push(() => storage.writeFile(`sources/${s.entry.textFile}`, s.text));
-    if (s.render) jobs.push(() => storage.writeFile(`sources/${s.entry.renderFile}`, JSON.stringify(s.render)));
-    if (s.original) jobs.push(() => storage.writeFile(`sources/${s.original.file}`, s.original.bytes));
-  }
-  jobs.push(() => storage.writeJSON('sources/manifest.json', { sources: result.sources.map(s => s.entry), groups: result.groups }));
-  for (const [id, coding] of Object.entries(result.codings)) jobs.push(() => storage.writeJSON(`coding/${id}.coding.json`, coding));
-  for (const note of Object.values(result.notes.items)) jobs.push(() => storage.writeJSON(`notes/${note.id}.json`, note));
-  jobs.push(() => storage.writeJSON('notes/manifest.json', { notes: result.notes.manifest }));
-  jobs.push(() => storage.writeJSON('codebook.json', result.codebook));
-  jobs.push(() => storage.writeJSON('themes.json', result.themes));
-  jobs.push(() => storage.writeJSON('queries/saved-queries.json', { queries: result.queries.saved }));
-  jobs.push(() => storage.writeJSON('settings.json', { users: {} }));
-  jobs.push(() => storage.writeJSON('.koali/sync-log.json', { lastSync: result.project.created, users: {}, pendingConflicts: [] }));
-  jobs.push(() => storage.writeJSON('koali.json', result.project));
-  for (let i = 0; i < jobs.length; i++) {
-    if (i % 10 === 0) { onProgress(i, jobs.length); await tick(); }
-    await jobs[i]();
-  }
-  onProgress(jobs.length, jobs.length);
-}
-
 /**
  * The home page's "Import a REFI-QDA project" flow.
- * `openProject(data)` loads a project read from disk into the workspace.
+ * `openFolder(dir)` opens a project folder in the workspace.
  */
-export async function importProjectFlow(state, storage, { openProject, ensureUser }) {
+export async function importProjectFlow(state, { openFolder, ensureUser }) {
   const file = await pickFile({ description: 'REFI-QDA project', accept: { 'application/zip': ['.qdpx'] } });
   if (!file) return;
   let read;
@@ -222,22 +197,19 @@ export async function importProjectFlow(state, storage, { openProject, ensureUse
     let target;
     try {
       target = await projectFolderIn(parent, result.project.name);
-      // Written and read back through its own storage, bound to the new folder,
-      // so nothing else the app does meanwhile can redirect these writes.
-      const out = new KoaliStorage(state);
-      out.dirHandle = target.dir;
-      // The person may have typed their name after the file was read.
+      // Everything is written to the new folder's own handle, so nothing else the
+      // app does meanwhile can redirect these writes. format.json goes last.
       const me = state.get('user');
-      if (me?.id && !result.project.creators.includes(me.id)) result.project.creators = [me.id];
-      await writeProject(out, result, (i, n) => { progress.textContent = `Saving\u2026 ${Math.round((100 * i) / n)}%`; });
+      await writeProjectFolder(target.dir, {
+        projectId: result.project.projectId, created: result.project.created,
+        docs: result.sources, shape: importResultToShape(result, { lead: me?.id }),
+        baselineName: 'import.json',
+        onProgress: (i, n) => { progress.textContent = `Saving\u2026 ${Math.round((100 * i) / n)}%`; },
+      });
       progress.textContent = 'Opening the project\u2026';
-      const data = await out.openProject();
       busy = false;
       lockWhileSaving(state, false);
-      // Nothing left over from an earlier project may be saved into the new folder.
-      state.clearDirty();
-      storage.dirHandle = target.dir;
-      openProject(data);
+      await openFolder(target.dir);
     } catch (e) {
       busy = false;
       lockWhileSaving(state, false);
@@ -316,12 +288,7 @@ export async function importCodebookFlow(state) {
     { userId: state.get('user.id') || null },
   );
   const changed = merged.added || merged.themesAdded || merged.themesUpdated;
-  if (changed) {
-    state.pushUndo();
-    state.set('codebook', { ...state.get('codebook'), codes: merged.codes, modified: new Date().toISOString(), modifiedBy: state.get('user.id') });
-    state.set('themes', { ...(state.get('themes') || { version: 1 }), themes: merged.themes });
-    state.logActivity?.('import-codebook', `Imported ${merged.added} codes from ${file.name}`);
-  }
+  if (changed) ops().importCodebook(merged); // one change: Ctrl+Z undoes the whole import
   const lines = [];
   if (merged.added) lines.push(`${plural(merged.added, 'code was', 'codes were')} added.`);
   if (merged.matched) lines.push(`${plural(merged.matched, 'code was', 'codes were')} already in your codebook, so ${merged.matched === 1 ? 'it was' : 'they were'} left as ${merged.matched === 1 ? 'it is' : 'they are'}.`);

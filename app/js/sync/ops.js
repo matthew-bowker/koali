@@ -132,6 +132,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       const id = uuid();
       const valid = codeIds.filter(c => codeById(c));
       write([
+        { key: keyOf('theme', id), create: { created: nowIso(), createdBy: me() } },
         f('theme', id, 'name', name || 'New Theme'),
         f('theme', id, 'description', description),
         f('theme', id, 'color', color),
@@ -187,7 +188,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     restoreSource(id) { return write([f('source', id, 'deleted', false)], 'Restore document'); },
     createGroup({ name, sourceIds = [] }) {
       const id = uuid();
-      write([f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group “${name}”`);
+      write([{ key: keyOf('group', id), create: { created: nowIso(), createdBy: me() } }, f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group “${name}”`);
       return id;
     },
     renameGroup(id, name) { return write([f('group', id, 'name', name)], 'Rename group'); },
@@ -198,7 +199,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     // ── Saved queries ──
     saveQuery({ name, query }) {
       const id = uuid();
-      write([f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query “${name}”`);
+      write([{ key: keyOf('query', id), create: { created: nowIso(), createdBy: me() } }, f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query “${name}”`);
       return id;
     },
     renameQuery(id, name) { return write([f('query', id, 'name', name)], 'Rename query'); },
@@ -243,7 +244,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         if (t.deleted) continue;
         const cur = curThemes.get(t.id);
         if (!cur) {
-          changes.push(f('theme', t.id, 'name', t.name), f('theme', t.id, 'description', t.description || ''), f('theme', t.id, 'color', t.color));
+          changes.push({ key: keyOf('theme', t.id), create: { created: nowIso(), createdBy: me() } }, f('theme', t.id, 'name', t.name), f('theme', t.id, 'description', t.description || ''), f('theme', t.id, 'color', t.color));
           for (const c of t.codeIds) changes.push(f('theme', t.id, `m.${c}`, true));
         } else {
           for (const c of t.codeIds) if (!cur.codeIds.includes(c)) changes.push(f('theme', t.id, `m.${c}`, true));

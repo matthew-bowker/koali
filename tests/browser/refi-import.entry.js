@@ -129,7 +129,8 @@ async function run() {
   w.confirm = () => true; w.prompt = () => 'x';
   w.showOpenFilePicker = async () => [qdpxHandle];
   w.showDirectoryPicker = async () => parent;
-  const { state, storage } = w.__koali;
+  const { state, active } = w.__koali;
+  state.strict = true; // any write that bypasses operations fails the test
   const nameInput = w.document.getElementById('input-user-name');
   nameInput.value = 'Importer'; nameInput.dispatchEvent(new w.Event('change'));
 
@@ -145,14 +146,16 @@ async function run() {
   const report = w.document.getElementById('modal-content').textContent.replace(/\s+/g, ' ');
   check('report says where it went', /new folder, “Import test”, inside “Documents”/.test(report), report.slice(0, 300));
   w.document.getElementById('refi-done-ok').click();
-  storage.stopAutosave();
 
   // 2. The chosen folder: existing file untouched, project in a new subfolder.
   const existing = await (await (await parent.getFileHandle('existing.txt')).getFile()).text();
   check('existing file in the chosen folder untouched', existing === 'do not touch');
   const projDir = await parent.getDirectoryHandle('Import test');
   const names = []; for await (const [n] of projDir) names.push(n);
-  check('project files written in the new folder', ['koali.json', 'codebook.json', 'sources', 'coding', 'notes', 'themes.json'].every(n => names.includes(n)), names.join(','));
+  check('project folder in the new format', ['koali', 'sources'].every(n => names.includes(n)) && !names.includes('koali.json'), names.join(','));
+  const koaliDir = await projDir.getDirectoryHandle('koali');
+  const format = JSON.parse(await (await (await koaliDir.getFileHandle('format.json')).getFile()).text());
+  check('format.json lists the baseline and every text', format.baseline?.name === 'import.json' && format.files.length === 4, JSON.stringify(format).slice(0, 200));
   const srcDir = await projDir.getDirectoryHandle('sources');
   const txt = await (await (await srcDir.getFileHandle(`${g(20)}.txt`)).getFile()).text();
   check('document text stored exactly', txt === fx.tx.text);
@@ -205,21 +208,24 @@ async function run() {
   check('new highlight covers exactly the selection', added && marksText(added.id) === 'marking?', added && JSON.stringify(marksText(added.id)));
 
   // 5. Add a note to the new passage: later highlights must not move.
-  const notes = state.get('notes.items');
-  const noteId = g(52);
-  state.set('notes.items', { ...notes, [noteId]: { id: noteId, title: 'New', content: '<p>x</p>', linkedTo: { type: 'segment', id: added.id, sourceId: g(20) } } });
-  state.set('notes.manifest', [...state.get('notes.manifest'), { id: noteId }]);
-  const coding = state.get(`codings.${g(20)}`);
-  state.set(`codings.${g(20)}`, { ...coding, segments: coding.segments.map(s => (s.id === added.id ? { ...s, noteId } : s)) });
+  active.session.ops.createNote({ title: 'New', content: '<p>x</p>', linkedTo: { type: 'segment', id: added.id, sourceId: g(20) } });
   await sleep(50);
+  check('the new note gives its passage a marker', !!w.document.querySelector(`.code-highlight[data-segment-id="${added.id}"] .highlight-note-tag-css`));
   for (const s of state.get(`codings.${g(20)}`).segments) check(`after adding a note, “${s.text.slice(0, 20)}” still highlighted exactly`, marksText(s.id) === s.text, JSON.stringify(marksText(s.id)));
 
   // 6. Save, reopen from disk: groups and everything else persisted.
-  await storage.saveAll();
-  const reopened = await storage.openProject();
-  check('groups saved and reopened', reopened.sources.groups.length === 1 && reopened.sources.groups[0].name === 'Wave 1', JSON.stringify(reopened.sources.groups));
-  check('coders’ names kept with the project', reopened.project.users?.some(u => u.name === 'Ann Coder'));
-  check('new passage saved', reopened.codings[g(20)].segments.length === 4);
+  await active.session.flush();
+  const first = active.session;
+  await first.close();
+  active.session = null;
+  state.set('ui.view', 'home', { trackDirty: false });
+  w.showDirectoryPicker = async () => projDir;
+  w.document.getElementById('btn-open-project').click();
+  await waitFor(() => active.session && active.session !== first && Object.keys(state.get('codings') || {}).length === 4);
+  await sleep(100);
+  check('groups saved and reopened', state.get('sources.groups').length === 1 && state.get('sources.groups')[0].name === 'Wave 1', JSON.stringify(state.get('sources.groups')));
+  check('coders’ names kept with the project', state.get('project.users')?.some(u => u.name === 'Ann Coder'));
+  check('new passage saved', state.get(`codings.${g(20)}.segments`).length === 4);
 
   // 7. Export again through Settings: positions identical to the original export.
   let written = null;
@@ -300,7 +306,7 @@ async function run() {
     const kept = await (await (await existingProject.getFileHandle('koali.json')).getFile()).text();
     check('existing folder with the same name (other accent encoding) untouched', kept === 'MY EXISTING PROJECT', kept.slice(0, 40));
     let made = false;
-    try { await (await docs.getDirectoryHandle('Caf\u00E9 study (2)')).getFileHandle('koali.json'); made = true; } catch {}
+    try { await (await (await docs.getDirectoryHandle('Caf\u00E9 study (2)')).getDirectoryHandle('koali')).getFileHandle('format.json'); made = true; } catch {}
     check('project went into “Café study (2)”', made);
     w.document.getElementById('refi-done-ok').click();
   }
@@ -340,7 +346,7 @@ async function run() {
   w.document.getElementById('refi-import-go').click();
   await waitFor(() => w.document.getElementById('refi-done-ok'));
   let koaliJson = false;
-  try { await empty.getFileHandle('koali.json'); koaliJson = true; } catch {}
+  try { await (await empty.getDirectoryHandle('koali')).getFileHandle('format.json'); koaliJson = true; } catch {}
   check('an empty folder (only system files) is used directly', koaliJson);
   check('no alerts', alerts.length === 0, alerts.join(' | '));
 

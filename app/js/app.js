@@ -1,5 +1,6 @@
 import { KoaliState } from './state.js';
 import { KoaliStorage } from './storage.js';
+import { active } from './project/active.js';
 import { initProjectHome } from './components/project-home.js';
 import { initSourcePanel } from './components/source-panel.js';
 import { initDocumentViewer } from './components/document-viewer.js';
@@ -10,7 +11,6 @@ import { initVisualizations } from './components/visualizations.js';
 import { initIRRDashboard } from './components/irr-dashboard.js';
 import { initSettings } from './components/settings.js';
 import { initExplorer } from './components/explorer.js';
-import { initConflictResolver } from './components/conflict-resolver.js';
 import { initThemePanel } from './components/theme-panel.js';
 
 const state = new KoaliState();
@@ -21,6 +21,8 @@ state.subscribe('ui.view', (view) => {
   document.getElementById('home-view').classList.toggle('hidden', view !== 'home');
   document.getElementById('workspace-view').classList.toggle('hidden', view !== 'workspace');
   if (view === 'workspace') {
+    // Reads that still go through storage (exports) use the open project's folder.
+    if (active.session) storage.dirHandle = active.session.root;
     initWorkspace();
   }
 });
@@ -59,6 +61,21 @@ state.subscribe('ui.status', (status) => {
   document.getElementById('status-save').textContent = status || 'Ready';
 });
 
+// ── Sync status: saved / saving / read-only / problems ──
+state.subscribe('ui.sync', (sync) => {
+  const dot = document.getElementById('sync-status');
+  if (!sync || !dot) return;
+  let colour = 'var(--success)', title = 'Saved';
+  if (sync.readOnly === 'other-tab') { colour = 'var(--text-muted)'; title = 'Read-only: this project is open in another tab'; }
+  else if (sync.readOnly) { colour = 'var(--danger)'; title = 'Read-only: saved by a newer version of Koali. Reload to update.'; }
+  else if (sync.error) { colour = 'var(--danger)'; title = `Couldn\u2019t save (${sync.error}); trying again`; }
+  else if (sync.dirty) { colour = 'var(--warning, #E9C46A)'; title = 'Saving\u2026'; }
+  if (!sync.readOnly && (sync.unreadable || sync.missingTexts?.length)) title += ' \u00B7 some files are still syncing to this computer';
+  if (sync.lastPoll) title += ` \u00B7 checked for changes at ${new Date(sync.lastPoll).toLocaleTimeString()}`;
+  dot.style.color = colour;
+  dot.title = title;
+});
+
 // ── Project Name ──
 state.subscribe('project', (project) => {
   if (project) {
@@ -77,9 +94,6 @@ state.subscribe('ui.modal', (modal) => {
   const overlay = document.getElementById('modal-overlay');
   if (modal) {
     overlay.classList.remove('hidden');
-    if (modal === 'conflicts') {
-      initConflictResolver(document.getElementById('modal-content'), state, storage);
-    }
   } else {
     overlay.classList.add('hidden');
     document.getElementById('modal-content').innerHTML = '';
@@ -119,7 +133,6 @@ function initWorkspace() {
   initExplorer(state);
   initResizers();
   initKeyboardShortcuts();
-  storage.startAutosave();
 }
 
 // ── Resizers ──
@@ -154,15 +167,41 @@ function initResizers() {
 }
 
 // ── Keyboard Shortcuts ──
+/** Typing in a box or an editor: shortcuts mustn't act (and Ctrl+Z is the box's own undo). */
+const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+function showHistoryResult(r, verb) {
+  if (!r) return;
+  const notes = [];
+  if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? 'one change was' : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? 'it' : 'them'} since`);
+  if (r.refused.length) notes.push(`${r.refused.length === 1 ? 'something you created was' : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? 'it' : 'them'}`);
+  state.set('ui.status', `${verb}: ${r.label}${notes.length ? ` \u2014 ${notes.join('; ')}` : ''}`, { trackDirty: false });
+}
+
 function initKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
     const isMod = e.metaKey || e.ctrlKey;
+    const typing = isTyping(e.target);
+    const key = e.key.toLowerCase();
 
-    // Ctrl+S — save
-    if (isMod && e.key === 's') {
+    // Ctrl+S — save now
+    if (isMod && key === 's') {
       e.preventDefault();
-      storage.saveAll();
+      active.session?.flush();
+      return;
     }
+
+    // Undo / redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) — not while typing
+    if (isMod && !typing && (key === 'z' || key === 'y')) {
+      e.preventDefault();
+      const redo = key === 'y' || e.shiftKey;
+      const h = active.session?.history;
+      if (!h) return;
+      showHistoryResult(redo ? h.redo() : h.undo(), redo ? 'Redone' : 'Undone');
+      return;
+    }
+
+    if (typing) return;
 
     // Number keys 1-9 — apply code when text selected
     if (e.key >= '1' && e.key <= '9' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -186,27 +225,15 @@ function initKeyboardShortcuts() {
     }
 
     // Ctrl+Shift+C — new code
-    if (isMod && e.shiftKey && e.key === 'C') {
+    if (isMod && e.shiftKey && key === 'c') {
       e.preventDefault();
       window.dispatchEvent(new CustomEvent('koali-new-code'));
     }
 
     // Ctrl+Shift+M — new note
-    if (isMod && e.shiftKey && e.key === 'M') {
+    if (isMod && e.shiftKey && key === 'm') {
       e.preventDefault();
       window.dispatchEvent(new CustomEvent('koali-new-note'));
-    }
-
-    // Ctrl+Z — undo
-    if (isMod && e.key === 'z' && !e.shiftKey) {
-      e.preventDefault();
-      state.undo();
-    }
-
-    // Ctrl+Shift+Z — redo
-    if (isMod && e.shiftKey && e.key === 'z') {
-      e.preventDefault();
-      state.redo();
     }
   });
 }
@@ -217,4 +244,4 @@ document.getElementById('btn-settings').addEventListener('click', () => {
 });
 
 // Expose for debugging
-window.__koali = { state, storage };
+window.__koali = { state, storage, active };

@@ -1,5 +1,7 @@
 /**
- * KoaliStorage — File System Access API + IndexedDB persistence.
+ * KoaliStorage — small helpers over the open project folder (File System
+ * Access API) and the per-browser parse cache. Saving project data is the
+ * sync session's job (sync/session.js); this only reads and writes files.
  */
 export class KoaliStorage {
   constructor(state) {
@@ -121,27 +123,7 @@ export class KoaliStorage {
     await dir.removeEntry(parts[parts.length - 1]);
   }
 
-  // ── Project Operations ──
-
-  async createProject(manifest) {
-    await this.writeJSON('koali.json', manifest);
-    await this.writeJSON('settings.json', { users: {} });
-    await this.writeJSON('codebook.json', { version: 1, modified: manifest.created, modifiedBy: manifest.creators[0], codes: [] });
-    await this.ensureDir(this.dirHandle, 'sources');
-    await this.writeJSON('sources/manifest.json', { sources: [] });
-    await this.ensureDir(this.dirHandle, 'coding');
-    await this.ensureDir(this.dirHandle, 'notes');
-    await this.writeJSON('notes/manifest.json', { notes: [] });
-    await this.ensureDir(this.dirHandle, 'queries');
-    await this.writeJSON('queries/saved-queries.json', { queries: [] });
-    await this.writeJSON('themes.json', { version: 1, themes: [] });
-    const koaliDir = await this.ensureDir(this.dirHandle, '.koali');
-    await this.writeJSON('.koali/sync-log.json', {
-      lastSync: manifest.created,
-      users: {},
-      pendingConflicts: []
-    });
-  }
+  // ── Old-format projects (read only, for updating them to the current format) ──
 
   async openProject() {
     const manifest = await this.readJSON('koali.json');
@@ -218,112 +200,6 @@ export class KoaliStorage {
 
   // Original files are never deleted by Koali: removing a document from a project
   // keeps its file, so Undo (and other coders' copies of the project) still work.
-
-  // ── Autosave ──
-
-  startAutosave(intervalMs = 2000) {
-    if (this._autosaveTimer) clearInterval(this._autosaveTimer);
-    this._autosaveTimer = setInterval(() => this.saveIfDirty(), intervalMs);
-  }
-
-  stopAutosave() {
-    if (this._autosaveTimer) {
-      clearInterval(this._autosaveTimer);
-      this._autosaveTimer = null;
-    }
-  }
-
-  async saveIfDirty() {
-    if (!this.state.isDirty || !this.dirHandle) return;
-    const dirty = this.state.getDirtyPaths();
-    this.state.clearDirty();
-
-    try {
-      const promises = [];
-
-      if (dirty.has('project')) {
-        promises.push(this.writeJSON('koali.json', this.state.get('project')));
-      }
-      if (dirty.has('codebook')) {
-        promises.push(this.writeJSON('codebook.json', this.state.get('codebook')));
-      }
-      if (dirty.has('sources')) {
-        // Source groups live in the same file (older versions dropped them on save).
-        promises.push(this.writeJSON('sources/manifest.json', { sources: this.state.get('sources.manifest'), groups: this.state.get('sources.groups') || [] }));
-      }
-      if (dirty.has('notes')) {
-        promises.push(this.writeJSON('notes/manifest.json', { notes: this.state.get('notes.manifest') }));
-        for (const [id, note] of Object.entries(this.state.get('notes.items') || {})) {
-          promises.push(this.writeJSON(`notes/${id}.json`, note));
-        }
-      }
-      if (dirty.has('themes')) {
-        promises.push(this.writeJSON('themes.json', this.state.get('themes')));
-      }
-      if (dirty.has('queries')) {
-        promises.push(this.writeJSON('queries/saved-queries.json', { queries: this.state.get('queries.saved') }));
-      }
-
-      // Save individual coding files
-      for (const path of dirty) {
-        if (path.startsWith('codings.')) {
-          const sourceId = path.split('.')[1];
-          if (sourceId) {
-            const data = this.state.get(`codings.${sourceId}`);
-            if (data) {
-              promises.push(this.writeJSON(`coding/${sourceId}.coding.json`, data));
-            }
-          }
-        }
-      }
-
-      await Promise.all(promises);
-      this.state.set('ui.status', 'Saved', { trackDirty: false });
-    } catch (e) {
-      console.error('Autosave failed:', e);
-      this.state.set('ui.status', 'Save failed!', { trackDirty: false });
-      // Re-mark as dirty so we retry
-      for (const p of dirty) this.state._dirty.add(p);
-    }
-  }
-
-  async saveAll() {
-    // Force all paths dirty then save
-    for (const key of ['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']) {
-      this.state._dirty.add(key);
-    }
-    for (const sourceId of Object.keys(this.state.get('codings') || {})) {
-      this.state._dirty.add(`codings.${sourceId}`);
-    }
-    await this.saveIfDirty();
-  }
-
-  // ── Backup ──
-
-  async backupProject() {
-    const backup = {
-      _format: 'koali-backup',
-      _version: 1,
-      _created: new Date().toISOString(),
-      project: this.state.get('project'),
-      codebook: this.state.get('codebook'),
-      sources: { manifest: this.state.get('sources.manifest'), groups: this.state.get('sources.groups') },
-      codings: this.state.get('codings'),
-      notes: { manifest: this.state.get('notes.manifest'), items: this.state.get('notes.items') },
-      themes: this.state.get('themes'),
-      queries: { saved: this.state.get('queries.saved') },
-      activityLog: this.state.get('activityLog') || []
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(this.state.get('project.name') || 'koali-project')}.koali-backup.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
 
   // ── IndexedDB Cache ──
 

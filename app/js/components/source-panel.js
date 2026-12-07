@@ -1,21 +1,8 @@
-import { detectSourceType, createSourceEntry, getSourceIcon, isTranscriptType } from '../models/source.js';
-import { parseText } from '../parsers/text.js';
-import { parseVTT } from '../parsers/vtt.js';
-import { parseSRT } from '../parsers/srt.js';
-import { parseZoomJSON } from '../parsers/zoom-json.js';
-import { parseDOCX } from '../parsers/docx.js';
-import { parsePDF } from '../parsers/pdf.js';
+import { getSourceIcon, isTranscriptType } from '../models/source.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 import { coderName } from '../utils/coders.js';
-
-const parserMap = {
-  'text': parseText,
-  'transcript-vtt': parseVTT,
-  'transcript-srt': parseSRT,
-  'transcript-zoom-json': parseZoomJSON,
-  'docx': parseDOCX,
-  'pdf': parsePDF,
-};
+import { ops, active } from '../project/active.js';
+import { addDocument } from '../project/add-documents.js';
 
 export function initSourcePanel(state, storage) {
   const listEl = document.getElementById('source-list');
@@ -180,55 +167,15 @@ export function initSourcePanel(state, storage) {
 
   async function importFile(handle) {
     const file = await handle.getFile();
-    const type = detectSourceType(file.name);
-
-    state.set('ui.status', `Importing ${file.name}...`, { trackDirty: false });
-
-    // Parse
-    const parser = parserMap[type];
-    if (!parser) {
-      alert(`Unsupported file type: ${file.name}`);
-      return;
-    }
-
-    let parsed;
+    state.set('ui.status', `Importing ${file.name}\u2026`, { trackDirty: false });
     try {
-      parsed = await parser(file);
+      // Saved under the document's own id, so it can never overwrite another document's file.
+      await addDocument(active.session, file);
+      state.set('ui.status', `Imported ${file.name}`, { trackDirty: false });
     } catch (e) {
-      console.error('Parse error:', e);
-      alert(`Failed to parse ${file.name}: ${e.message}`);
-      return;
+      console.error('Import failed:', e);
+      alert(`Koali couldn\u2019t import ${file.name}. ${e.message || e}`);
     }
-
-    // Use the parser's detected type (e.g., DOCX may detect as Teams transcript)
-    const actualType = parsed.type || type;
-
-    // Copy the file into sources/ under a name that can't overwrite another document's file.
-    const storedName = await storage.importSourceFile(file);
-
-    // Create source entry (the title stays the file's own name)
-    const entry = createSourceEntry(storedName, file.name, actualType, state.get('user.id'), {
-      size: file.size,
-      pageCount: parsed.pageCount || parsed.pages?.length || null,
-      speakers: parsed.speakers || [],
-    });
-
-    // Cache parsed content
-    await storage.setCached(`parsed-${entry.id}`, parsed);
-
-    // Update state
-    const manifest = [...(state.get('sources.manifest') || []), entry];
-    state.set('sources.manifest', manifest);
-
-    // Init empty coding file
-    state.set(`codings.${entry.id}`, {
-      sourceId: entry.id,
-      version: 0,
-      modified: null,
-      segments: []
-    });
-
-    state.set('ui.status', `Imported ${file.name}`, { trackDirty: false });
   }
 
   // ── Context Menu ──
@@ -243,7 +190,9 @@ export function initSourcePanel(state, storage) {
       <div class="context-menu-item" data-action="rename">Rename</div>
       <div class="context-menu-item" data-action="metadata">Edit Metadata</div>
       <div class="context-menu-sep"></div>
-      ${groups.length > 0 ? groups.map(g => `<div class="context-menu-item" data-action="add-to-group" data-group-id="${escapeAttr(g.id)}">Add to "${escapeHtml(g.name)}"</div>`).join('') : ''}
+      ${groups.map(g => g.sourceIds.includes(sourceId)
+        ? `<div class="context-menu-item" data-action="remove-from-group" data-group-id="${escapeAttr(g.id)}">Remove from "${escapeHtml(g.name)}"</div>`
+        : `<div class="context-menu-item" data-action="add-to-group" data-group-id="${escapeAttr(g.id)}">Add to "${escapeHtml(g.name)}"</div>`).join('')}
       <div class="context-menu-item" data-action="new-group">Create Group...</div>
       <div class="context-menu-sep"></div>
       <div class="context-menu-item danger" data-action="delete">Delete</div>
@@ -259,39 +208,21 @@ export function initSourcePanel(state, storage) {
 
         if (action === 'rename') {
           const newTitle = prompt('Rename document:', source.title);
-          if (newTitle && newTitle !== source.title) {
-            source.title = newTitle;
-            state.set('sources.manifest', [...sources]);
-          }
+          if (newTitle && newTitle !== source.title) ops().updateSource(sourceId, { title: newTitle });
         } else if (action === 'metadata') {
           showMetadataDialog(source);
         } else if (action === 'add-to-group') {
-          const groupId = item.dataset.groupId;
-          const groups = state.get('sources.groups') || [];
-          const group = groups.find(g => g.id === groupId);
-          if (group && !group.sourceIds.includes(sourceId)) {
-            group.sourceIds.push(sourceId);
-            state.set('sources.groups', [...groups]);
-          }
+          ops().addToGroup(item.dataset.groupId, sourceId);
+        } else if (action === 'remove-from-group') {
+          ops().removeFromGroup(item.dataset.groupId, sourceId);
         } else if (action === 'new-group') {
           const name = prompt('Group name:');
           if (!name) return;
-          const groups = state.get('sources.groups') || [];
-          groups.push({ id: crypto.randomUUID(), name, sourceIds: [sourceId] });
-          state.set('sources.groups', groups);
+          ops().createGroup({ name, sourceIds: [sourceId] });
         } else if (action === 'delete') {
           if (confirm(`Remove \u201C${source.title}\u201D from this project? Its coded segments are removed too. You can undo this with Ctrl+Z, and the original file stays in the project folder.`)) {
-            state.pushUndo();
-            const filtered = sources.filter(s => s.id !== sourceId);
-            state.set('sources.manifest', filtered);
-            if (state.get('sources.activeSourceId') === sourceId) {
-              state.set('sources.activeSourceId', null, { trackDirty: false });
-            }
-            const codings = state.get('codings');
-            delete codings[sourceId];
-            state.set('codings', codings);
-            // The original file is deliberately kept (see KoaliStorage).
-
+            if (state.get('sources.activeSourceId') === sourceId) state.set('sources.activeSourceId', null, { trackDirty: false });
+            ops().deleteSource(sourceId);
           }
         }
       }, { once: true });
@@ -335,17 +266,18 @@ export function initSourcePanel(state, storage) {
     });
 
     modal.querySelector('#meta-save').addEventListener('click', () => {
-      source.title = modal.querySelector('#meta-title').value.trim() || source.title;
-      source.description = modal.querySelector('#meta-desc').value.trim();
       const newAttrs = {};
       const keys = modal.querySelectorAll('.attr-key');
       const vals = modal.querySelectorAll('.attr-val');
       keys.forEach((k, i) => {
         const key = k.value.trim();
-        if (key) newAttrs[key] = vals[i]?.value || '';
+        if (key) Object.defineProperty(newAttrs, key, { value: vals[i]?.value || '', enumerable: true, writable: true, configurable: true });
       });
-      source.attributes = newAttrs;
-      state.set('sources.manifest', [...(state.get('sources.manifest') || [])]);
+      ops().updateSource(source.id, {
+        title: modal.querySelector('#meta-title').value.trim() || source.title,
+        description: modal.querySelector('#meta-desc').value.trim(),
+        attributes: newAttrs,
+      });
       state.set('ui.modal', null, { trackDirty: false });
     });
   }
