@@ -137,7 +137,7 @@ async function run() {
   w.document.getElementById('btn-import-project').click();
   await waitFor(() => w.document.getElementById('refi-import-go'));
   const preview = w.document.getElementById('modal-content').textContent.replace(/\s+/g, ' ');
-  check('preview names the project and counts', /Import “Import test”/.test(preview) && /4 documents, 3 codes, 7 coded passages, 2 notes, 1 theme, 1 document group/.test(preview), preview.slice(0, 300));
+  check('preview names the project and counts', /Import “Import test”/.test(preview) && /4 documents, 3 codes, 7 coded passages, 2 notes, 1 theme and 1 document group/.test(preview), preview.slice(0, 300));
   w.document.getElementById('refi-import-go').click();
   await waitFor(() => w.document.getElementById('refi-done-ok'));
   check('no alerts during import', alerts.length === 0, alerts.join(' | '));

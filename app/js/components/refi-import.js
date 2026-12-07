@@ -60,10 +60,19 @@ function showModal(state, id, html) {
 }
 const closeModal = (state) => state.set('ui.modal', null, { trackDirty: false });
 
-function noticeList(notices) {
+function noticeList(notices, heading = 'Good to know') {
   if (!notices.length) return '';
-  return `<h4>Good to know</h4><ul class="refi-report-notes">${notices.map(n => `<li>${escapeHtml(n.message ?? n)}</li>`).join('')}</ul>`;
+  return `<h4>${escapeHtml(heading)}</h4><ul class="refi-report-notes">${notices.map(n => `<li>${escapeHtml(n.message ?? n)}</li>`).join('')}</ul>`;
 }
+
+/** The import report's three lists: not imported, worth checking, adapted on the way in. */
+function reportSections(notices) {
+  const of = (level) => notices.filter(n => n.level === level);
+  return noticeList(of('check'), 'Check these') + noticeList(of('missing'), 'Not imported') + noticeList(of('info'), 'Good to know');
+}
+
+/** "a, b and c" */
+const andList = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] || '');
 
 function countLine(c) {
   const parts = [
@@ -74,7 +83,7 @@ function countLine(c) {
   ];
   if (c.themes) parts.push(plural(c.themes, 'theme', 'themes'));
   if (c.groups) parts.push(plural(c.groups, 'document group', 'document groups'));
-  return parts.join(', ');
+  return andList(parts);
 }
 
 // ── Project import ──
@@ -89,9 +98,10 @@ export async function readQdpx(file, user) {
     { model, readText: pkg.readText, readBytes: pkg.readBytes, readKoali: pkg.readKoali },
     { userId: user?.id || null, projectId: uuid(), htmlToText: htmlToPlainText, sanitizeHtml: sanitizeNoteHtml, plainToHtml: plainTextToHtml },
   );
-  const extra = [...parseReport];
-  if (pkg.qdeLossy) extra.push({ level: 'warn', message: 'Some characters in the project file couldn\u2019t be read and were replaced with \uFFFD.' });
-  if (pkg.duplicates.length) extra.push({ level: 'info', message: `${plural(pkg.duplicates.length, 'file', 'files')} in the package had the same name as another (apart from capital letters), so only the first of each was used.` });
+  // The parser's own warnings are things to check; its notes are informational.
+  const extra = parseReport.map(n => ({ level: n.level === 'warn' ? 'check' : 'info', message: n.message }));
+  if (pkg.qdeLossy) extra.push({ level: 'check', message: 'Some characters in the project file couldn\u2019t be read (shown as \uFFFD)' });
+  if (pkg.duplicates.length) extra.push({ level: 'info', message: `${plural(pkg.duplicates.length, 'file', 'files')} in the package with the same name as another (apart from capitals) ${pkg.duplicates.length === 1 ? 'was' : 'were'} skipped` });
   result.report.notices.unshift(...extra);
   return { result, origin: model.origin || null };
 }
@@ -174,13 +184,13 @@ export async function importProjectFlow(state, storage, { openProject, ensureUse
   }
   const { result, origin } = read;
   const from = origin ? ` from ${escapeHtml(origin.replace(/\s+[\d.]+$/, ''))}` : '';
-  const warnings = result.report.notices.filter(n => n.level === 'warn');
+  const notComing = result.report.notices.filter(n => n.level === 'missing');
   const modal = showModal(state, 'refi-import', `
     <div class="modal-header"><h2>Import \u201C${escapeHtml(result.project.name)}\u201D</h2><button class="modal-close" id="refi-import-close">&times;</button></div>
     <div class="modal-body refi-report">
       <p>This project${from} has ${escapeHtml(countLine(result.report.counts))}.</p>
-      ${warnings.length ? `<h4>Some things can\u2019t come across</h4><ul class="refi-report-notes">${warnings.map(n => `<li>${escapeHtml(n.message)}</li>`).join('')}</ul>` : ''}
-      <p>Koali will save it as a new project. Choose an empty folder for it, or any folder and Koali will make a new folder for the project inside it. Nothing already there is changed.</p>
+      ${noticeList(notComing, 'Won\u2019t be imported')}
+      <p>Choose a folder to save it in. Nothing already in that folder will be changed.</p>
       <p class="refi-report-footnote" id="refi-import-progress"></p>
     </div>
     <div class="modal-footer">
@@ -242,7 +252,7 @@ export async function importProjectFlow(state, storage, { openProject, ensureUse
     const written = Object.values(state.get('codings') || {}).reduce((n, c) => n + (c.segments || []).length, 0);
     const notices = [...result.report.notices];
     if (written !== result.report.counts.segments || (state.get('sources.manifest') || []).length !== result.report.counts.documents) {
-      notices.unshift({ level: 'warn', message: 'What Koali read back from the folder doesn\u2019t match what it imported. Please check the project, and keep the .qdpx file.' });
+      notices.unshift({ level: 'check', message: 'What Koali read back from the folder doesn\u2019t match what it imported. Check the project, and keep the .qdpx file.' });
     }
     showImportReport(state, result, target, notices);
   });
@@ -257,7 +267,7 @@ function showImportReport(state, result, target, notices) {
     <div class="modal-body refi-report">
       <p class="refi-report-headline">\u2713 Imported ${escapeHtml(countLine(result.report.counts))}.</p>
       <p>${where} Your .qdpx file hasn\u2019t been changed.</p>
-      ${noticeList(notices)}
+      ${reportSections(notices)}
     </div>
     <div class="modal-footer"><button class="btn btn-primary" id="refi-done-ok">Done</button></div>`);
   const close = () => closeModal(state);

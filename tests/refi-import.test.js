@@ -204,8 +204,8 @@ test('imports a project written by another tool: non-UUID ids, memos, zone-less 
   assert.equal(memo.linkedTo.id, seg.id);
   assert.equal(seg.noteId, memo.id);
   const messages = r.report.notices.map(n => n.message).join('\n');
-  assert.match(messages, /1 memo written on coded passages was imported as a note/);
-  assert.match(messages, /1 code was marked as a heading/);
+  assert.match(messages, /1 coding memo became a note/);
+  assert.match(messages, /1 heading code \(not for coding\) is an ordinary code in Koali/);
 });
 
 test('CRLF text: positions counted either way land on the same words', () => {
@@ -220,7 +220,7 @@ test('CRLF text: positions counted either way land on the same words', () => {
     const doc = r.sources[0];
     assert.equal(doc.text, lfText);
     assert.equal(segsOf(r, doc.entry.id)[0].text, 'Epsilon');
-    assert.equal(/counted each Windows line break as two characters/.test(r.report.notices.map(n => n.message).join()), rereads);
+    assert.match(r.report.notices.map(n => n.message).join(), /Too few coded passages for Koali to be sure how line breaks were counted in: “Doc one”/, String(rereads));
   }
 });
 
@@ -251,11 +251,11 @@ test('bad positions, unknown codes and duplicate codings are skipped and reporte
   const segs = segsOf(r, r.sources[0].entry.id);
   assert.deepEqual(segs.map(s => s.text).sort(), ['Hello', 'llo wor', 'world. Second sentence.'].sort());
   const msg = r.report.notices.map(n => n.message).join('\n');
-  assert.match(msg, /1 coded passage pointed outside the text/);
-  assert.match(msg, /1 coded passage ran past the end/);
-  assert.match(msg, /1 coded passage was empty/);
-  assert.match(msg, /1 coding refers to a code that isn’t in the file/);
-  assert.match(msg, /1 passage was coded twice with the same code/);
+  assert.match(msg, /1 coded passage pointing outside its document/);
+  assert.match(msg, /1 coded passage ran past the end of its document and was shortened/);
+  assert.match(msg, /1 empty coded passage/);
+  assert.match(msg, /1 coding using a code that isn’t in the codebook/);
+  assert.match(msg, /1 passage coded twice with the same code is kept once/);
 });
 
 test('missing text, pictures, recordings, PDF areas and coded notes are explained', () => {
@@ -281,14 +281,17 @@ test('missing text, pictures, recordings, PDF areas and coded notes are explaine
   assert.equal(call.entry.type, 'transcript-refi');
   assert.deepEqual(segsOf(r, call.entry.id).map(s => s.text), ['there']);
   const msg = r.report.notices.map(n => n.message).join('\n');
-  assert.match(msg, /“Lost” wasn’t imported because the file doesn’t include its text/);
-  assert.match(msg, /“Photo” is a picture/);
-  assert.match(msg, /“Clip” is an audio or video recording without a transcript/);
-  assert.match(msg, /transcript of “Call” was imported as a document.*1 code applied to the recording itself/);
-  assert.match(msg, /“Scan” is a PDF without a text version/);
-  assert.match(msg, /1 coded area of PDF pages/);
-  assert.match(msg, /timestamps that aren’t in the file/);
-  assert.match(msg, /codes applied within 1 note weren’t imported/);
+  assert.match(msg, /1 document whose text isn’t in the file: “Lost”/);
+  assert.match(msg, /1 picture: “Photo”/);
+  const level = (re) => r.report.notices.find(n => re.test(n.message))?.level;
+  assert.equal(level(/picture/), 'missing');
+  assert.equal(level(/coded area drawn/), 'missing');
+  assert.match(msg, /1 recording with no transcript: “Clip”/);
+  assert.match(msg, /1 audio or video recording: “Call” \(its transcript is imported as a document\)[\s\S]*1 code applied to recordings rather than transcripts/);
+  assert.match(msg, /1 PDF with no text version: “Scan”/);
+  assert.match(msg, /1 coded area drawn on PDF pages/);
+  assert.match(msg, /in transcripts with missing timestamps/);
+  assert.match(msg, /Codes inside 1 note \(the note is imported\)/);
 });
 
 test('notes: one per passage, extras go to the document; links and sets map onto Koali', () => {
@@ -326,8 +329,8 @@ test('notes: one per passage, extras go to the document; links and sets map onto
   assert.notEqual(r.themes.themes[0].id, r.groups[0].id);
   assert.deepEqual(r.groups[0].sourceIds, [doc]);
   const msg = r.report.notices.map(n => n.message).join('\n');
-  assert.match(msg, /1 extra note was attached to its document instead/);
-  assert.match(msg, /1 note was about text that wasn’t coded/);
+  assert.match(msg, /1 note on passages that already had one is attached to its document/);
+  assert.match(msg, /1 note about uncoded text is attached to its document/);
   assert.match(msg, /1 link between codes, documents or passages/);
   assert.match(msg, /1 note in sets/);
 });
@@ -390,7 +393,7 @@ test('duplicate GUIDs in a foreign file get distinct ids', () => {
   const r = importForeign(foreignQde({ selections: sels }), [{ path: 'sources/t1.txt', data: 'Hello world. Second sentence.' }]);
   const ids = segsOf(r, r.sources[0].entry.id).map(s => s.id);
   assert.equal(new Set(ids).size, 2);
-  assert.match(r.report.notices.map(n => n.message).join(), /1 item in the file shared an ID/);
+  assert.match(r.report.notices.map(n => n.message).join(), /1 item that shared an ID was given a new one/);
 });
 
 // ── Codebook merge ──
@@ -470,8 +473,8 @@ test('a case with no linked documents but the same name as one gives it its attr
   const r = importForeign(foreignQde({ variables, cases }), [{ path: 'sources/t1.txt', data: 'Hello world. Second sentence.' }]);
   assert.deepEqual(r.sources[0].entry.attributes, { Age: '23' });
   const msg = r.report.notices.map(n => n.message).join('\n');
-  assert.match(msg, /1 case \(“doc one”\) wasn’t linked to a document but has the same name as one/);
-  assert.match(msg, /1 case wasn’t imported/);
+  assert.match(msg, /1 case with no linked document was matched to the document of the same name: “doc one”/);
+  assert.match(msg, /1 case not linked to any document/);
 });
 
 
@@ -496,7 +499,7 @@ test('a lightly coded CRLF document follows the reading of the rest of the proje
   const segs = (i) => r.codings[r.sources[i].entry.id].segments.map(s => s.text);
   assert.deepEqual(segs(0), [0, 1, 2, 3, 4, 5].map(i => `${i} has`));
   assert.deepEqual(segs(1), ['I am here.']);
-  assert.match(r.report.notices.map(n => n.message).join('\n'), /“D1” has too few coded passages/);
+  assert.match(r.report.notices.map(n => n.message).join('\n'), /Too few coded passages for Koali to be sure how line breaks were counted in: “D1”/);
   // On its own, a tie is broken by the tool: NVivo for Windows counts CRLF as two.
   const alone = (origin) => importForeign(crlfQde(origin, [docs[1]]), [{ path: 'sources/d0.txt', data: b }]);
   const only = (res) => res.codings[res.sources[0].entry.id].segments[0].text;
@@ -507,8 +510,8 @@ test('a reference to a missing note on an uncoded passage is counted once', () =
   const sels = `<PlainTextSelection guid="p1" startPosition="0" endPosition="5"><NoteRef targetGUID="ghost"/></PlainTextSelection>`;
   const r = importForeign(foreignQde({ selections: sels }), [{ path: 'sources/t1.txt', data: 'Hello world.' }]);
   const msg = r.report.notices.map(n => n.message).join('\n');
-  assert.match(msg, /1 reference to notes that aren’t in the file was ignored/);
-  assert.doesNotMatch(msg, /about text that wasn’t coded/);
+  assert.match(msg, /1 reference to notes missing from the file was ignored/);
+  assert.doesNotMatch(msg, /about uncoded text/);
 });
 
 test('notes and memos of passages that can’t be placed stay with their document', () => {
@@ -528,7 +531,7 @@ test('codes on a recording are counted from its selections’ codings', () => {
     <AudioSelection guid="as3" begin="20" end="30"/>
   </AudioSource>`;
   const r = importForeign(foreignQde({ extra }), [{ path: 'sources/t1.txt', data: 'Hello world.' }]);
-  assert.match(r.report.notices.map(n => n.message).join('\n'), /so 2 codes applied to the recording itself/);
+  assert.match(r.report.notices.map(n => n.message).join('\n'), /2 codes applied to recordings rather than transcripts/);
 });
 
 test('attribute names that look like object internals are kept as ordinary attributes', () => {

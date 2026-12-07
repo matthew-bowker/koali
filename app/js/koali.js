@@ -3365,8 +3365,9 @@
     })();
     const extraFor = (section, guid) => extras && isObj(extras[section]) && isObj(extras[section][guid]) ? extras[section][guid] : null;
     const notices = [];
-    const warn = (message) => notices.push({ level: "warn", message });
-    const info = (message) => notices.push({ level: "info", message });
+    const missing = (message) => notices.push({ level: "missing", message });
+    const check = (message) => notices.push({ level: "check", message });
+    const note = (message) => notices.push({ level: "info", message });
     const tally = {
       pictures: [],
       mediaNoTranscript: [],
@@ -3770,7 +3771,7 @@
       }
       if (arr2(n.selections).length || arr2(n.codings).length) tally.codedNotes++;
       const created = importDate(n.creationDateTime) || now;
-      const note = {
+      const note2 = {
         id,
         type: NOTE_TYPES.has(ex?.type) ? ex.type : "analytic",
         title: cleanName(n.name, "Untitled note"),
@@ -3783,8 +3784,8 @@
         tags: arr2(ex?.tags).filter((t2) => typeof t2 === "string"),
         linkedNotes: []
       };
-      notesOut.push(note);
-      noteById.set(id, note);
+      notesOut.push(note2);
+      noteById.set(id, note2);
     }
     for (const l of arr2(model.links)) {
       const a = noteIdByGuid.get(l?.originGUID), b = noteIdByGuid.get(l?.targetGUID);
@@ -3845,38 +3846,42 @@
     };
     const segmentCount = Object.values(codings).reduce((n, c) => n + c.segments.length, 0);
     const t = tally;
-    if (t.noText.length) warn(`${nameList(t.noText)} ${t.noText.length === 1 ? "wasn’t" : "weren’t"} imported because the file doesn’t include ${t.noText.length === 1 ? "its" : "their"} text.`);
-    if (t.pdfNoText.length) warn(`${nameList(t.pdfNoText)} ${t.pdfNoText.length === 1 ? "is a PDF" : "are PDFs"} without a text version in this file, so Koali couldn’t import ${t.pdfNoText.length === 1 ? "it" : "them"}.`);
-    if (t.pictures.length) warn(`${nameList(t.pictures)} ${t.pictures.length === 1 ? "is a picture" : "are pictures"}, which Koali can’t open, so ${t.pictures.length === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.mediaNoTranscript.length) warn(`${nameList(t.mediaNoTranscript)} ${t.mediaNoTranscript.length === 1 ? "is an audio or video recording" : "are audio or video recordings"} without a transcript, so ${t.mediaNoTranscript.length === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.transcriptsOf.length) info(`The ${t.transcriptsOf.length === 1 ? "transcript" : "transcripts"} of ${nameList(t.transcriptsOf)} ${t.transcriptsOf.length === 1 ? "was" : "were"} imported as ${t.transcriptsOf.length === 1 ? "a document" : "documents"}. Koali doesn’t play recordings${t.mediaCodings ? `, so ${plural2(t.mediaCodings, "code", "codes")} applied to the recording itself (rather than the transcript) ${t.mediaCodings === 1 ? "wasn’t" : "weren’t"} imported` : ""}.`);
-    if (t.pdfAreas) warn(`${plural2(t.pdfAreas, "coded area", "coded areas")} of PDF pages (a box drawn on the page rather than selected text) ${t.pdfAreas === 1 ? "wasn’t" : "weren’t"} imported.`);
-    if (t.lossy.length) warn(`Some characters in ${nameList(t.lossy)} couldn’t be read and were replaced with �. Coded passages after them may be slightly out of place.`);
-    if (t.outside) warn(`${plural2(t.outside, "coded passage", "coded passages")} pointed outside the text of ${t.outside === 1 ? "its document" : "their documents"}, so ${t.outside === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.empty) info(`${plural2(t.empty, "coded passage was", "coded passages were")} empty (no text selected), so ${t.empty === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.clamped) info(`${plural2(t.clamped, "coded passage", "coded passages")} ran past the end of ${t.clamped === 1 ? "its document and was" : "their documents and were"} shortened to fit.`);
-    if (t.missingSync) warn(`${plural2(t.missingSync, "coded passage", "coded passages")} in transcripts referred to timestamps that aren’t in the file, so ${t.missingSync === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.unknownCode) warn(`${plural2(t.unknownCode, "coding refers", "codings refer")} to a code that isn’t in the file’s codebook, so ${t.unknownCode === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (t.duplicateCodings) info(`${plural2(t.duplicateCodings, "passage was", "passages were")} coded twice with the same code; Koali kept one coding for each.`);
-    if (t.splitWords.length) warn(`In ${nameList(t.splitWords)}, many coded passages start or end in the middle of a word. The other tool may have counted positions differently for ${t.splitWords.length === 1 ? "this document" : "these documents"}, so check a few passages there.`);
-    if (t.crlfGuessed.length) info(`${nameList(t.crlfGuessed)} ${t.crlfGuessed.length === 1 ? "has" : "have"} too few coded passages for Koali to tell how the other tool counted Windows line breaks there, so it used the same reading as the rest of the project. Check a passage or two.`);
-    if (t.crlfReread.length) info(`The positions of coded passages in ${nameList(t.crlfReread)} counted each Windows line break as two characters; Koali adjusted them.`);
-    if (t.memos) info(`${plural2(t.memos, "memo", "memos")} written on coded passages ${t.memos === 1 ? "was" : "were"} imported as ${t.memos === 1 ? "a note" : "notes"}.`);
-    if (t.crowdedNotes) info(`Koali shows one note per coded passage, so ${plural2(t.crowdedNotes, "extra note was", "extra notes were")} attached to ${t.crowdedNotes === 1 ? "its document" : "their documents"} instead.`);
-    if (t.uncodedNotes) info(`${plural2(t.uncodedNotes, "note was", "notes were")} about text that wasn’t coded or couldn’t be placed, so ${t.uncodedNotes === 1 ? "it’s" : "they’re"} attached to ${t.uncodedNotes === 1 ? "its document" : "their documents"}.`);
-    if (t.codedNotes) info(`Koali can’t code inside notes, so codes applied within ${plural2(t.codedNotes, "note", "notes")} weren’t imported. The notes themselves were.`);
-    if (t.otherLinks) info(`${plural2(t.otherLinks, "link", "links")} between codes, documents or passages ${t.otherLinks === 1 ? "wasn’t" : "weren’t"} imported (Koali links notes to other notes).`);
-    if (t.noteMembers) info(`Sets in Koali hold codes or documents, so ${plural2(t.noteMembers, "note", "notes")} in sets ${t.noteMembers === 1 ? "wasn’t" : "weren’t"} added to them.`);
-    if (t.caseByName.length) info(`${plural2(t.caseByName.length, "case", "cases")} (${nameList(t.caseByName)}) ${t.caseByName.length === 1 ? "wasn’t" : "weren’t"} linked to a document but ${t.caseByName.length === 1 ? "has the same name as one" : "have the same names as documents"}, so ${t.caseByName.length === 1 ? "its attributes were" : "their attributes were"} added to ${t.caseByName.length === 1 ? "that document" : "those documents"}. Check a few to make sure they match.`);
-    if (t.caseNoDocs) info(`${plural2(t.caseNoDocs, "case wasn’t", "cases weren’t")} imported because ${t.caseNoDocs === 1 ? "it isn’t" : "they aren’t"} linked to a document. Koali has no cases: it keeps a case’s attributes when the case is one document, and turns a case made of several documents into a document group.`);
-    if (t.caseGroupAttrs) info(`${plural2(t.caseGroupAttrs, "case made of several documents was", "cases made of several documents were")} imported as document groups, without ${t.caseGroupAttrs === 1 ? "its" : "their"} attributes.`);
-    if (t.caseRefs) info(`${plural2(t.caseRefs, "case links", "cases link")} directly to codes or passages; Koali doesn’t keep those links.`);
-    if (t.notCodable) info(`${plural2(t.notCodable, "code was", "codes were")} marked as a heading (not for coding) in the other tool. In Koali ${t.notCodable === 1 ? "it’s an ordinary code" : "they’re ordinary codes"}.`);
-    if (t.unknownVariables) info(`${plural2(t.unknownVariables, "attribute value", "attribute values")} referred to a variable that isn’t defined in the file, so ${t.unknownVariables === 1 ? "it wasn’t" : "they weren’t"} imported.`);
-    if (danglingNoteRefs) info(`${plural2(danglingNoteRefs, "reference", "references")} to notes that aren’t in the file ${danglingNoteRefs === 1 ? "was" : "were"} ignored.`);
-    if (Number(model.graphCount) > 0) info(`${plural2(model.graphCount, "diagram", "diagrams")} (graphs) ${model.graphCount === 1 ? "wasn’t" : "weren’t"} imported.`);
+    const isAre = (n) => n === 1 ? "is" : "are";
+    const wasWere = (n) => n === 1 ? "was" : "were";
+    const itsDoc = (n) => n === 1 ? "its document" : "their documents";
+    const names = (list) => `: ${nameList(list)}`;
+    if (t.noText.length) missing(`${plural2(t.noText.length, "document", "documents")} whose text isn’t in the file${names(t.noText)}`);
+    if (t.pdfNoText.length) missing(`${plural2(t.pdfNoText.length, "PDF", "PDFs")} with no text version${names(t.pdfNoText)}`);
+    if (t.pictures.length) missing(`${plural2(t.pictures.length, "picture", "pictures")}${names(t.pictures)}`);
+    if (t.transcriptsOf.length) missing(`${plural2(t.transcriptsOf.length, "audio or video recording", "audio or video recordings")}${names(t.transcriptsOf)} (${t.transcriptsOf.length === 1 ? "its transcript is" : "their transcripts are"} imported as ${t.transcriptsOf.length === 1 ? "a document" : "documents"})`);
+    if (t.mediaNoTranscript.length) missing(`${plural2(t.mediaNoTranscript.length, "recording", "recordings")} with no transcript${names(t.mediaNoTranscript)}`);
+    if (t.mediaCodings) missing(`${plural2(t.mediaCodings, "code", "codes")} applied to recordings rather than transcripts`);
+    if (t.pdfAreas) missing(`${plural2(t.pdfAreas, "coded area", "coded areas")} drawn on PDF pages`);
+    if (t.outside) missing(`${plural2(t.outside, "coded passage", "coded passages")} pointing outside ${itsDoc(t.outside)}`);
+    if (t.missingSync) missing(`${plural2(t.missingSync, "coded passage", "coded passages")} in transcripts with missing timestamps`);
+    if (t.empty) missing(`${plural2(t.empty, "empty coded passage", "empty coded passages")}`);
+    if (t.unknownCode) missing(`${plural2(t.unknownCode, "coding", "codings")} using a code that isn’t in the codebook`);
+    if (t.codedNotes) missing(`Codes inside ${plural2(t.codedNotes, "note", "notes")} (the ${t.codedNotes === 1 ? "note is" : "notes are"} imported)`);
+    if (t.otherLinks) missing(`${plural2(t.otherLinks, "link", "links")} between codes, documents or passages`);
+    if (t.noteMembers) missing(`${plural2(t.noteMembers, "note", "notes")} in sets`);
+    if (t.caseNoDocs) missing(`${plural2(t.caseNoDocs, "case", "cases")} not linked to any document`);
+    if (t.caseGroupAttrs) missing(`Attributes of ${plural2(t.caseGroupAttrs, "case", "cases")} made of several documents (now document ${t.caseGroupAttrs === 1 ? "group" : "groups"})`);
+    if (t.caseRefs) missing(`Links from ${plural2(t.caseRefs, "case", "cases")} to codes or passages`);
+    if (t.unknownVariables) missing(`${plural2(t.unknownVariables, "attribute value", "attribute values")} for variables the file doesn’t define`);
+    if (Number(model.graphCount) > 0) missing(`${plural2(model.graphCount, "diagram", "diagrams")}`);
+    if (t.caseByName.length) check(`${plural2(t.caseByName.length, "case", "cases")} with no linked document ${wasWere(t.caseByName.length)} matched to the document of the same name${names(t.caseByName)}`);
+    if (t.splitWords.length) check(`Many coded passages start or end mid-word in${names(t.splitWords)}. The other tool may have counted positions differently there.`);
+    if (t.crlfGuessed.length) check(`Too few coded passages for Koali to be sure how line breaks were counted in${names(t.crlfGuessed)}`);
+    if (t.lossy.length) check(`Some characters couldn’t be read (shown as �) in${names(t.lossy)}, so nearby passages may be slightly out of place`);
+    if (t.memos) note(`${plural2(t.memos, "coding memo", "coding memos")} became ${t.memos === 1 ? "a note" : "notes"}`);
+    if (t.uncodedNotes) note(`${plural2(t.uncodedNotes, "note", "notes")} about uncoded text ${isAre(t.uncodedNotes)} attached to ${itsDoc(t.uncodedNotes)}`);
+    if (t.crowdedNotes) note(`${plural2(t.crowdedNotes, "note", "notes")} on passages that already had one ${isAre(t.crowdedNotes)} attached to ${itsDoc(t.crowdedNotes)} (Koali shows one note per passage)`);
+    if (t.clamped) note(`${plural2(t.clamped, "coded passage", "coded passages")} ran past the end of ${itsDoc(t.clamped)} and ${wasWere(t.clamped)} shortened`);
+    if (t.duplicateCodings) note(`${plural2(t.duplicateCodings, "passage", "passages")} coded twice with the same code ${isAre(t.duplicateCodings)} kept once`);
+    if (t.notCodable) note(`${plural2(t.notCodable, "heading code", "heading codes")} (not for coding) ${t.notCodable === 1 ? "is an ordinary code" : "are ordinary codes"} in Koali`);
+    if (danglingNoteRefs) note(`${plural2(danglingNoteRefs, "reference", "references")} to notes missing from the file ${wasWere(danglingNoteRefs)} ignored`);
     const clashes = codeIds.clashes + sourceIds.clashes + segmentIds.clashes + noteIds.clashes + themeIds.clashes + groupIds.clashes;
-    if (clashes) warn(`${plural2(clashes, "item", "items")} in the file shared an ID with something else, so Koali gave ${clashes === 1 ? "it a new one" : "them new ones"}.`);
+    if (clashes) note(`${plural2(clashes, "item", "items")} that shared an ID ${wasWere(clashes)} given ${clashes === 1 ? "a new one" : "new ones"}`);
     return {
       project,
       codebook: { version: 1, modified: now, modifiedBy: userId, codes },
@@ -5579,10 +5584,15 @@ ${serializeElement(root)}
     return modal;
   }
   var closeModal = (state2) => state2.set("ui.modal", null, { trackDirty: false });
-  function noticeList(notices) {
+  function noticeList(notices, heading = "Good to know") {
     if (!notices.length) return "";
-    return `<h4>Good to know</h4><ul class="refi-report-notes">${notices.map((n) => `<li>${escapeHtml(n.message ?? n)}</li>`).join("")}</ul>`;
+    return `<h4>${escapeHtml(heading)}</h4><ul class="refi-report-notes">${notices.map((n) => `<li>${escapeHtml(n.message ?? n)}</li>`).join("")}</ul>`;
   }
+  function reportSections(notices) {
+    const of = (level) => notices.filter((n) => n.level === level);
+    return noticeList(of("check"), "Check these") + noticeList(of("missing"), "Not imported") + noticeList(of("info"), "Good to know");
+  }
+  var andList = (parts) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
   function countLine(c) {
     const parts = [
       plural4(c.documents, "document", "documents"),
@@ -5592,7 +5602,7 @@ ${serializeElement(root)}
     ];
     if (c.themes) parts.push(plural4(c.themes, "theme", "themes"));
     if (c.groups) parts.push(plural4(c.groups, "document group", "document groups"));
-    return parts.join(", ");
+    return andList(parts);
   }
   async function readQdpx(file, user) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -5603,9 +5613,9 @@ ${serializeElement(root)}
       { model, readText: pkg.readText, readBytes: pkg.readBytes, readKoali: pkg.readKoali },
       { userId: user?.id || null, projectId: uuid(), htmlToText: htmlToPlainText, sanitizeHtml: sanitizeNoteHtml, plainToHtml: plainTextToHtml }
     );
-    const extra = [...parseReport];
-    if (pkg.qdeLossy) extra.push({ level: "warn", message: "Some characters in the project file couldn’t be read and were replaced with �." });
-    if (pkg.duplicates.length) extra.push({ level: "info", message: `${plural4(pkg.duplicates.length, "file", "files")} in the package had the same name as another (apart from capital letters), so only the first of each was used.` });
+    const extra = parseReport.map((n) => ({ level: n.level === "warn" ? "check" : "info", message: n.message }));
+    if (pkg.qdeLossy) extra.push({ level: "check", message: "Some characters in the project file couldn’t be read (shown as �)" });
+    if (pkg.duplicates.length) extra.push({ level: "info", message: `${plural4(pkg.duplicates.length, "file", "files")} in the package with the same name as another (apart from capitals) ${pkg.duplicates.length === 1 ? "was" : "were"} skipped` });
     result.report.notices.unshift(...extra);
     return { result, origin: model.origin || null };
   }
@@ -5674,13 +5684,13 @@ ${serializeElement(root)}
     }
     const { result, origin } = read;
     const from = origin ? ` from ${escapeHtml(origin.replace(/\s+[\d.]+$/, ""))}` : "";
-    const warnings = result.report.notices.filter((n) => n.level === "warn");
+    const notComing = result.report.notices.filter((n) => n.level === "missing");
     const modal = showModal(state2, "refi-import", `
     <div class="modal-header"><h2>Import “${escapeHtml(result.project.name)}”</h2><button class="modal-close" id="refi-import-close">&times;</button></div>
     <div class="modal-body refi-report">
       <p>This project${from} has ${escapeHtml(countLine(result.report.counts))}.</p>
-      ${warnings.length ? `<h4>Some things can’t come across</h4><ul class="refi-report-notes">${warnings.map((n) => `<li>${escapeHtml(n.message)}</li>`).join("")}</ul>` : ""}
-      <p>Koali will save it as a new project. Choose an empty folder for it, or any folder and Koali will make a new folder for the project inside it. Nothing already there is changed.</p>
+      ${noticeList(notComing, "Won’t be imported")}
+      <p>Choose a folder to save it in. Nothing already in that folder will be changed.</p>
       <p class="refi-report-footnote" id="refi-import-progress"></p>
     </div>
     <div class="modal-footer">
@@ -5740,7 +5750,7 @@ ${serializeElement(root)}
       const written = Object.values(state2.get("codings") || {}).reduce((n, c) => n + (c.segments || []).length, 0);
       const notices = [...result.report.notices];
       if (written !== result.report.counts.segments || (state2.get("sources.manifest") || []).length !== result.report.counts.documents) {
-        notices.unshift({ level: "warn", message: "What Koali read back from the folder doesn’t match what it imported. Please check the project, and keep the .qdpx file." });
+        notices.unshift({ level: "check", message: "What Koali read back from the folder doesn’t match what it imported. Check the project, and keep the .qdpx file." });
       }
       showImportReport(state2, result, target, notices);
     });
@@ -5752,7 +5762,7 @@ ${serializeElement(root)}
     <div class="modal-body refi-report">
       <p class="refi-report-headline">✓ Imported ${escapeHtml(countLine(result.report.counts))}.</p>
       <p>${where} Your .qdpx file hasn’t been changed.</p>
-      ${noticeList(notices)}
+      ${reportSections(notices)}
     </div>
     <div class="modal-footer"><button class="btn btn-primary" id="refi-done-ok">Done</button></div>`);
     const close = () => closeModal(state2);
