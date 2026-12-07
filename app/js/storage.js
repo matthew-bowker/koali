@@ -37,6 +37,24 @@ export class KoaliStorage {
     await writable.close();
   }
 
+  /** Write text or bytes to a file in the project folder, creating folders on the way. */
+  async writeFile(relativePath, data) {
+    const parts = relativePath.split('/');
+    let dir = this.dirHandle;
+    for (let i = 0; i < parts.length - 1; i++) {
+      dir = await this.ensureDir(dir, parts[i]);
+    }
+    const fileHandle = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(data);
+      await writable.close();
+    } catch (e) {
+      try { await writable.abort(); } catch { /* already closed */ }
+      throw e;
+    }
+  }
+
   async readJSON(relativePath) {
     try {
       const parts = relativePath.split('/');
@@ -158,7 +176,7 @@ export class KoaliStorage {
     return {
       project: manifest,
       codebook,
-      sources: { manifest: sourcesManifest.sources, activeSourceId: null },
+      sources: { manifest: sourcesManifest.sources, activeSourceId: null, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
       codings,
       notes: { manifest: notesManifest.notes, items: noteItems },
       themes: themesData,
@@ -230,7 +248,8 @@ export class KoaliStorage {
         promises.push(this.writeJSON('codebook.json', this.state.get('codebook')));
       }
       if (dirty.has('sources')) {
-        promises.push(this.writeJSON('sources/manifest.json', { sources: this.state.get('sources.manifest') }));
+        // Source groups live in the same file (older versions dropped them on save).
+        promises.push(this.writeJSON('sources/manifest.json', { sources: this.state.get('sources.manifest'), groups: this.state.get('sources.groups') || [] }));
       }
       if (dirty.has('notes')) {
         promises.push(this.writeJSON('notes/manifest.json', { notes: this.state.get('notes.manifest') }));

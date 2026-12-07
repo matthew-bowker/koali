@@ -41,15 +41,16 @@ const STATUS_LABELS = {
   exact: 'Exported',
   shifted: 'Exported',
   relocated: 'Exported',
-  ambiguous: 'Exported — check it’s the right passage',
-  unplaced: 'Not exported — text not found in the document',
-  'missing-document': 'Not exported — document couldn’t be read',
-  'deleted-code': 'Not exported — its code was deleted',
+  ambiguous: 'Exported \u2014 check it\u2019s the right passage',
+  changed: 'Exported \u2014 the document\u2019s text has changed, check the passage',
+  unplaced: 'Not exported \u2014 text not found in the document',
+  'missing-document': 'Not exported \u2014 document couldn\u2019t be read',
+  'deleted-code': 'Not exported \u2014 its code was deleted',
 };
 
 const CACHE_TIMEOUT_MS = 4000;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const quote = (s) => `“${s}”`;
+const quote = (s) => `\u201C${s}\u201D`;
 const tick = () => new Promise(r => setTimeout(r, 0)); // let the UI paint between heavy steps
 
 function withTimeout(promise, ms) {
@@ -107,16 +108,39 @@ async function loadLegacyDocument(source, storage, { needBytes = false } = {}) {
   return { parsed, bytes, problem: parsed ? null : problem || 'missing' };
 }
 
+/**
+ * An imported document (canonical text model): its .txt is the text and its
+ * coded passages already point into it, so nothing is re-parsed or remapped.
+ * Never throws: failures come back as { text: null, problem }.
+ */
+async function loadCanonicalDocument(source, storage, { needBytes = false } = {}) {
+  let text;
+  try {
+    text = await (await storage.readFile(`sources/${source.textFile}`)).text();
+  } catch (e) {
+    return { text: null, problem: e?.name === 'NotFoundError' || e?.name === 'TypeMismatchError' ? 'missing' : 'unreadable' };
+  }
+  let render = null;
+  if (source.renderFile) {
+    try { render = JSON.parse(await (await storage.readFile(`sources/${source.renderFile}`)).text()); } catch { /* text only */ }
+  }
+  let bytes = null;
+  if (needBytes && source.originalFile) {
+    try { bytes = new Uint8Array(await (await storage.readFile(`sources/${source.originalFile}`)).arrayBuffer()); } catch { /* exported as text only */ }
+  }
+  return { text, render, bytes, problem: null };
+}
+
 function documentProblemMessage(title, problem, lostCount) {
-  const lost = lostCount ? ` ${lostCount === 1 ? 'Its coded segment wasn’t' : `Its ${lostCount} coded segments weren’t`} exported either.` : '';
+  const lost = lostCount ? ` ${lostCount === 1 ? 'Its coded segment wasn\u2019t' : `Its ${lostCount} coded segments weren\u2019t`} exported either.` : '';
   const why = {
     missing: 'its file is missing from your project folder',
     replaced: 'the copy in your project folder has been replaced by a different file with the same name',
-    unreadable: 'Koali couldn’t open its file (it may still be downloading from your cloud storage)',
-    corrupt: 'its file couldn’t be read (it may be damaged)',
-    unsupported: 'Koali can’t read this type of file',
-  }[problem] || 'its file couldn’t be read';
-  return `${quote(title)} wasn’t exported because ${why}.${lost}`;
+    unreadable: 'Koali couldn\u2019t open its file (it may still be downloading from your cloud storage)',
+    corrupt: 'its file couldn\u2019t be read (it may be damaged)',
+    unsupported: 'Koali can\u2019t read this type of file',
+  }[problem] || 'its file couldn\u2019t be read';
+  return `${quote(title)} wasn\u2019t exported because ${why}.${lost}`;
 }
 
 /** Convert the current legacy project in memory. Returns everything the export and the report need. */
@@ -143,10 +167,33 @@ export async function convertLegacyProject(state, storage, onProgress = () => {}
   for (let i = 0; i < manifest.length; i++) {
     const src = manifest[i];
     if (!src || !src.id) continue;
-    onProgress(`Preparing ${src.title} (${i + 1} of ${manifest.length})…`);
+    onProgress(`Preparing ${src.title} (${i + 1} of ${manifest.length})\u2026`);
     await tick();
     const segments = (Array.isArray(codings[src.id]?.segments) ? codings[src.id].segments : []).filter(Boolean);
     const needBytes = (src.type === 'docx' && includeDocx) || (src.type === 'pdf' && !pdfAsText);
+    if (src.textModel === 'canonical') {
+      const doc = await loadCanonicalDocument(src, storage, { needBytes });
+      if (doc.text == null) { giveUp(src, segments, doc.problem); continue; }
+      // Positions point into the .txt. If that file was changed outside Koali, a
+      // passage may no longer fit or may now cover different words: say so.
+      const checked = segments.map(seg => {
+        const s = seg.start?.offset, e = seg.end?.offset;
+        if (seg.deleted || seg.unplaced) return seg;
+        if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > doc.text.length || s >= e) {
+          totals.unplaced++;
+          rows.push({ source: src.title, seg, status: 'unplaced', newText: '' });
+          return { ...seg, unplaced: true };
+        }
+        const now = doc.text.slice(s, e);
+        const status = typeof seg.text === 'string' && seg.text !== now ? 'changed' : 'exact';
+        totals[status] = (totals[status] || 0) + 1;
+        rows.push({ source: src.title, seg, status, newText: now });
+        return seg;
+      });
+      newCodings[src.id] = { segments: checked };
+      sources.push({ ...src, text: doc.text, render: doc.render, originalBytes: doc.bytes });
+      continue;
+    }
     const doc = await loadLegacyDocument(src, storage, { needBytes });
     if (!doc.parsed) { giveUp(src, segments, doc.problem); continue; }
 
@@ -165,9 +212,11 @@ export async function convertLegacyProject(state, storage, onProgress = () => {}
     sources.push({ ...src, text: mapping.text, render: mapping.render, originalBytes: doc.bytes });
   }
 
-  // Coders: the current user has a name; legacy projects stored no names for anyone else.
+  // Coders: the current user has a name; imported projects also know their coders' names.
   const me = state.get('user') || {};
   const users = me.id ? [{ id: me.id, name: me.displayName || 'Me', color: me.color }] : [];
+  const known = Array.isArray(state.get('project.users')) ? state.get('project.users') : [];
+  for (const u of known) if (u?.id && u.id !== me.id) users.push({ id: u.id, name: u.name || 'Coder', color: u.color });
   const noteItems = state.get('notes.items') || {};
   const noteRefs = Array.isArray(state.get('notes.manifest')) ? state.get('notes.manifest') : [];
   const notes = noteRefs.map(r => noteItems[r?.id]).filter(Boolean);
@@ -351,13 +400,14 @@ function summarize(conversion, deletedCodeSegmentIds) {
   const rows = conversion.rows.filter(r => !deletedCodeSegmentIds.has(r.seg.id));
   const total = rows.length;
   const check = rows.filter(r => r.status === 'ambiguous');
+  const changed = rows.filter(r => r.status === 'changed');
   const missingPassages = rows.filter(r => r.status === 'unplaced');
   const notExported = rows.filter(r => r.status === 'unplaced' || r.status === 'missing-document').length;
   let headline;
-  if (total === 0) headline = deletedCodeSegmentIds.size ? 'No coded segments were exported.' : 'This project doesn’t have any coded segments yet.';
+  if (total === 0) headline = deletedCodeSegmentIds.size ? 'No coded segments were exported.' : 'This project doesn\u2019t have any coded segments yet.';
   else if (notExported === 0) headline = total === 1 ? 'Your coded segment was exported.' : `All ${total} coded segments were exported.`;
   else headline = `${total - notExported} of ${plural(total, 'coded segment was', 'coded segments were')} exported.`;
-  return { total, check, missingPassages, notExported, headline };
+  return { total, check, changed, missingPassages, notExported, headline };
 }
 
 // Cells starting with these are treated as formulas by spreadsheet apps.
@@ -381,34 +431,38 @@ function passageList(rows) {
   const text = (r) => r.seg.legacyText ?? r.seg.text ?? '';
   return `<ul class="refi-report-list">${rows.slice(0, 100).map(r => `
     <li><span class="refi-report-doc">${escapeHtml(r.source)}</span>
-    “${escapeHtml(text(r).slice(0, 140))}${text(r).length > 140 ? '…' : ''}”</li>`).join('')}
-    ${rows.length > 100 ? `<li>…and ${rows.length - 100} more (see the downloaded list)</li>` : ''}</ul>`;
+    \u201C${escapeHtml(text(r).slice(0, 140))}${text(r).length > 140 ? '\u2026' : ''}\u201D</li>`).join('')}
+    ${rows.length > 100 ? `<li>\u2026and ${rows.length - 100} more (see the downloaded list)</li>` : ''}</ul>`;
 }
 
 /** Plain-language summary of an export: did everything come across, and is there anything to check? */
 export function showExportReport(state, conversion, notices, saved, deletedCodeSegmentIds = new Set()) {
   const modal = document.getElementById('modal-content');
-  const { total, check, missingPassages, notExported, headline } = summarize(conversion, deletedCodeSegmentIds);
+  const { total, check, changed, missingPassages, notExported, headline } = summarize(conversion, deletedCodeSegmentIds);
   const tools = 'NVivo, ATLAS.ti, MAXQDA, QualCoder or any other tool that supports REFI-QDA';
   const where = saved.downloaded
-    ? `<strong>${escapeHtml(saved.savedAs)}</strong> was saved to your Downloads folder. It’s ready to open in ${tools}.`
+    ? `<strong>${escapeHtml(saved.savedAs)}</strong> was saved to your Downloads folder. It\u2019s ready to open in ${tools}.`
     : `<strong>${escapeHtml(saved.savedAs)}</strong> is ready to open in ${tools}.`;
 
   modal.innerHTML = `
     <div class="modal-header"><h2>Project exported</h2><button class="modal-close" id="refi-report-close">&times;</button></div>
     <div class="modal-body refi-report">
       <p>${where}</p>
-      <p class="refi-report-headline">${total && !notExported ? '✓ ' : ''}${escapeHtml(headline)}</p>
+      <p class="refi-report-headline">${total && !notExported ? '\u2713 ' : ''}${escapeHtml(headline)}</p>
       ${check.length ? `
         <h4>Worth a quick check (${check.length})</h4>
         <p>${check.length === 1 ? 'This passage appears' : 'These passages appear'} more than once in ${check.length === 1 ? 'its document' : 'their documents'}, so Koali used the closest match. Open the exported project and make sure the right passage is coded.</p>
         ${passageList(check)}` : ''}
+      ${changed.length ? `
+        <h4>Text has changed (${changed.length})</h4>
+        <p>The text of ${changed.length === 1 ? 'this passage\u2019s document' : 'these passages\u2019 documents'} has changed since ${changed.length === 1 ? 'it was' : 'they were'} coded, so the exported passage may cover different words. Check ${changed.length === 1 ? 'it' : 'them'} in the exported project.</p>
+        ${passageList(changed)}` : ''}
       ${missingPassages.length ? `
         <h4>Not exported (${missingPassages.length})</h4>
-        <p>Koali couldn’t find ${missingPassages.length === 1 ? 'this passage' : 'these passages'} in the document${missingPassages.length === 1 ? '' : 's'} any more, so ${missingPassages.length === 1 ? 'it was' : 'they were'} left out. ${missingPassages.length === 1 ? 'It’s' : 'They’re'} still in your Koali project.</p>
+        <p>Koali couldn\u2019t find ${missingPassages.length === 1 ? 'this passage' : 'these passages'} in the document${missingPassages.length === 1 ? '' : 's'} any more, so ${missingPassages.length === 1 ? 'it was' : 'they were'} left out. ${missingPassages.length === 1 ? 'It\u2019s' : 'They\u2019re'} still in your Koali project.</p>
         ${passageList(missingPassages)}` : ''}
       ${notices.length ? `<h4>Also good to know</h4><ul class="refi-report-notes">${notices.map(m => `<li>${escapeHtml(m)}</li>`).join('')}</ul>` : ''}
-      <p class="refi-report-footnote">Your Koali project hasn’t been changed.</p>
+      <p class="refi-report-footnote">Your Koali project hasn\u2019t been changed.</p>
     </div>
     <div class="modal-footer">
       ${conversion.rows.length ? '<button class="btn" id="refi-report-csv">Download list of coded segments</button>' : ''}

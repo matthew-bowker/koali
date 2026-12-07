@@ -6,6 +6,7 @@ import { parseZoomJSON } from '../parsers/zoom-json.js';
 import { parseDOCX } from '../parsers/docx.js';
 import { parsePDF } from '../parsers/pdf.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
+import { coderName } from '../utils/coders.js';
 
 const parserMap = {
   'text': parseText,
@@ -118,7 +119,7 @@ export function initSourcePanel(state, storage) {
 
     html += filtered.map(note => {
       const date = note.modified ? new Date(note.modified).toLocaleDateString() : '';
-      const author = note.createdBy || '';
+      const author = coderName(state, note.createdBy);
       const meta = [date, author].filter(Boolean).join(' · ');
       return `<div class="note-item" data-id="${escapeAttr(note.id)}">
         <div>\u{1F4DD} ${escapeHtml(note.title)}</div>

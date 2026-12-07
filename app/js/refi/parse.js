@@ -160,6 +160,7 @@ function parseMediaSource(node, type, report) {
     return {
       ...base,
       mediaSelections: kids(node, type === 'audio' ? 'AudioSelection' : 'VideoSelection').length,
+      mediaSelectionCodings: kids(node, type === 'audio' ? 'AudioSelection' : 'VideoSelection').reduce((n, sel) => n + kids(sel, 'Coding').length, 0),
       transcripts: kids(node, 'Transcript').map(t => ({
         guid: guidAttr(t), name: attr(t, 'name'),
         plainTextPath: attr(t, 'plainTextPath'), richTextPath: attr(t, 'richTextPath'),

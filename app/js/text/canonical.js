@@ -271,7 +271,10 @@ const NEUTRALISE = new Set(['script', 'style', 'iframe', 'object', 'embed', 'fra
 export function sanitizeHtmlForDisplay(rawHtml) {
   let out = '';
   for (const t of tokenizeHtml(String(rawHtml ?? ''))) {
-    if (t.type === 'text') out += t.raw;
+    // A "<" in text can only come from a malformed tag the tokenizer didn't
+    // recognise; escaped, it stays visible text instead of becoming live markup.
+    // (Mammoth never writes a raw "<" in text, so legacy positions don't change.)
+    if (t.type === 'text') out += t.raw.replace(/</g, '&lt;');
     else if (t.type === 'comment') continue;
     else if (NEUTRALISE.has(t.name)) out += t.closing ? '</span>' : '<span hidden>';
     else out += safeTag(t);

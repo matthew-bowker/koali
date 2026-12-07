@@ -81,3 +81,68 @@ These notes are for Koali maintainers. They record what the REFI-QDA standard sa
 - If a cue has no speaker but its text starts like a label (`Question: …`), the line gets a visible `– ` marker so it isn't read back as a speaker.
 
 **Code trees of any depth.** Serialising, parsing and mapping code trees no longer use recursion. The export caps nesting at 100 levels: deeper codes are kept at level 100, and the export reports this. Most XML readers refuse documents nested much deeper than that.
+
+## Import (December 2026)
+
+**Two entry points.**
+- Home → *Import a project … (.qdpx)* creates a new project folder (`components/refi-import.js`).
+- Settings → *Import Codebook (.qdc)* merges codes and themes into the open project. It also accepts a .qdpx and takes its codebook.
+
+**Imported documents use the canonical text model.**
+- Each document's manifest entry has `textModel: 'canonical'`, `textFile` (`sources/<id>.txt`) and, optionally, `renderFile` (`<id>.render.json`) and `originalFile` (the .docx/.pdf from the package).
+- Segment offsets are UTF-16 offsets into the .txt, and `seg.text` is that exact slice.
+- The viewer (`components/canonical-view.js`) renders so that the DOM text equals the .txt. Note markers are drawn by CSS (`.highlight-note-tag-css`), so they add no characters.
+- Legacy documents keep the old path, whose stored offsets count the 📝 marker.
+- Export reads canonical documents straight from their .txt, with no remapping.
+
+**IDs are kept.** A REFI GUID becomes the Koali id, so re-exporting gives the same GUIDs. Duplicates get stable derived ids, and the report counts them.
+
+**Positions.**
+- Code points are converted to UTF-16, a BOM is dropped, and line endings become LF.
+- When the .txt has CRLF, both readings are tried: positions counting CRLF as one character (QualCoder, Koali) or as two (NVivo for Windows). The reading whose selections fall on more word boundaries wins, and the report says so.
+- Selections that start outside the text are dropped. Ones that run past the end are shortened, and reversed ones are reordered.
+- Sync points in a `Transcript` are treated as boundaries.
+
+**Mapping.**
+
+| REFI-QDA | Koali |
+|---|---|
+| Selection with N codings | N segments sharing `selectionId` (one per code) |
+| Coding on a whole source | Segment over the whole text |
+| NoteRef on a selection or coding | Note linked to the segment; Koali shows one note per segment, so extra notes go to the document |
+| Selection `Description` (QualCoder memo) | A "Coding memo" note |
+| Set | Codes → theme; sources → document group (a mixed set becomes one of each); notes dropped |
+| Case with one document | That document's attributes |
+| Case with several documents | Document group |
+| Case with no documents but the same name as exactly one document (NVivo's usual P1 ↔ "P1") | That document's attributes |
+| Link between two notes | `linkedNotes` (both directions unless `OneWay`) |
+| Other links | Dropped |
+| Users | `project.users` (names shown via `utils/coders.js`) |
+| Audio/video | Their transcripts become documents; the media and media codings are dropped |
+| Pictures, PDF areas, graphs, codings inside notes | Dropped |
+
+Everything dropped is counted in the report.
+
+**Koali extras** (`koali/extras.json`, `koali/render/*`) are untrusted. They are used only after validation:
+- render hints must describe the exact text;
+- note HTML is sanitized and used only if its text matches the REFI plain text;
+- types, members and queries are shape-checked.
+
+**Line breaks across the project.** A document with clear evidence (a score difference of at least 4) picks its own CRLF reading. Documents with few passages or a tie follow the project's pooled score; a full tie goes to "CRLF = two" for NVivo for Windows and to LF otherwise. The report lists both kinds, but only where the reading actually moves a passage.
+
+**Safety.**
+- The file is read and converted fully in memory first.
+- The project goes into an empty folder (OS junk files are ignored), or into a new uniquely named subfolder.
+- `koali.json` is written last, and the project is then reopened from disk.
+- Writes go through their own `KoaliStorage` bound to the new folder, so opening another project mid-import can't redirect them.
+- The dialog is locked (`ui.modalLocked`) and the home buttons are disabled while saving.
+- New folder names are compared NFC- and case-insensitively, as APFS does. A folder Koali "creates" must also turn out empty, or it moves on to the next "(n)".
+- Originals are stored as `<id>.original.<ext>`, so a .txt original can't replace the document text.
+- Document HTML (render hints) from a package is untrusted. `sanitizeHtmlForDisplay` escapes any stray `<` in text, and the canonical view rebuilds the HTML from an inert `DOMParser` document using allowed tags and attributes only.
+- A GUID repeated thousands of times costs linear time, and text preparation uses no per-character arrays.
+- The codebook merge only adds (existing codes and deleted ids are never touched), and Ctrl+Z undoes it.
+
+**Real files checked:**
+- NVivo 14/20 (Mac and Windows), MAXQDA 2020, ATLAS.ti 22, Quirkos 2.5, Koali.
+- Both NVivo for Windows projects count CRLF as two characters; the detection handles this, leaving 0 of about 26,000 passage ends inside a word.
+- NVivo for Mac drifts by a few characters around bullet lists in some documents, and Quirkos data often splits words. No global correction helps either, so they are imported as written. The report flags documents where more than 20% of passage ends fall inside words.

@@ -1,6 +1,7 @@
 import { detectSourceType, isTranscriptType } from '../models/source.js';
 import { safeColor, htmlToPlainText, escapeHtml, escapeAttr } from '../utils/html-safety.js';
 import { sanitizeHtmlForDisplay } from '../text/canonical.js';
+import { renderCanonical, canonicalOffset, canonicalRange, locateInRender } from './canonical-view.js';
 import { parseText } from '../parsers/text.js';
 import { parseVTT } from '../parsers/vtt.js';
 import { parseSRT } from '../parsers/srt.js';
@@ -28,6 +29,11 @@ export function initDocumentViewer(state, storage) {
   let currentParsed = null;
   let currentSourceId = null;
   let contentRoot = null;
+  // Imported documents (canonical text model): { text, render }. Null for older documents.
+  let canonical = null;
+
+  // One listener for the life of the viewer (it used to be added again for every document opened).
+  viewer.addEventListener('mouseup', handleSelection);
 
   state.subscribe('sources.activeSourceId', async (sourceId) => {
     if (!sourceId) {
@@ -35,6 +41,8 @@ export function initDocumentViewer(state, storage) {
       toolbar.classList.add('hidden');
       currentParsed = null;
       currentSourceId = null;
+      canonical = null;
+      contentRoot = null;
       return;
     }
 
@@ -46,6 +54,26 @@ export function initDocumentViewer(state, storage) {
     toolbar.classList.remove('hidden');
     titleEl.textContent = source.title;
     viewer.innerHTML = '<div class="empty-state">Loading...</div>';
+    contentRoot = null;
+    canonical = null;
+    // A slower load must not replace a document opened after it.
+    const stillCurrent = () => currentSourceId === sourceId;
+
+    if (source.textModel === 'canonical') {
+      try {
+        const loaded = await loadCanonical(source);
+        if (!stillCurrent()) return;
+        canonical = loaded;
+        currentParsed = null;
+        renderCanonicalDocument();
+      } catch (e) {
+        if (!stillCurrent()) return;
+        console.error('Failed to load document:', e);
+        const why = e?.name === 'NotFoundError' ? 'its text file is missing from the project folder' : e.message;
+        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(why)}</div>`;
+      }
+      return;
+    }
 
     // Try cache first
     let parsed = await storage.getCached(`parsed-${sourceId}`);
@@ -61,15 +89,38 @@ export function initDocumentViewer(state, storage) {
         parsed = await parser(file);
         await storage.setCached(`parsed-${sourceId}`, parsed);
       } catch (e) {
+        if (!stillCurrent()) return;
         console.error('Failed to load document:', e);
         viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message)}</div>`;
         return;
       }
     }
+    if (!stillCurrent()) return;
 
     currentParsed = parsed;
     renderDocument(parsed, source);
   });
+
+  async function loadCanonical(source) {
+    const file = await storage.readFile(`sources/${source.textFile}`);
+    const text = await file.text();
+    let render = null;
+    if (source.renderFile) {
+      try { render = JSON.parse(await (await storage.readFile(`sources/${source.renderFile}`)).text()); } catch { /* shown as plain text */ }
+    }
+    return { text, render };
+  }
+
+  function renderCanonicalDocument() {
+    viewer.innerHTML = '';
+    const container = document.createElement('div');
+    container.className = 'doc-content';
+    contentRoot = container;
+    renderCanonical(container, canonical.text, canonical.render);
+    viewer.appendChild(container);
+    setupSelectionHandler();
+    renderHighlights();
+  }
 
   // Re-render highlights when codings change
   state.subscribe('codings', () => {
@@ -163,8 +214,6 @@ export function initDocumentViewer(state, storage) {
 
   // ── Text Selection ──
   function setupSelectionHandler() {
-    viewer.addEventListener('mouseup', handleSelection);
-
     // Delegated click handler for code highlights (works on cloned marks too)
     contentRoot.addEventListener('click', (e) => {
       const mark = e.target.closest('.code-highlight');
@@ -209,6 +258,7 @@ export function initDocumentViewer(state, storage) {
     }
 
     const range = sel.getRangeAt(0);
+    if (canonical) return handleCanonicalSelection(range);
     const text = sel.toString().trim();
     if (!text) return;
 
@@ -255,6 +305,38 @@ export function initDocumentViewer(state, storage) {
       end: { offset: endOffset, ...(cueInfo ? { cueIndex: cueInfo.endCueIndex } : {}) },
       text,
       speaker
+    }, { trackDirty: false });
+  }
+
+  /**
+   * Selection in an imported document: offsets count the document's own text,
+   * the passage is trimmed of surrounding spaces, and its text is taken from the
+   * document itself, so what's stored is exactly what's in the .txt.
+   */
+  function handleCanonicalSelection(range) {
+    const { text, render } = canonical;
+    let start = canonicalOffset(contentRoot, range.startContainer, range.startOffset);
+    let end = canonicalOffset(contentRoot, range.endContainer, range.endOffset);
+    if (start < 0 || end < 0) return;
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    if (end <= start) return;
+    const startInfo = {}, endInfo = {};
+    let speaker = null;
+    if (render?.kind === 'transcript') {
+      const i = locateInRender(render, start), j = locateInRender(render, end - 1);
+      if (i >= 0) { startInfo.cueIndex = i; speaker = render.cues[i].speaker || null; }
+      if (j >= 0) endInfo.cueIndex = j;
+    } else if (render?.kind === 'pdf') {
+      const p = locateInRender(render, start);
+      if (p >= 0) startInfo.page = render.pages[p].pageNum;
+    }
+    state.set('ui.selectedText', {
+      sourceId: currentSourceId,
+      start: { offset: start, ...startInfo },
+      end: { offset: end, ...endInfo },
+      text: text.slice(start, end),
+      speaker,
     }, { trackDirty: false });
   }
 
@@ -325,7 +407,9 @@ export function initDocumentViewer(state, storage) {
       if (!code) continue;
 
       try {
-        const range = offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
+        const range = canonical
+          ? canonicalRange(contentRoot, segment.start.offset, segment.end.offset)
+          : offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
         if (!range) continue;
 
         const mark = document.createElement('mark');
@@ -345,7 +429,11 @@ export function initDocumentViewer(state, storage) {
           if (domMark) {
             const noteTag = document.createElement('span');
             noteTag.className = 'highlight-tag highlight-note-tag';
-            noteTag.textContent = '\u{1F4DD}';
+            // In imported documents the marker is drawn by CSS, so it adds no
+            // characters and positions in the text stay exact. Older documents
+            // keep the text marker: their stored positions count it.
+            if (canonical) noteTag.classList.add('highlight-note-tag-css');
+            else noteTag.textContent = '\u{1F4DD}';
             noteTag.dataset.noteId = segment.noteId;
             noteTag.addEventListener('click', (ev) => {
               ev.stopPropagation();

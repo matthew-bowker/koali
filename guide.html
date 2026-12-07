@@ -268,6 +268,7 @@
     <a href="#visualisations">Visualisations</a>
     <a href="#irr">Inter-Rater Reliability</a>
     <a href="#collaboration">Collaboration</a>
+    <a href="#other-software">Other QDA Software</a>
     <a href="#themes">Themes</a>
     <a href="#shortcuts">Keyboard Shortcuts</a>
     <a href="#data-privacy">Data &amp; Privacy</a>
@@ -592,6 +593,36 @@
       <li><strong>Note content</strong> &mdash; two people edited the same note. Choose which version to keep.</li>
     </ul>
     <p>Conflicts are shown one at a time. You can resolve them immediately or skip and return later.</p>
+
+    <!-- Other QDA software (REFI-QDA) -->
+    <h2 id="other-software">Working with Other QDA Software</h2>
+    <p>Koali reads and writes <strong>REFI-QDA</strong>, the exchange format supported by NVivo, ATLAS.ti, MAXQDA, QualCoder and other qualitative analysis tools. A REFI-QDA project is a single <strong>.qdpx</strong> file; a codebook on its own is a <strong>.qdc</strong> file.</p>
+
+    <h3>Exporting your project</h3>
+    <p>In <strong>Settings</strong>, click <strong>Export REFI-QDA Project (.qdpx)</strong>. Koali prepares the file, asks where to save it, and then shows a short report: how many coded passages were exported and anything worth checking. Your Koali project isn&rsquo;t changed.</p>
+    <ul>
+      <li><strong>Export REFI-QDA Codebook (.qdc)</strong> saves just your codes and themes.</li>
+      <li>Tick <strong>Export PDFs as PDF documents</strong> if the other tool should show the original PDF pages. By default PDFs are exported as their text, which every tool can read.</li>
+      <li>Tick <strong>Use Windows line endings</strong> if you&rsquo;re moving the project to MAXQDA.</li>
+    </ul>
+
+    <h3>Importing a project</h3>
+    <ol>
+      <li>On the home page, click <strong>Import a project from NVivo, ATLAS.ti, MAXQDA or QualCoder (.qdpx)</strong> and choose the .qdpx file.</li>
+      <li>Koali shows what the project contains and anything that can&rsquo;t come across.</li>
+      <li>Click <strong>Choose folder&hellip;</strong> and pick an empty folder. If you pick a folder that already has files in it, Koali creates a new folder for the project inside it; nothing already there is changed.</li>
+      <li>Koali saves the project and opens it, with a report of what was imported. Your .qdpx file isn&rsquo;t changed.</li>
+    </ol>
+    <p><strong>What comes across:</strong> documents (text, Word, the text of PDFs, and transcripts of recordings), codes with their hierarchy, colours and descriptions, coded passages and who coded them, notes and memos, sets (as themes or document groups), and document attributes.</p>
+    <p><strong>What doesn&rsquo;t:</strong> pictures, the audio or video itself (its transcript is imported), areas drawn on PDF pages, codes applied inside notes, and diagrams. The report lists everything that was left out.</p>
+
+    <div class="callout callout-tip">
+      <strong>Tip</strong>
+      After importing, look at a few coded passages in each document. Tools don&rsquo;t all count positions in a document the same way. Koali corrects the usual difference (Windows line breaks), and the report warns you about any document where many passages start or end in the middle of a word.
+    </div>
+
+    <h3>Importing a codebook</h3>
+    <p>In <strong>Settings</strong>, click <strong>Import Codebook (.qdc)</strong> and choose a .qdc file (or a .qdpx, to take just its codes). Koali adds the codes you don&rsquo;t have yet, under the right parent codes. Codes you already have are matched by name and place in the tree and left as they are. To undo the import, press <kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>&#8984;</kbd>+<kbd>Z</kbd> on a Mac).</p>
 
     <!-- Themes -->
     <h2 id="themes">Themes</h2>

@@ -87,7 +87,8 @@ state.subscribe('ui.modal', (modal) => {
 });
 
 document.getElementById('modal-overlay').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) {
+  // A dialog that is saving something (e.g. an import) can't be dismissed until it finishes.
+  if (e.target === e.currentTarget && !state.get('ui.modalLocked')) {
     state.set('ui.modal', null, { trackDirty: false });
   }
 });

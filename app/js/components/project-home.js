@@ -1,10 +1,12 @@
 import { createProject } from '../models/project.js';
 import { uuid } from '../utils/uuid.js';
 import { escapeHtml } from '../utils/html-safety.js';
+import { importProjectFlow } from './refi-import.js';
 
 export function initProjectHome(state, storage) {
   const btnCreate = document.getElementById('btn-create-project');
   const btnOpen = document.getElementById('btn-open-project');
+  const btnImport = document.getElementById('btn-import-project');
   const nameInput = document.getElementById('input-user-name');
   const recentEl = document.getElementById('recent-projects');
   const warningEl = document.getElementById('no-fs-warning');
@@ -14,6 +16,7 @@ export function initProjectHome(state, storage) {
     warningEl.classList.remove('hidden');
     btnCreate.disabled = true;
     btnOpen.disabled = true;
+    if (btnImport) btnImport.disabled = true;
     return;
   }
 
@@ -70,28 +73,39 @@ export function initProjectHome(state, storage) {
     }
   });
 
+  /** Show a project read from disk in the workspace. */
+  function openLoadedProject(data) {
+    state.set('project', data.project);
+    state.set('codebook', data.codebook);
+    state.set('sources', data.sources);
+    state.set('codings', data.codings);
+    state.set('notes', data.notes);
+    state.set('themes', data.themes);
+    state.set('queries', data.queries);
+    state.set('conflicts', data.conflicts);
+    state.set('ui.view', 'workspace', { trackDirty: false });
+
+    addRecent(data.project.name);
+
+    // If conflicts exist, notify
+    if (data.conflicts.length > 0) {
+      state.set('ui.modal', 'conflicts', { trackDirty: false });
+    }
+  }
+
+  btnImport?.addEventListener('click', () => {
+    importProjectFlow(state, storage, { openProject: openLoadedProject, ensureUser }).catch(e => {
+      console.error('Import failed:', e);
+      alert(`Import failed: ${e.message || e}`);
+    });
+  });
+
   btnOpen.addEventListener('click', async () => {
     try {
       ensureUser();
       await storage.pickFolder();
       const data = await storage.openProject();
-
-      state.set('project', data.project);
-      state.set('codebook', data.codebook);
-      state.set('sources', data.sources);
-      state.set('codings', data.codings);
-      state.set('notes', data.notes);
-      state.set('themes', data.themes);
-      state.set('queries', data.queries);
-      state.set('conflicts', data.conflicts);
-      state.set('ui.view', 'workspace', { trackDirty: false });
-
-      addRecent(data.project.name);
-
-      // If conflicts exist, notify
-      if (data.conflicts.length > 0) {
-        state.set('ui.modal', 'conflicts', { trackDirty: false });
-      }
+      openLoadedProject(data);
     } catch (e) {
       if (e.name !== 'AbortError') {
         console.error('Open project failed:', e);

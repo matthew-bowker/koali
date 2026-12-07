@@ -1,6 +1,7 @@
 import { cohensKappa, percentAgreement, disagreementReport } from '../utils/irr.js';
 import { downloadCSV } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
+import { coderName } from '../utils/coders.js';
 
 export function initIRRDashboard(state) {
   const container = document.getElementById('irr-dashboard');
@@ -32,13 +33,13 @@ export function initIRRDashboard(state) {
           <div class="form-group" style="flex:1">
             <label>Coder 1</label>
             <select id="irr-coder1">
-              ${coders.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join('')}
+              ${coders.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(coderName(state, c))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Coder 2</label>
             <select id="irr-coder2">
-              ${coders.map((c, i) => `<option value="${escapeHtml(c)}" ${i === 1 ? 'selected' : ''}>${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join('')}
+              ${coders.map((c, i) => `<option value="${escapeHtml(c)}" ${i === 1 ? 'selected' : ''}>${escapeHtml(coderName(state, c))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">

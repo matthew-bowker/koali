@@ -182,6 +182,26 @@
       await writable.write(JSON.stringify(data, null, 2));
       await writable.close();
     }
+    /** Write text or bytes to a file in the project folder, creating folders on the way. */
+    async writeFile(relativePath, data) {
+      const parts = relativePath.split("/");
+      let dir = this.dirHandle;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        dir = await this.ensureDir(dir, parts[i2]);
+      }
+      const fileHandle = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+      const writable = await fileHandle.createWritable();
+      try {
+        await writable.write(data);
+        await writable.close();
+      } catch (e) {
+        try {
+          await writable.abort();
+        } catch {
+        }
+        throw e;
+      }
+    }
     async readJSON(relativePath) {
       try {
         const parts = relativePath.split("/");
@@ -290,7 +310,7 @@
       return {
         project: manifest,
         codebook,
-        sources: { manifest: sourcesManifest.sources, activeSourceId: null },
+        sources: { manifest: sourcesManifest.sources, activeSourceId: null, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
         codings,
         notes: { manifest: notesManifest.notes, items: noteItems },
         themes: themesData,
@@ -353,7 +373,7 @@
           promises.push(this.writeJSON("codebook.json", this.state.get("codebook")));
         }
         if (dirty.has("sources")) {
-          promises.push(this.writeJSON("sources/manifest.json", { sources: this.state.get("sources.manifest") }));
+          promises.push(this.writeJSON("sources/manifest.json", { sources: this.state.get("sources.manifest"), groups: this.state.get("sources.groups") || [] }));
         }
         if (dirty.has("notes")) {
           promises.push(this.writeJSON("notes/manifest.json", { notes: this.state.get("notes.manifest") }));
@@ -701,159 +721,3914 @@
     walk(doc.body);
     return text.replace(/\n+$/, "");
   }
+  function plainTextToHtml(text) {
+    return String(text ?? "").split(/\n/).map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`).join("");
+  }
 
-  // app/js/components/project-home.js
-  function initProjectHome(state2, storage2) {
-    const btnCreate = document.getElementById("btn-create-project");
-    const btnOpen = document.getElementById("btn-open-project");
-    const nameInput = document.getElementById("input-user-name");
-    const recentEl = document.getElementById("recent-projects");
-    const warningEl = document.getElementById("no-fs-warning");
-    if (!storage2.hasFileSystemAccess) {
-      warningEl.classList.remove("hidden");
-      btnCreate.disabled = true;
-      btnOpen.disabled = true;
-      return;
+  // node_modules/fflate/esm/browser.js
+  var u8 = Uint8Array;
+  var u16 = Uint16Array;
+  var i32 = Int32Array;
+  var fleb = new u8([
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    4,
+    4,
+    4,
+    4,
+    5,
+    5,
+    5,
+    5,
+    0,
+    /* unused */
+    0,
+    0,
+    /* impossible */
+    0
+  ]);
+  var fdeb = new u8([
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10,
+    11,
+    11,
+    12,
+    12,
+    13,
+    13,
+    /* unused */
+    0,
+    0
+  ]);
+  var clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
+  var freb = function(eb, start) {
+    var b = new u16(31);
+    for (var i2 = 0; i2 < 31; ++i2) {
+      b[i2] = start += 1 << eb[i2 - 1];
     }
-    const savedUser = localStorage.getItem("koali-user");
-    if (savedUser) {
-      const user = JSON.parse(savedUser);
-      state2.set("user", user, { trackDirty: false });
-      nameInput.value = user.displayName || "";
+    var r = new i32(b[30]);
+    for (var i2 = 1; i2 < 30; ++i2) {
+      for (var j = b[i2]; j < b[i2 + 1]; ++j) {
+        r[j] = j - b[i2] << 5 | i2;
+      }
+    }
+    return { b, r };
+  };
+  var _a = freb(fleb, 2);
+  var fl = _a.b;
+  var revfl = _a.r;
+  fl[28] = 258, revfl[258] = 28;
+  var _b = freb(fdeb, 0);
+  var fd = _b.b;
+  var revfd = _b.r;
+  var rev = new u16(32768);
+  for (i = 0; i < 32768; ++i) {
+    x = (i & 43690) >> 1 | (i & 21845) << 1;
+    x = (x & 52428) >> 2 | (x & 13107) << 2;
+    x = (x & 61680) >> 4 | (x & 3855) << 4;
+    rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
+  }
+  var x;
+  var i;
+  var hMap = (function(cd, mb, r) {
+    var s = cd.length;
+    var i2 = 0;
+    var l = new u16(mb);
+    for (; i2 < s; ++i2) {
+      if (cd[i2])
+        ++l[cd[i2] - 1];
+    }
+    var le = new u16(mb);
+    for (i2 = 1; i2 < mb; ++i2) {
+      le[i2] = le[i2 - 1] + l[i2 - 1] << 1;
+    }
+    var co;
+    if (r) {
+      co = new u16(1 << mb);
+      var rvb = 15 - mb;
+      for (i2 = 0; i2 < s; ++i2) {
+        if (cd[i2]) {
+          var sv = i2 << 4 | cd[i2];
+          var r_1 = mb - cd[i2];
+          var v = le[cd[i2] - 1]++ << r_1;
+          for (var m = v | (1 << r_1) - 1; v <= m; ++v) {
+            co[rev[v] >> rvb] = sv;
+          }
+        }
+      }
     } else {
-      const user = { id: uuid(), displayName: "", color: "#2196F3" };
-      state2.set("user", user, { trackDirty: false });
-    }
-    nameInput.addEventListener("change", () => {
-      const user = state2.get("user");
-      user.displayName = nameInput.value.trim();
-      state2.set("user", user, { trackDirty: false });
-      localStorage.setItem("koali-user", JSON.stringify(user));
-    });
-    renderRecent();
-    btnCreate.addEventListener("click", async () => {
-      try {
-        ensureUser();
-        await storage2.pickFolder();
-        const manifest = createProject("Untitled Project", "", state2.get("user.id"));
-        const name = prompt("Project name:", "My Research Project");
-        if (name === null) return;
-        manifest.name = name || "Untitled Project";
-        await storage2.createProject(manifest);
-        state2.set("project", manifest);
-        state2.set("codebook", { version: 1, modified: manifest.created, modifiedBy: state2.get("user.id"), codes: [] });
-        state2.set("sources", { manifest: [], activeSourceId: null });
-        state2.set("codings", {});
-        state2.set("notes", { manifest: [], items: {} });
-        state2.set("themes", { version: 1, themes: [] });
-        state2.set("queries", { saved: [] });
-        state2.set("ui.view", "workspace", { trackDirty: false });
-        addRecent(manifest.name);
-      } catch (e) {
-        if (e.name !== "AbortError") {
-          console.error("Create project failed:", e);
-          alert("Failed to create project: " + e.message);
+      co = new u16(s);
+      for (i2 = 0; i2 < s; ++i2) {
+        if (cd[i2]) {
+          co[i2] = rev[le[cd[i2] - 1]++] >> 15 - cd[i2];
         }
       }
-    });
-    btnOpen.addEventListener("click", async () => {
-      try {
-        ensureUser();
-        await storage2.pickFolder();
-        const data = await storage2.openProject();
-        state2.set("project", data.project);
-        state2.set("codebook", data.codebook);
-        state2.set("sources", data.sources);
-        state2.set("codings", data.codings);
-        state2.set("notes", data.notes);
-        state2.set("themes", data.themes);
-        state2.set("queries", data.queries);
-        state2.set("conflicts", data.conflicts);
-        state2.set("ui.view", "workspace", { trackDirty: false });
-        addRecent(data.project.name);
-        if (data.conflicts.length > 0) {
-          state2.set("ui.modal", "conflicts", { trackDirty: false });
+    }
+    return co;
+  });
+  var flt = new u8(288);
+  for (i = 0; i < 144; ++i)
+    flt[i] = 8;
+  var i;
+  for (i = 144; i < 256; ++i)
+    flt[i] = 9;
+  var i;
+  for (i = 256; i < 280; ++i)
+    flt[i] = 7;
+  var i;
+  for (i = 280; i < 288; ++i)
+    flt[i] = 8;
+  var i;
+  var fdt = new u8(32);
+  for (i = 0; i < 32; ++i)
+    fdt[i] = 5;
+  var i;
+  var flm = /* @__PURE__ */ hMap(flt, 9, 0);
+  var flrm = /* @__PURE__ */ hMap(flt, 9, 1);
+  var fdm = /* @__PURE__ */ hMap(fdt, 5, 0);
+  var fdrm = /* @__PURE__ */ hMap(fdt, 5, 1);
+  var max = function(a) {
+    var m = a[0];
+    for (var i2 = 1; i2 < a.length; ++i2) {
+      if (a[i2] > m)
+        m = a[i2];
+    }
+    return m;
+  };
+  var bits = function(d, p, m) {
+    var o = p / 8 | 0;
+    return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
+  };
+  var bits16 = function(d, p) {
+    var o = p / 8 | 0;
+    return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
+  };
+  var shft = function(p) {
+    return (p + 7) / 8 | 0;
+  };
+  var slc = function(v, s, e) {
+    if (s == null || s < 0)
+      s = 0;
+    if (e == null || e > v.length)
+      e = v.length;
+    return new u8(v.subarray(s, e));
+  };
+  var ec = [
+    "unexpected EOF",
+    "invalid block type",
+    "invalid length/literal",
+    "invalid distance",
+    "stream finished",
+    "no stream handler",
+    ,
+    // determined by compression function
+    "no callback",
+    "invalid UTF-8 data",
+    "extra field too long",
+    "date not in range 1980-2099",
+    "filename too long",
+    "stream finishing",
+    "invalid zip data"
+    // determined by unknown compression method
+  ];
+  var err = function(ind, msg, nt) {
+    var e = new Error(msg || ec[ind]);
+    e.code = ind;
+    if (Error.captureStackTrace)
+      Error.captureStackTrace(e, err);
+    if (!nt)
+      throw e;
+    return e;
+  };
+  var inflt = function(dat, st, buf, dict) {
+    var sl = dat.length, dl = dict ? dict.length : 0;
+    if (!sl || st.f && !st.l)
+      return buf || new u8(0);
+    var noBuf = !buf;
+    var resize = noBuf || st.i != 2;
+    var noSt = st.i;
+    if (noBuf)
+      buf = new u8(sl * 3);
+    var cbuf = function(l2) {
+      var bl = buf.length;
+      if (l2 > bl) {
+        var nbuf = new u8(Math.max(bl * 2, l2));
+        nbuf.set(buf);
+        buf = nbuf;
+      }
+    };
+    var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+    var tbts = sl * 8;
+    do {
+      if (!lm) {
+        final = bits(dat, pos, 1);
+        var type = bits(dat, pos + 1, 3);
+        pos += 3;
+        if (!type) {
+          var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+          if (t > sl) {
+            if (noSt)
+              err(0);
+            break;
+          }
+          if (resize)
+            cbuf(bt + l);
+          buf.set(dat.subarray(s, t), bt);
+          st.b = bt += l, st.p = pos = t * 8, st.f = final;
+          continue;
+        } else if (type == 1)
+          lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
+        else if (type == 2) {
+          var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
+          var tl = hLit + bits(dat, pos + 5, 31) + 1;
+          pos += 14;
+          var ldt = new u8(tl);
+          var clt = new u8(19);
+          for (var i2 = 0; i2 < hcLen; ++i2) {
+            clt[clim[i2]] = bits(dat, pos + i2 * 3, 7);
+          }
+          pos += hcLen * 3;
+          var clb = max(clt), clbmsk = (1 << clb) - 1;
+          var clm = hMap(clt, clb, 1);
+          for (var i2 = 0; i2 < tl; ) {
+            var r = clm[bits(dat, pos, clbmsk)];
+            pos += r & 15;
+            var s = r >> 4;
+            if (s < 16) {
+              ldt[i2++] = s;
+            } else {
+              var c = 0, n = 0;
+              if (s == 16)
+                n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i2 - 1];
+              else if (s == 17)
+                n = 3 + bits(dat, pos, 7), pos += 3;
+              else if (s == 18)
+                n = 11 + bits(dat, pos, 127), pos += 7;
+              while (n--)
+                ldt[i2++] = c;
+            }
+          }
+          var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
+          lbt = max(lt);
+          dbt = max(dt);
+          lm = hMap(lt, lbt, 1);
+          dm = hMap(dt, dbt, 1);
+        } else
+          err(1);
+        if (pos > tbts) {
+          if (noSt)
+            err(0);
+          break;
         }
-      } catch (e) {
-        if (e.name !== "AbortError") {
-          console.error("Open project failed:", e);
-          alert("Failed to open project: " + e.message);
+      }
+      if (resize)
+        cbuf(bt + 131072);
+      var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
+      var lpos = pos;
+      for (; ; lpos = pos) {
+        var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
+        pos += c & 15;
+        if (pos > tbts) {
+          if (noSt)
+            err(0);
+          break;
+        }
+        if (!c)
+          err(2);
+        if (sym < 256)
+          buf[bt++] = sym;
+        else if (sym == 256) {
+          lpos = pos, lm = null;
+          break;
+        } else {
+          var add = sym - 254;
+          if (sym > 264) {
+            var i2 = sym - 257, b = fleb[i2];
+            add = bits(dat, pos, (1 << b) - 1) + fl[i2];
+            pos += b;
+          }
+          var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
+          if (!d)
+            err(3);
+          pos += d & 15;
+          var dt = fd[dsym];
+          if (dsym > 3) {
+            var b = fdeb[dsym];
+            dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
+          }
+          if (pos > tbts) {
+            if (noSt)
+              err(0);
+            break;
+          }
+          if (resize)
+            cbuf(bt + 131072);
+          var end = bt + add;
+          if (bt < dt) {
+            var shift = dl - dt, dend = Math.min(dt, end);
+            if (shift + bt < 0)
+              err(3);
+            for (; bt < dend; ++bt)
+              buf[bt] = dict[shift + bt];
+          }
+          for (; bt < end; ++bt)
+            buf[bt] = buf[bt - dt];
         }
       }
+      st.l = lm, st.p = lpos, st.b = bt, st.f = final;
+      if (lm)
+        final = 1, st.m = lbt, st.d = dm, st.n = dbt;
+    } while (!final);
+    return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
+  };
+  var wbits = function(d, p, v) {
+    v <<= p & 7;
+    var o = p / 8 | 0;
+    d[o] |= v;
+    d[o + 1] |= v >> 8;
+  };
+  var wbits16 = function(d, p, v) {
+    v <<= p & 7;
+    var o = p / 8 | 0;
+    d[o] |= v;
+    d[o + 1] |= v >> 8;
+    d[o + 2] |= v >> 16;
+  };
+  var hTree = function(d, mb) {
+    var t = [];
+    for (var i2 = 0; i2 < d.length; ++i2) {
+      if (d[i2])
+        t.push({ s: i2, f: d[i2] });
+    }
+    var s = t.length;
+    var t2 = t.slice();
+    if (!s)
+      return { t: et, l: 0 };
+    if (s == 1) {
+      var v = new u8(t[0].s + 1);
+      v[t[0].s] = 1;
+      return { t: v, l: 1 };
+    }
+    t.sort(function(a, b) {
+      return a.f - b.f;
     });
-    function ensureUser() {
-      const user = state2.get("user");
-      if (!user.displayName) {
-        const name = nameInput.value.trim() || prompt("Enter your name:");
-        if (!name) throw new Error("Name required");
-        user.displayName = name;
-        nameInput.value = name;
-        state2.set("user", user, { trackDirty: false });
-        localStorage.setItem("koali-user", JSON.stringify(user));
+    t.push({ s: -1, f: 25001 });
+    var l = t[0], r = t[1], i0 = 0, i1 = 1, i22 = 2;
+    t[0] = { s: -1, f: l.f + r.f, l, r };
+    while (i1 != s - 1) {
+      l = t[t[i0].f < t[i22].f ? i0++ : i22++];
+      r = t[i0 != i1 && t[i0].f < t[i22].f ? i0++ : i22++];
+      t[i1++] = { s: -1, f: l.f + r.f, l, r };
+    }
+    var maxSym = t2[0].s;
+    for (var i2 = 1; i2 < s; ++i2) {
+      if (t2[i2].s > maxSym)
+        maxSym = t2[i2].s;
+    }
+    var tr = new u16(maxSym + 1);
+    var mbt = ln(t[i1 - 1], tr, 0);
+    if (mbt > mb) {
+      var i2 = 0, dt = 0;
+      var lft = mbt - mb, cst = 1 << lft;
+      t2.sort(function(a, b) {
+        return tr[b.s] - tr[a.s] || a.f - b.f;
+      });
+      for (; i2 < s; ++i2) {
+        var i2_1 = t2[i2].s;
+        if (tr[i2_1] > mb) {
+          dt += cst - (1 << mbt - tr[i2_1]);
+          tr[i2_1] = mb;
+        } else
+          break;
+      }
+      dt >>= lft;
+      while (dt > 0) {
+        var i2_2 = t2[i2].s;
+        if (tr[i2_2] < mb)
+          dt -= 1 << mb - tr[i2_2]++ - 1;
+        else
+          ++i2;
+      }
+      for (; i2 >= 0 && dt; --i2) {
+        var i2_3 = t2[i2].s;
+        if (tr[i2_3] == mb) {
+          --tr[i2_3];
+          ++dt;
+        }
+      }
+      mbt = mb;
+    }
+    return { t: new u8(tr), l: mbt };
+  };
+  var ln = function(n, l, d) {
+    return n.s == -1 ? Math.max(ln(n.l, l, d + 1), ln(n.r, l, d + 1)) : l[n.s] = d;
+  };
+  var lc = function(c) {
+    var s = c.length;
+    while (s && !c[--s])
+      ;
+    var cl = new u16(++s);
+    var cli = 0, cln = c[0], cls = 1;
+    var w = function(v) {
+      cl[cli++] = v;
+    };
+    for (var i2 = 1; i2 <= s; ++i2) {
+      if (c[i2] == cln && i2 != s)
+        ++cls;
+      else {
+        if (!cln && cls > 2) {
+          for (; cls > 138; cls -= 138)
+            w(32754);
+          if (cls > 2) {
+            w(cls > 10 ? cls - 11 << 5 | 28690 : cls - 3 << 5 | 12305);
+            cls = 0;
+          }
+        } else if (cls > 3) {
+          w(cln), --cls;
+          for (; cls > 6; cls -= 6)
+            w(8304);
+          if (cls > 2)
+            w(cls - 3 << 5 | 8208), cls = 0;
+        }
+        while (cls--)
+          w(cln);
+        cls = 1;
+        cln = c[i2];
       }
     }
-    function addRecent(name) {
-      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
-      const filtered = recent.filter((r) => r.name !== name);
-      filtered.unshift({ name, lastOpened: (/* @__PURE__ */ new Date()).toISOString() });
-      localStorage.setItem("koali-recent", JSON.stringify(filtered.slice(0, 10)));
-      renderRecent();
-    }
-    function renderRecent() {
-      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
-      if (recent.length === 0) {
-        recentEl.innerHTML = "";
-        return;
+    return { c: cl.subarray(0, cli), n: s };
+  };
+  var clen = function(cf, cl) {
+    var l = 0;
+    for (var i2 = 0; i2 < cl.length; ++i2)
+      l += cf[i2] * cl[i2];
+    return l;
+  };
+  var wfblk = function(out, pos, dat) {
+    var s = dat.length;
+    var o = shft(pos + 2);
+    out[o] = s & 255;
+    out[o + 1] = s >> 8;
+    out[o + 2] = out[o] ^ 255;
+    out[o + 3] = out[o + 1] ^ 255;
+    for (var i2 = 0; i2 < s; ++i2)
+      out[o + i2 + 4] = dat[i2];
+    return (o + 4 + s) * 8;
+  };
+  var wblk = function(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
+    wbits(out, p++, final);
+    ++lf[256];
+    var _a2 = hTree(lf, 15), dlt = _a2.t, mlb = _a2.l;
+    var _b2 = hTree(df, 15), ddt = _b2.t, mdb = _b2.l;
+    var _c = lc(dlt), lclt = _c.c, nlc = _c.n;
+    var _d = lc(ddt), lcdt = _d.c, ndc = _d.n;
+    var lcfreq = new u16(19);
+    for (var i2 = 0; i2 < lclt.length; ++i2)
+      ++lcfreq[lclt[i2] & 31];
+    for (var i2 = 0; i2 < lcdt.length; ++i2)
+      ++lcfreq[lcdt[i2] & 31];
+    var _e = hTree(lcfreq, 7), lct = _e.t, mlcb = _e.l;
+    var nlcc = 19;
+    for (; nlcc > 4 && !lct[clim[nlcc - 1]]; --nlcc)
+      ;
+    var flen = bl + 5 << 3;
+    var ftlen = clen(lf, flt) + clen(df, fdt) + eb;
+    var dtlen = clen(lf, dlt) + clen(df, ddt) + eb + 14 + 3 * nlcc + clen(lcfreq, lct) + 2 * lcfreq[16] + 3 * lcfreq[17] + 7 * lcfreq[18];
+    if (bs >= 0 && flen <= ftlen && flen <= dtlen)
+      return wfblk(out, p, dat.subarray(bs, bs + bl));
+    var lm, ll, dm, dl;
+    wbits(out, p, 1 + (dtlen < ftlen)), p += 2;
+    if (dtlen < ftlen) {
+      lm = hMap(dlt, mlb, 0), ll = dlt, dm = hMap(ddt, mdb, 0), dl = ddt;
+      var llm = hMap(lct, mlcb, 0);
+      wbits(out, p, nlc - 257);
+      wbits(out, p + 5, ndc - 1);
+      wbits(out, p + 10, nlcc - 4);
+      p += 14;
+      for (var i2 = 0; i2 < nlcc; ++i2)
+        wbits(out, p + 3 * i2, lct[clim[i2]]);
+      p += 3 * nlcc;
+      var lcts = [lclt, lcdt];
+      for (var it = 0; it < 2; ++it) {
+        var clct = lcts[it];
+        for (var i2 = 0; i2 < clct.length; ++i2) {
+          var len = clct[i2] & 31;
+          wbits(out, p, llm[len]), p += lct[len];
+          if (len > 15)
+            wbits(out, p, clct[i2] >> 5 & 127), p += clct[i2] >> 12;
+        }
       }
-      recentEl.innerHTML = `<h3>Recent Projects</h3>` + recent.map((r) => `<div class="recent-item">${escapeHtml(r.name)}</div>`).join("");
+    } else {
+      lm = flm, ll = flt, dm = fdm, dl = fdt;
     }
+    for (var i2 = 0; i2 < li; ++i2) {
+      var sym = syms[i2];
+      if (sym > 255) {
+        var len = sym >> 18 & 31;
+        wbits16(out, p, lm[len + 257]), p += ll[len + 257];
+        if (len > 7)
+          wbits(out, p, sym >> 23 & 31), p += fleb[len];
+        var dst = sym & 31;
+        wbits16(out, p, dm[dst]), p += dl[dst];
+        if (dst > 3)
+          wbits16(out, p, sym >> 5 & 8191), p += fdeb[dst];
+      } else {
+        wbits16(out, p, lm[sym]), p += ll[sym];
+      }
+    }
+    wbits16(out, p, lm[256]);
+    return p + ll[256];
+  };
+  var deo = /* @__PURE__ */ new i32([65540, 131080, 131088, 131104, 262176, 1048704, 1048832, 2114560, 2117632]);
+  var et = /* @__PURE__ */ new u8(0);
+  var dflt = function(dat, lvl, plvl, pre, post, st) {
+    var s = st.z || dat.length;
+    var o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7e3)) + post);
+    var w = o.subarray(pre, o.length - post);
+    var lst = st.l;
+    var pos = (st.r || 0) & 7;
+    if (lvl) {
+      if (pos)
+        w[0] = st.r >> 3;
+      var opt = deo[lvl - 1];
+      var n = opt >> 13, c = opt & 8191;
+      var msk_1 = (1 << plvl) - 1;
+      var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
+      var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
+      var hsh = function(i3) {
+        return (dat[i3] ^ dat[i3 + 1] << bs1_1 ^ dat[i3 + 2] << bs2_1) & msk_1;
+      };
+      var syms = new i32(25e3);
+      var lf = new u16(288), df = new u16(32);
+      var lc_1 = 0, eb = 0, i2 = st.i || 0, li = 0, wi = st.w || 0, bs = 0;
+      for (; i2 + 2 < s; ++i2) {
+        var hv = hsh(i2);
+        var imod = i2 & 32767, pimod = head[hv];
+        prev[imod] = pimod;
+        head[hv] = imod;
+        if (wi <= i2) {
+          var rem = s - i2;
+          if ((lc_1 > 7e3 || li > 24576) && (rem > 423 || !lst)) {
+            pos = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i2 - bs, pos);
+            li = lc_1 = eb = 0, bs = i2;
+            for (var j = 0; j < 286; ++j)
+              lf[j] = 0;
+            for (var j = 0; j < 30; ++j)
+              df[j] = 0;
+          }
+          var l = 2, d = 0, ch_1 = c, dif = imod - pimod & 32767;
+          if (rem > 2 && hv == hsh(i2 - dif)) {
+            var maxn = Math.min(n, rem) - 1;
+            var maxd = Math.min(32767, i2);
+            var ml = Math.min(258, rem);
+            while (dif <= maxd && --ch_1 && imod != pimod) {
+              if (dat[i2 + l] == dat[i2 + l - dif]) {
+                var nl = 0;
+                for (; nl < ml && dat[i2 + nl] == dat[i2 + nl - dif]; ++nl)
+                  ;
+                if (nl > l) {
+                  l = nl, d = dif;
+                  if (nl > maxn)
+                    break;
+                  var mmd = Math.min(dif, nl - 2);
+                  var md = 0;
+                  for (var j = 0; j < mmd; ++j) {
+                    var ti = i2 - dif + j & 32767;
+                    var pti = prev[ti];
+                    var cd = ti - pti & 32767;
+                    if (cd > md)
+                      md = cd, pimod = ti;
+                  }
+                }
+              }
+              imod = pimod, pimod = prev[imod];
+              dif += imod - pimod & 32767;
+            }
+          }
+          if (d) {
+            syms[li++] = 268435456 | revfl[l] << 18 | revfd[d];
+            var lin = revfl[l] & 31, din = revfd[d] & 31;
+            eb += fleb[lin] + fdeb[din];
+            ++lf[257 + lin];
+            ++df[din];
+            wi = i2 + l;
+            ++lc_1;
+          } else {
+            syms[li++] = dat[i2];
+            ++lf[dat[i2]];
+          }
+        }
+      }
+      for (i2 = Math.max(i2, wi); i2 < s; ++i2) {
+        syms[li++] = dat[i2];
+        ++lf[dat[i2]];
+      }
+      pos = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i2 - bs, pos);
+      if (!lst) {
+        st.r = pos & 7 | w[pos / 8 | 0] << 3;
+        pos -= 7;
+        st.h = head, st.p = prev, st.i = i2, st.w = wi;
+      }
+    } else {
+      for (var i2 = st.w || 0; i2 < s + lst; i2 += 65535) {
+        var e = i2 + 65535;
+        if (e >= s) {
+          w[pos / 8 | 0] = lst;
+          e = s;
+        }
+        pos = wfblk(w, pos + 1, dat.subarray(i2, e));
+      }
+      st.i = s;
+    }
+    return slc(o, 0, pre + shft(pos) + post);
+  };
+  var crct = /* @__PURE__ */ (function() {
+    var t = new Int32Array(256);
+    for (var i2 = 0; i2 < 256; ++i2) {
+      var c = i2, k = 9;
+      while (--k)
+        c = (c & 1 && -306674912) ^ c >>> 1;
+      t[i2] = c;
+    }
+    return t;
+  })();
+  var crc = function() {
+    var c = -1;
+    return {
+      p: function(d) {
+        var cr = c;
+        for (var i2 = 0; i2 < d.length; ++i2)
+          cr = crct[cr & 255 ^ d[i2]] ^ cr >>> 8;
+        c = cr;
+      },
+      d: function() {
+        return ~c;
+      }
+    };
+  };
+  var dopt = function(dat, opt, pre, post, st) {
+    if (!st) {
+      st = { l: 1 };
+      if (opt.dictionary) {
+        var dict = opt.dictionary.subarray(-32768);
+        var newDat = new u8(dict.length + dat.length);
+        newDat.set(dict);
+        newDat.set(dat, dict.length);
+        dat = newDat;
+        st.w = dict.length;
+      }
+    }
+    return dflt(dat, opt.level == null ? 6 : opt.level, opt.mem == null ? st.l ? Math.ceil(Math.max(8, Math.min(13, Math.log(dat.length))) * 1.5) : 20 : 12 + opt.mem, pre, post, st);
+  };
+  var mrg = function(a, b) {
+    var o = {};
+    for (var k in a)
+      o[k] = a[k];
+    for (var k in b)
+      o[k] = b[k];
+    return o;
+  };
+  var b2 = function(d, b) {
+    return d[b] | d[b + 1] << 8;
+  };
+  var b4 = function(d, b) {
+    return (d[b] | d[b + 1] << 8 | d[b + 2] << 16 | d[b + 3] << 24) >>> 0;
+  };
+  var b8 = function(d, b) {
+    return b4(d, b) + b4(d, b + 4) * 4294967296;
+  };
+  var wbytes = function(d, b, v) {
+    for (; v; ++b)
+      d[b] = v, v >>>= 8;
+  };
+  function deflateSync(data, opts) {
+    return dopt(data, opts || {}, 0, 0);
+  }
+  function inflateSync(data, opts) {
+    return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
+  }
+  var fltn = function(d, p, t, o) {
+    for (var k in d) {
+      var val = d[k], n = p + k, op = o;
+      if (Array.isArray(val))
+        op = mrg(o, val[1]), val = val[0];
+      if (ArrayBuffer.isView(val))
+        t[n] = [val, op];
+      else {
+        t[n += "/"] = [new u8(0), op];
+        fltn(val, n, t, o);
+      }
+    }
+  };
+  var te = typeof TextEncoder != "undefined" && /* @__PURE__ */ new TextEncoder();
+  var td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder();
+  var tds = 0;
+  try {
+    td.decode(et, { stream: true });
+    tds = 1;
+  } catch (e) {
+  }
+  var dutf8 = function(d) {
+    for (var r = "", i2 = 0; ; ) {
+      var c = d[i2++];
+      var eb = (c > 127) + (c > 223) + (c > 239);
+      if (i2 + eb > d.length)
+        return { s: r, r: slc(d, i2 - 1) };
+      if (!eb)
+        r += String.fromCharCode(c);
+      else if (eb == 3) {
+        c = ((c & 15) << 18 | (d[i2++] & 63) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63) - 65536, r += String.fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+      } else if (eb & 1)
+        r += String.fromCharCode((c & 31) << 6 | d[i2++] & 63);
+      else
+        r += String.fromCharCode((c & 15) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63);
+    }
+  };
+  function strToU8(str2, latin1) {
+    if (latin1) {
+      var ar_1 = new u8(str2.length);
+      for (var i2 = 0; i2 < str2.length; ++i2)
+        ar_1[i2] = str2.charCodeAt(i2);
+      return ar_1;
+    }
+    if (te)
+      return te.encode(str2);
+    var l = str2.length;
+    var ar = new u8(str2.length + (str2.length >> 1));
+    var ai = 0;
+    var w = function(v) {
+      ar[ai++] = v;
+    };
+    for (var i2 = 0; i2 < l; ++i2) {
+      if (ai + 5 > ar.length) {
+        var n = new u8(ai + 8 + (l - i2 << 1));
+        n.set(ar);
+        ar = n;
+      }
+      var c = str2.charCodeAt(i2);
+      if (c < 128 || latin1)
+        w(c);
+      else if (c < 2048)
+        w(192 | c >> 6), w(128 | c & 63);
+      else if (c > 55295 && c < 57344)
+        c = 65536 + (c & 1023 << 10) | str2.charCodeAt(++i2) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
+      else
+        w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
+    }
+    return slc(ar, 0, ai);
+  }
+  function strFromU8(dat, latin1) {
+    if (latin1) {
+      var r = "";
+      for (var i2 = 0; i2 < dat.length; i2 += 16384)
+        r += String.fromCharCode.apply(null, dat.subarray(i2, i2 + 16384));
+      return r;
+    } else if (td) {
+      return td.decode(dat);
+    } else {
+      var _a2 = dutf8(dat), s = _a2.s, r = _a2.r;
+      if (r.length)
+        err(8);
+      return s;
+    }
+  }
+  var slzh = function(d, b) {
+    return b + 30 + b2(d, b + 26) + b2(d, b + 28);
+  };
+  var zh = function(d, b, z) {
+    var fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = strFromU8(d.subarray(b + 46, b + 46 + fnl), !(b2(d, b + 8) & 2048)), es = b + 46 + fnl;
+    var _a2 = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42)), sc = _a2[0], su = _a2[1], off = _a2[2];
+    return [b2(d, b + 10), sc, su, fn, es + efl + b2(d, b + 32), off];
+  };
+  var z64hs = function(d, b, l, z, sc, su, off) {
+    var nsc = sc == 4294967295, nsu = su == 4294967295, noff = off == 4294967295, e = b + l;
+    var nf = nsc + nsu + noff;
+    if (z && nf) {
+      for (; b + 4 < e; b += 4 + b2(d, b + 2)) {
+        if (b2(d, b) == 1) {
+          return [
+            nsc ? b8(d, b + 4 + 8 * nsu) : sc,
+            nsu ? b8(d, b + 4) : su,
+            noff ? b8(d, b + 4 + 8 * (nsu + nsc)) : off,
+            1
+          ];
+        }
+      }
+      if (z < 2)
+        err(13);
+    }
+    return [sc, su, off, 0];
+  };
+  var exfl = function(ex) {
+    var le = 0;
+    if (ex) {
+      for (var k in ex) {
+        var l = ex[k].length;
+        if (l > 65535)
+          err(9);
+        le += l + 4;
+      }
+    }
+    return le;
+  };
+  var wzh = function(d, b, f, fn, u, c, ce, co) {
+    var fl2 = fn.length, ex = f.extra, col = co && co.length;
+    var exl = exfl(ex);
+    wbytes(d, b, ce != null ? 33639248 : 67324752), b += 4;
+    if (ce != null)
+      d[b++] = 20, d[b++] = f.os;
+    d[b] = 20, b += 2;
+    d[b++] = f.flag << 1 | (c < 0 && 8), d[b++] = u && 8;
+    d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
+    var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
+    if (y < 0 || y > 119)
+      err(10);
+    wbytes(d, b, y << 25 | dt.getMonth() + 1 << 21 | dt.getDate() << 16 | dt.getHours() << 11 | dt.getMinutes() << 5 | dt.getSeconds() >> 1), b += 4;
+    if (c != -1) {
+      wbytes(d, b, f.crc);
+      wbytes(d, b + 4, c < 0 ? -c - 2 : c);
+      wbytes(d, b + 8, f.size);
+    }
+    wbytes(d, b + 12, fl2);
+    wbytes(d, b + 14, exl), b += 16;
+    if (ce != null) {
+      wbytes(d, b, col);
+      wbytes(d, b + 6, f.attrs);
+      wbytes(d, b + 10, ce), b += 14;
+    }
+    d.set(fn, b);
+    b += fl2;
+    if (exl) {
+      for (var k in ex) {
+        var exf = ex[k], l = exf.length;
+        wbytes(d, b, +k);
+        wbytes(d, b + 2, l);
+        d.set(exf, b + 4), b += 4 + l;
+      }
+    }
+    if (col)
+      d.set(co, b), b += col;
+    return b;
+  };
+  var wzf = function(o, b, c, d, e) {
+    wbytes(o, b, 101010256);
+    wbytes(o, b + 8, c);
+    wbytes(o, b + 10, c);
+    wbytes(o, b + 12, d);
+    wbytes(o, b + 16, e);
+  };
+  function zipSync(data, opts) {
+    if (!opts)
+      opts = {};
+    var r = {};
+    var files = [];
+    fltn(data, "", r, opts);
+    var o = 0;
+    var tot = 0;
+    for (var fn in r) {
+      var _a2 = r[fn], file = _a2[0], p = _a2[1];
+      var compression = p.level == 0 ? 0 : 8;
+      var f = strToU8(fn), s = f.length;
+      var com = p.comment, m = com && strToU8(com), ms = m && m.length;
+      var exl = exfl(p.extra);
+      if (s > 65535)
+        err(11);
+      var d = compression ? deflateSync(file, p) : file, l = d.length;
+      var c = crc();
+      c.p(file);
+      files.push(mrg(p, {
+        size: file.length,
+        crc: c.d(),
+        c: d,
+        f,
+        m,
+        u: s != fn.length || m && com.length != ms,
+        o,
+        compression
+      }));
+      o += 30 + s + exl + l;
+      tot += 76 + 2 * (s + exl) + (ms || 0) + l;
+    }
+    var out = new u8(tot + 22), oe = o, cdl = tot - o;
+    for (var i2 = 0; i2 < files.length; ++i2) {
+      var f = files[i2];
+      wzh(out, f.o, f, f.f, f.u, f.c.length);
+      var badd = 30 + f.f.length + exfl(f.extra);
+      out.set(f.c, f.o + badd);
+      wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m), o += 16 + badd + (f.m ? f.m.length : 0);
+    }
+    wzf(out, o, files.length, cdl, oe);
+    return out;
+  }
+  function unzipSync(data, opts) {
+    var files = {};
+    var e = data.length - 22;
+    for (; b4(data, e) != 101010256; --e) {
+      if (!e || data.length - e > 65558)
+        err(13);
+    }
+    ;
+    var c = b2(data, e + 8);
+    if (!c)
+      return {};
+    var o = b4(data, e + 16);
+    var z = b4(data, e - 20) == 117853008;
+    if (z) {
+      var ze = b4(data, e - 12);
+      z = b4(data, ze) == 101075792;
+      if (z) {
+        c = b4(data, ze + 32);
+        o = b4(data, ze + 48);
+      }
+    }
+    var fltr = opts && opts.filter;
+    for (var i2 = 0; i2 < c; ++i2) {
+      var _a2 = zh(data, o, z), c_2 = _a2[0], sc = _a2[1], su = _a2[2], fn = _a2[3], no = _a2[4], off = _a2[5], b = slzh(data, off);
+      o = no;
+      if (!fltr || fltr({
+        name: fn,
+        size: sc,
+        originalSize: su,
+        compression: c_2
+      })) {
+        if (!c_2)
+          files[fn] = slc(data, b, b + sc);
+        else if (c_2 == 8)
+          files[fn] = inflateSync(data.subarray(b, b + sc), { out: new u8(su) });
+        else
+          err(14, "unknown compression type " + c_2);
+      }
+    }
+    return files;
   }
 
-  // app/js/models/source.js
-  var TYPE_MAP = {
-    ".pdf": "pdf",
-    ".docx": "docx",
-    ".doc": "doc",
-    ".txt": "text",
-    ".vtt": "transcript-vtt",
-    ".srt": "transcript-srt",
-    ".json": "transcript-zoom-json"
+  // app/js/refi/qdpx.js
+  var STORE_EXT = /\.(pdf|docx|xlsx|pptx|odt|jpe?g|png|gif|webp|mp3|m4a|aac|ogg|wav|mp4|mov|m4v|webm|zip)$/i;
+  var MEDIA_EXT = /\.(mp3|m4a|aac|ogg|oga|wav|flac|wma|mp4|mov|m4v|webm|avi|mkv|wmv|mpg|mpeg)$/i;
+  var DEFAULT_LIMITS = {
+    // Generous for documents (media is skipped by default) but safe for a browser tab's memory.
+    maxTotalBytes: 512 * 1024 * 1024,
+    // all extracted entries together
+    maxEntryBytes: 256 * 1024 * 1024,
+    // any single entry
+    // Real documents compress roughly 1–10:1. A large entry that claims a far higher
+    // ratio is the signature of a zip bomb.
+    maxRatio: 200,
+    ratioCheckAbove: 16 * 1024 * 1024
   };
-  var ICON_MAP = {
-    "pdf": "📄",
-    "docx": "📄",
-    "doc": "📄",
-    "text": "📝",
-    "transcript-vtt": "🎙",
-    "transcript-srt": "🎙",
-    "transcript-zoom-json": "🎙",
-    "transcript-teams-docx": "🎙"
-  };
-  function detectSourceType(filename) {
-    const ext = "." + filename.split(".").pop().toLowerCase();
-    return TYPE_MAP[ext] || "text";
+  var encoder = new TextEncoder();
+  function toBytes(data, path) {
+    if (typeof data === "string") return encoder.encode(data);
+    if (data instanceof Uint8Array) return data;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    throw new TypeError(`Package file ${path} must be text or bytes, got ${Object.prototype.toString.call(data)}`);
   }
-  function getSourceIcon(type) {
-    return ICON_MAP[type] || "📄";
+  function packQdpx({ qde, files = [] }) {
+    const entries = /* @__PURE__ */ Object.create(null);
+    entries["project.qde"] = [encoder.encode(qde), { level: 6 }];
+    for (const f of files) {
+      const path = f.path.replace(/^\/+/, "");
+      if (path.split("/").includes("__proto__")) throw new Error(`Invalid file name in package: ${path}`);
+      if (entries[path]) throw new Error(`Duplicate file in package: ${path}`);
+      entries[path] = [toBytes(f.data, path), { level: STORE_EXT.test(path) ? 0 : 6 }];
+    }
+    return zipSync(entries, { mtime: /* @__PURE__ */ new Date() });
   }
-  function createSourceEntry(filename, originalName, type, userId, extra = {}) {
+  function repairName(name) {
+    let n = name.replace(/\\/g, "/");
+    if (/[\u0080-ÿ]/.test(n) && !/[^\u0000-ÿ]/.test(n)) {
+      try {
+        const bytes = Uint8Array.from(n, (ch) => ch.charCodeAt(0));
+        n = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+      }
+    }
+    return n;
+  }
+  var crcTable = null;
+  function crc32(bytes) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+        crcTable[n] = c >>> 0;
+      }
+    }
+    let crc2 = 4294967295;
+    for (let i2 = 0; i2 < bytes.length; i2++) crc2 = crcTable[(crc2 ^ bytes[i2]) & 255] ^ crc2 >>> 8;
+    return (crc2 ^ 4294967295) >>> 0;
+  }
+  function findEndOfCentralDirectory(data) {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let fallback = -1;
+    for (let i2 = data.length - 22; i2 >= Math.max(0, data.length - 22 - 65535); i2--) {
+      if (dv.getUint32(i2, true) !== 101010256) continue;
+      const commentLen = dv.getUint16(i2 + 20, true);
+      const count = dv.getUint16(i2 + 10, true), cdSize = dv.getUint32(i2 + 12, true), cdOffset = dv.getUint32(i2 + 16, true);
+      const cdStart = i2 - cdSize;
+      const hasDirectory = count > 0 && cdStart >= 0 && cdStart + 4 <= data.length && dv.getUint32(cdStart, true) === 33639248;
+      const zip64 = cdOffset === 4294967295 || cdSize === 4294967295 || count === 65535;
+      if (i2 + 22 + commentLen === data.length && (hasDirectory || zip64)) return i2;
+      if (fallback < 0 && (i2 + 22 + commentLen === data.length || hasDirectory)) fallback = i2;
+    }
+    return fallback;
+  }
+  function normalizeArchive(data) {
+    const eocd = findEndOfCentralDirectory(data);
+    if (eocd < 0) return data;
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const cdSize = dv.getUint32(eocd + 12, true), cdOffset = dv.getUint32(eocd + 16, true);
+    const commentLen = dv.getUint16(eocd + 20, true);
+    const isZip64 = cdOffset === 4294967295 || cdSize === 4294967295;
+    const prefix = isZip64 ? 0 : eocd - cdSize - cdOffset;
+    if (commentLen === 0 && prefix <= 0) return data;
+    const start = prefix > 0 && dv.getUint32(prefix, true) === 67324752 ? prefix : 0;
+    const copy = data.slice(start, eocd + 22);
+    new DataView(copy.buffer).setUint16(copy.length - 2, 0, true);
+    return copy;
+  }
+  function readCentralDirectory(data) {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const u162 = (o) => dv.getUint16(o, true), u32 = (o) => dv.getUint32(o, true);
+    const eocd = findEndOfCentralDirectory(data);
+    if (eocd < 0) return null;
+    let count = u162(eocd + 10), offset = u32(eocd + 16);
+    if ((offset === 4294967295 || count === 65535) && eocd >= 20 && u32(eocd - 20) === 117853008) {
+      const z64 = Number(dv.getBigUint64(eocd - 12, true));
+      if (z64 + 56 <= data.length && u32(z64) === 101075792) {
+        count = Number(dv.getBigUint64(z64 + 32, true));
+        offset = Number(dv.getBigUint64(z64 + 48, true));
+      }
+    }
+    const entries = /* @__PURE__ */ new Map();
+    let p = offset;
+    for (let n = 0; n < count && p + 46 <= data.length && u32(p) === 33639248; n++) {
+      const flags = u162(p + 8), method = u162(p + 10), crc2 = u32(p + 16);
+      const nameLen = u162(p + 28), extraLen = u162(p + 30), commentLen = u162(p + 32);
+      const nameBytes = data.subarray(p + 46, p + 46 + nameLen);
+      const name = flags & 2048 ? new TextDecoder().decode(nameBytes) : String.fromCharCode(...nameBytes);
+      entries.set(repairName(name), { crc: crc2, method, encrypted: !!(flags & 1) });
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  }
+  var basename = (p) => p.slice(p.lastIndexOf("/") + 1);
+  var isJunk = (p) => p.startsWith("__MACOSX/") || basename(p).startsWith("._") || basename(p) === ".DS_Store" || p.split("/").includes("__proto__");
+  function unpackQdpx(bytes, { includeMedia = false, limits = DEFAULT_LIMITS } = {}) {
+    const data = normalizeArchive(toBytes(bytes, "archive"));
+    const directory = readCentralDirectory(data);
+    const skipped = [];
+    let total = 0;
+    let entries;
+    try {
+      entries = unzipSync(data, {
+        filter: (f) => {
+          const name = repairName(f.name);
+          if (name.endsWith("/") || isJunk(name)) return false;
+          if (!includeMedia && MEDIA_EXT.test(name)) {
+            skipped.push(name);
+            return false;
+          }
+          const info = directory?.get(name);
+          if (info?.encrypted) throw new RangeError("This .qdpx is password-protected, so Koali can’t open it. Export it again without a password.");
+          if (info && info.method !== 0 && info.method !== 8) {
+            throw new RangeError(`This .qdpx uses a compression method Koali can’t read (method ${info.method}). Export it again with standard zip compression.`);
+          }
+          const ratioLimit = limits.maxRatio ?? DEFAULT_LIMITS.maxRatio;
+          if (f.originalSize > (limits.ratioCheckAbove ?? DEFAULT_LIMITS.ratioCheckAbove) && f.originalSize > ratioLimit * Math.max(1, f.size)) {
+            throw new RangeError(`"${name}" expands to an implausible size (${Math.round(f.originalSize / 1048576)} MB from ${Math.round(f.size / 1024)} KB), so this file wasn’t opened.`);
+          }
+          if (f.originalSize > limits.maxEntryBytes) {
+            throw new RangeError(`"${name}" is too large to open (${Math.round(f.originalSize / 1048576)} MB).`);
+          }
+          total += f.originalSize;
+          if (total > limits.maxTotalBytes) {
+            throw new RangeError(`This project is too large to open in the browser (over ${Math.round(limits.maxTotalBytes / 1048576)} MB once unpacked).`);
+          }
+          return true;
+        }
+      });
+    } catch (e) {
+      if (e instanceof RangeError) throw e;
+      throw new Error(`This file is not a readable .qdpx (zip) archive: ${e.message}`);
+    }
+    const byName = /* @__PURE__ */ new Map();
+    for (const raw of Object.keys(entries)) {
+      const name = repairName(raw);
+      const info = directory?.get(name);
+      if (info && crc32(entries[raw]) !== info.crc) {
+        throw new RangeError(`This .qdpx is damaged: “${name}” doesn’t match its checksum. Try downloading or exporting it again.`);
+      }
+      if (!byName.has(name)) byName.set(name, raw);
+    }
+    const candidates = [...byName.keys()].filter((n) => /\.qde$/i.test(n) && !isJunk(n));
+    if (!candidates.length) throw new Error("This .qdpx has no project.qde file.");
+    const depth = (n) => n.split("/").length;
+    candidates.sort((a, b) => depth(a) - depth(b) || (basename(b).toLowerCase() === "project.qde") - (basename(a).toLowerCase() === "project.qde") || a.localeCompare(b));
+    const qdeName = candidates[0];
+    const prefix = qdeName.slice(0, qdeName.lastIndexOf("/") + 1);
+    const byLower = /* @__PURE__ */ new Map();
+    const duplicates = [];
+    for (const [name, raw] of byName) {
+      if (!name.startsWith(prefix)) continue;
+      const key = name.slice(prefix.length).toLowerCase();
+      if (byLower.has(key)) duplicates.push(name);
+      else byLower.set(key, raw);
+    }
+    const findEntry = (ref) => {
+      if (!ref) return null;
+      let name = String(ref).replace(/^internal:\/\//i, "").replace(/\\/g, "/");
+      if (name.startsWith("/") || /^[a-z]:/i.test(name) || name.split("/").includes("..")) return null;
+      const tries = [name];
+      try {
+        const decoded = decodeURIComponent(name);
+        if (decoded !== name) tries.push(decoded);
+      } catch {
+      }
+      for (const t of tries) {
+        const hit = byLower.get(`sources/${t.toLowerCase()}`) || byLower.get(t.toLowerCase());
+        if (hit) return { name: hit, data: entries[hit] };
+      }
+      return null;
+    };
+    const qde = decodeText(entries[byName.get(qdeName)]);
     return {
-      id: uuid(),
-      filename,
-      originalName: originalName || filename,
-      title: originalName || filename,
-      type,
-      imported: (/* @__PURE__ */ new Date()).toISOString(),
-      importedBy: userId,
-      size: extra.size || 0,
-      pageCount: extra.pageCount || null,
-      duration: extra.duration || null,
-      speakers: extra.speakers || [],
-      attributes: extra.attributes || {}
+      qde: qde.text,
+      qdeLossy: qde.lossy,
+      skipped,
+      // media entries not extracted
+      duplicates,
+      // entries shadowed by another with the same name (ignoring case)
+      has: (ref) => !!findEntry(ref),
+      readBytes: (ref) => findEntry(ref)?.data || null,
+      /** Returns { text, lossy } or null. UTF-8 expected; UTF-16 with a BOM is accepted. */
+      readText: (ref) => {
+        const e = findEntry(ref);
+        return e ? decodeText(e.data) : null;
+      },
+      /** Koali's own extras (paths relative to the package root). */
+      readKoali: (path) => {
+        const raw = byLower.get(path.toLowerCase());
+        return raw ? decodeText(entries[raw]).text : null;
+      },
+      list: () => [...byLower.keys()]
     };
   }
-  function isTranscriptType(type) {
-    return type.startsWith("transcript-");
+  function decodeText(bytes) {
+    if (!bytes || !bytes.length) return { text: "", lossy: false };
+    let encoding = "utf-8", start = 0;
+    if (bytes[0] === 255 && bytes[1] === 254) {
+      encoding = "utf-16le";
+      start = 2;
+    } else if (bytes[0] === 254 && bytes[1] === 255) {
+      encoding = "utf-16be";
+      start = 2;
+    }
+    const body = bytes.subarray(start);
+    let text, lossy = false;
+    try {
+      text = new TextDecoder(encoding, { fatal: true }).decode(body);
+    } catch {
+      text = new TextDecoder(encoding).decode(body);
+      lossy = true;
+    }
+    return { text: text.replace(/^\uFEFF/, ""), lossy };
+  }
+
+  // app/js/refi/parse.js
+  function parseXml(xml, DP) {
+    const Parser = DP || globalThis.DOMParser;
+    if (!Parser) throw new Error("No DOMParser available");
+    const text = String(xml).replace(/^\uFEFF/, "");
+    if (/<!DOCTYPE/i.test(text.slice(0, 4096)) || /<!ENTITY/i.test(text)) {
+      throw new Error("This file contains a DOCTYPE or entity declaration, which REFI-QDA files don’t use, so it wasn’t opened.");
+    }
+    let doc;
+    try {
+      doc = new Parser().parseFromString(text, "application/xml");
+    } catch (e) {
+      throw new Error(`The file is not valid XML: ${e.message}`);
+    }
+    const root = doc && doc.documentElement;
+    if (!root || root.localName === "parsererror" || doc.getElementsByTagName("parsererror").length) {
+      const pe = doc?.getElementsByTagName("parsererror")[0];
+      const msg = (pe?.getElementsByTagName("div")[0] || pe)?.textContent || "parse error";
+      throw new Error(`The file is not valid XML: ${msg.trim().slice(0, 300)}`);
+    }
+    return root;
+  }
+  var kids = (node, name) => {
+    const out = [];
+    for (const c of node.childNodes || []) if (c.nodeType === 1 && (!name || c.localName === name)) out.push(c);
+    return out;
+  };
+  var kid = (node, name) => kids(node, name)[0] || null;
+  var attr = (node, name) => node.hasAttribute && node.hasAttribute(name) ? node.getAttribute(name) : null;
+  var missingGuidCounter = 0;
+  var guidAttr = (node, name = "guid") => {
+    const raw = attr(node, name);
+    if (raw == null || raw.trim() === "") {
+      return name === "guid" ? uuidv5(`refi-missing-guid:${node.localName}:${++missingGuidCounter}`) : null;
+    }
+    return normalizeGuid(raw);
+  };
+  var textOf = (node) => node ? node.textContent : null;
+  var intAttr = (node, name) => {
+    const v = attr(node, name);
+    if (v == null || !/^\s*[+-]?\d+\s*$/.test(v)) return null;
+    const n = parseInt(v, 10);
+    return Number.isSafeInteger(n) ? n : null;
+  };
+  var boolAttr = (node, name, fallback) => {
+    const v = (attr(node, name) ?? "").trim();
+    return v === "false" || v === "0" ? false : v === "true" || v === "1" ? true : fallback;
+  };
+  function userDates(node) {
+    return {
+      creatingUser: guidAttr(node, "creatingUser"),
+      creationDateTime: attr(node, "creationDateTime"),
+      modifyingUser: guidAttr(node, "modifyingUser"),
+      modifiedDateTime: attr(node, "modifiedDateTime")
+    };
+  }
+  var noteRefs = (node) => kids(node, "NoteRef").map((n) => guidAttr(n, "targetGUID")).filter(Boolean);
+  function parseCoding(node) {
+    return {
+      guid: guidAttr(node),
+      codeGuid: guidAttr(kid(node, "CodeRef") || node, "targetGUID"),
+      creatingUser: guidAttr(node, "creatingUser"),
+      creationDateTime: attr(node, "creationDateTime"),
+      noteGuids: noteRefs(node)
+    };
+  }
+  function parseVariableValue(node) {
+    const ref = kid(node, "VariableRef");
+    const valueNode = kids(node).find((k) => k.localName !== "VariableRef");
+    const type = valueNode ? valueNode.localName.replace(/Value$/, "") : "Text";
+    return { variableGuid: guidAttr(ref || node, "targetGUID"), type, value: textOf(valueNode) ?? "" };
+  }
+  function parseTextSource(node, report, where) {
+    const selections = [];
+    for (const s of kids(node, "PlainTextSelection")) {
+      const start = intAttr(s, "startPosition"), end = intAttr(s, "endPosition");
+      if (start == null || end == null) {
+        report.warn(`Skipped a selection in ${where} with unreadable positions.`);
+        continue;
+      }
+      selections.push({
+        guid: guidAttr(s),
+        name: attr(s, "name"),
+        description: textOf(kid(s, "Description")),
+        start,
+        end,
+        ...userDates(s),
+        codings: kids(s, "Coding").map(parseCoding),
+        noteGuids: noteRefs(s)
+      });
+    }
+    return {
+      type: "text",
+      guid: guidAttr(node),
+      name: attr(node, "name"),
+      description: textOf(kid(node, "Description")),
+      plainTextContent: kid(node, "PlainTextContent") ? textOf(kid(node, "PlainTextContent")) : null,
+      plainTextPath: attr(node, "plainTextPath"),
+      richTextPath: attr(node, "richTextPath"),
+      ...userDates(node),
+      selections,
+      codings: kids(node, "Coding").map(parseCoding),
+      noteGuids: noteRefs(node),
+      variableValues: kids(node, "VariableValue").map(parseVariableValue)
+    };
+  }
+  function parseMediaSource(node, type, report) {
+    const where = `${type} source "${attr(node, "name") || ""}"`;
+    const base = {
+      type,
+      guid: guidAttr(node),
+      name: attr(node, "name"),
+      path: attr(node, "path"),
+      currentPath: attr(node, "currentPath"),
+      description: textOf(kid(node, "Description")),
+      ...userDates(node),
+      codings: kids(node, "Coding").map(parseCoding),
+      noteGuids: noteRefs(node),
+      variableValues: kids(node, "VariableValue").map(parseVariableValue)
+    };
+    if (type === "pdf") {
+      const rep = kid(node, "Representation");
+      return {
+        ...base,
+        representation: rep ? parseTextSource(rep, report, `the text of ${where}`) : null,
+        pdfSelections: kids(node, "PDFSelection").map((s) => ({
+          guid: guidAttr(s),
+          page: intAttr(s, "page"),
+          firstX: intAttr(s, "firstX"),
+          firstY: intAttr(s, "firstY"),
+          secondX: intAttr(s, "secondX"),
+          secondY: intAttr(s, "secondY"),
+          codings: kids(s, "Coding").map(parseCoding),
+          noteGuids: noteRefs(s),
+          representation: kid(s, "Representation") ? parseTextSource(kid(s, "Representation"), report, where) : null
+        }))
+      };
+    }
+    if (type === "audio" || type === "video") {
+      return {
+        ...base,
+        mediaSelections: kids(node, type === "audio" ? "AudioSelection" : "VideoSelection").length,
+        mediaSelectionCodings: kids(node, type === "audio" ? "AudioSelection" : "VideoSelection").reduce((n, sel) => n + kids(sel, "Coding").length, 0),
+        transcripts: kids(node, "Transcript").map((t) => ({
+          guid: guidAttr(t),
+          name: attr(t, "name"),
+          plainTextPath: attr(t, "plainTextPath"),
+          richTextPath: attr(t, "richTextPath"),
+          plainTextContent: kid(t, "PlainTextContent") ? textOf(kid(t, "PlainTextContent")) : null,
+          ...userDates(t),
+          syncPoints: kids(t, "SyncPoint").map((p) => ({ guid: guidAttr(p), timeStamp: intAttr(p, "timeStamp"), position: intAttr(p, "position") })),
+          transcriptSelections: kids(t, "TranscriptSelection").map((s) => ({
+            guid: guidAttr(s),
+            name: attr(s, "name"),
+            description: textOf(kid(s, "Description")),
+            fromSyncPoint: guidAttr(s, "fromSyncPoint"),
+            toSyncPoint: guidAttr(s, "toSyncPoint"),
+            ...userDates(s),
+            codings: kids(s, "Coding").map(parseCoding),
+            noteGuids: noteRefs(s)
+          })),
+          noteGuids: noteRefs(t)
+        }))
+      };
+    }
+    return { ...base, pictureSelections: kids(node, "PictureSelection").length };
+  }
+  function codeFields(node) {
+    return {
+      guid: guidAttr(node),
+      name: attr(node, "name") || "Unnamed code",
+      isCodable: boolAttr(node, "isCodable", true),
+      color: attr(node, "color"),
+      description: textOf(kid(node, "Description")),
+      noteGuids: noteRefs(node),
+      children: []
+    };
+  }
+  function parseCodes(nodes) {
+    const roots = [];
+    const stack = [...nodes].reverse().map((node) => ({ node, parent: null }));
+    while (stack.length) {
+      const { node, parent } = stack.pop();
+      const code = codeFields(node);
+      (parent ? parent.children : roots).push(code);
+      for (const ch of kids(node, "Code").reverse()) stack.push({ node: ch, parent: code });
+    }
+    return roots;
+  }
+  function makeReport() {
+    const items = [];
+    return {
+      items,
+      info: (message) => items.push({ level: "info", message }),
+      warn: (message) => items.push({ level: "warn", message })
+    };
+  }
+  var SOURCE_TYPES = { TextSource: "text", PDFSource: "pdf", PictureSource: "picture", AudioSource: "audio", VideoSource: "video" };
+  function fromQde(xml, { DOMParser: DOMParser2 } = {}) {
+    missingGuidCounter = 0;
+    const root = parseXml(xml, DOMParser2);
+    if (root.localName !== "Project" || !/^urn:QDA-XML:project:/.test(root.namespaceURI || "")) {
+      throw new Error("This is not a REFI-QDA project file (expected a <Project> element in the urn:QDA-XML:project namespace).");
+    }
+    const report = makeReport();
+    const model = {
+      name: attr(root, "name") || "Imported project",
+      origin: attr(root, "origin"),
+      basePath: attr(root, "basePath"),
+      creatingUserGUID: guidAttr(root, "creatingUserGUID"),
+      creationDateTime: attr(root, "creationDateTime"),
+      modifyingUserGUID: guidAttr(root, "modifyingUserGUID"),
+      modifiedDateTime: attr(root, "modifiedDateTime"),
+      description: textOf(kid(root, "Description")),
+      users: [],
+      codes: [],
+      variables: [],
+      cases: [],
+      sources: [],
+      notes: [],
+      links: [],
+      sets: [],
+      projectNoteGuids: noteRefs(root),
+      graphCount: 0
+    };
+    const users = kid(root, "Users");
+    if (users) model.users = kids(users, "User").map((u) => ({ guid: guidAttr(u), name: attr(u, "name") || attr(u, "id") || "Unknown user" }));
+    const codes = kid(kid(root, "CodeBook") || root, "Codes");
+    if (codes && kid(root, "CodeBook")) model.codes = parseCodes(kids(codes, "Code"));
+    const vars = kid(root, "Variables");
+    if (vars) model.variables = kids(vars, "Variable").map((v) => ({
+      guid: guidAttr(v),
+      name: attr(v, "name") || "Variable",
+      type: attr(v, "typeOfVariable") || "Text",
+      description: textOf(kid(v, "Description"))
+    }));
+    const cases = kid(root, "Cases");
+    if (cases) model.cases = kids(cases, "Case").map((c) => ({
+      guid: guidAttr(c),
+      name: attr(c, "name") || "Case",
+      description: textOf(kid(c, "Description")),
+      codeGuids: kids(c, "CodeRef").map((r) => guidAttr(r, "targetGUID")),
+      variableValues: kids(c, "VariableValue").map(parseVariableValue),
+      sourceGuids: kids(c, "SourceRef").map((r) => guidAttr(r, "targetGUID")),
+      selectionGuids: kids(c, "SelectionRef").map((r) => guidAttr(r, "targetGUID"))
+    }));
+    const sources = kid(root, "Sources");
+    if (sources) {
+      for (const s of kids(sources)) {
+        const type = SOURCE_TYPES[s.localName];
+        if (!type) {
+          report.warn(`Skipped an unknown source element <${s.localName}>.`);
+          continue;
+        }
+        model.sources.push(type === "text" ? parseTextSource(s, report, `"${attr(s, "name") || ""}"`) : parseMediaSource(s, type, report));
+      }
+    }
+    const notes = kid(root, "Notes");
+    if (notes) model.notes = kids(notes, "Note").map((n) => parseTextSource(n, report, "a note"));
+    const links = kid(root, "Links");
+    if (links) model.links = kids(links, "Link").map((l) => ({
+      guid: guidAttr(l),
+      name: attr(l, "name"),
+      direction: attr(l, "direction"),
+      color: attr(l, "color"),
+      originGUID: guidAttr(l, "originGUID"),
+      targetGUID: guidAttr(l, "targetGUID"),
+      noteGuids: noteRefs(l)
+    }));
+    const sets = kid(root, "Sets");
+    if (sets) model.sets = kids(sets, "Set").map(parseSet);
+    const graphs = kid(root, "Graphs");
+    if (graphs) model.graphCount = kids(graphs, "Graph").length;
+    return { model, report: report.items };
+  }
+  function parseSet(s) {
+    const member = (m) => {
+      const raw = [attr(m, "targetGUID"), attr(m, "guid")].find((v) => v != null && v.trim() !== "");
+      return raw ? normalizeGuid(raw) : null;
+    };
+    return {
+      guid: guidAttr(s),
+      name: attr(s, "name") || "Set",
+      description: textOf(kid(s, "Description")),
+      memberCodes: kids(s, "MemberCode").map(member).filter(Boolean),
+      memberSources: kids(s, "MemberSource").map(member).filter(Boolean),
+      memberNotes: kids(s, "MemberNote").map(member).filter(Boolean)
+    };
+  }
+  function fromQdc(xml, { DOMParser: DOMParser2 } = {}) {
+    missingGuidCounter = 0;
+    const root = parseXml(xml, DOMParser2);
+    if (root.localName !== "CodeBook" || !/^urn:QDA-XML:(codebook|project):/.test(root.namespaceURI || "")) {
+      throw new Error("This is not a REFI-QDA codebook file (expected a <CodeBook> element in the urn:QDA-XML:codebook namespace).");
+    }
+    const report = makeReport();
+    const codes = kid(root, "Codes");
+    const sets = kid(root, "Sets");
+    return {
+      model: {
+        origin: attr(root, "origin"),
+        codes: codes ? parseCodes(kids(codes, "Code")) : [],
+        sets: sets ? kids(sets, "Set").map(parseSet) : []
+      },
+      report: report.items
+    };
+  }
+
+  // app/js/text/positions.js
+  var END_EXCLUSIVE = true;
+  function hasAstral(text) {
+    return /[\uD800-\uDBFF]/.test(text);
+  }
+  function positionMapper(text) {
+    if (!hasAstral(text)) {
+      return {
+        toCodePoint: (u) => clamp(u, 0, text.length),
+        toUtf16: (cp2) => clamp(cp2, 0, text.length),
+        codePointLength: text.length
+      };
+    }
+    const cpAtUnit = new Uint32Array(text.length + 1);
+    const unitAtCp = [];
+    let cp = 0;
+    for (let i2 = 0; i2 < text.length; i2++) {
+      cpAtUnit[i2] = cp;
+      const code = text.charCodeAt(i2);
+      const isHighSurrogate = code >= 55296 && code <= 56319;
+      const next = text.charCodeAt(i2 + 1);
+      const isPair = isHighSurrogate && next >= 56320 && next <= 57343;
+      unitAtCp.push(i2);
+      if (isPair) {
+        cpAtUnit[i2 + 1] = cp;
+        i2++;
+      }
+      cp++;
+    }
+    cpAtUnit[text.length] = cp;
+    unitAtCp.push(text.length);
+    return {
+      toCodePoint: (u) => cpAtUnit[clamp(u, 0, text.length)],
+      toUtf16: (c) => unitAtCp[clamp(c, 0, cp)],
+      codePointLength: cp
+    };
+  }
+  function toRefiRange(mapper, start, end) {
+    const a = mapper.toCodePoint(start), b = mapper.toCodePoint(end);
+    const s = Math.min(a, b), e = Math.max(a, b);
+    return { startPosition: s, endPosition: END_EXCLUSIVE ? e : Math.max(s, e - 1) };
+  }
+  function clamp(n, lo, hi) {
+    n = Number(n);
+    if (Number.isNaN(n)) return lo;
+    n = Math.trunc(n);
+    return n < lo ? lo : n > hi ? hi : n;
+  }
+
+  // app/js/text/canonical.js
+  var TEXT_VERSION = 1;
+  var ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  function replaceIllegalChars(text) {
+    return String(text ?? "").replace(ILLEGAL, "�").replace(/^\uFEFF/, "⁠");
+  }
+  function normalizeNewlines(text) {
+    text = String(text ?? "");
+    if (!text.includes("\r")) return { text, mapOffset: (o) => o };
+    const removedBefore = [];
+    let out = "";
+    for (let i2 = 0; i2 < text.length; i2++) {
+      const ch = text[i2];
+      if (ch === "\r") {
+        if (text[i2 + 1] === "\n") {
+          removedBefore.push(i2);
+          continue;
+        }
+        out += "\n";
+      } else {
+        out += ch;
+      }
+    }
+    const mapOffset = (o) => o - countLessThan(removedBefore, o);
+    return { text: out, mapOffset };
+  }
+  function countLessThan(sorted, value) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (sorted[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function sanitizeText(text) {
+    const nl = normalizeNewlines(text);
+    return { text: replaceIllegalChars(nl.text), mapOffset: nl.mapOffset };
+  }
+  function buildPlain(rawText) {
+    const { text, mapOffset } = sanitizeText(rawText);
+    return { text, render: { v: 1, kind: "plain", textVersion: TEXT_VERSION }, mapOffset };
+  }
+  function formatCueTime(t) {
+    const ms = typeof t === "number" ? t : parseTimestampMs(t);
+    if (ms == null) return "00:00:00";
+    const total = Math.floor(ms / 1e3);
+    const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  function parseTimestampMs(ts) {
+    if (typeof ts !== "string") return null;
+    const m = ts.trim().replace(",", ".").match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
+    if (!m) return null;
+    const [, h = "0", mi, s, frac = "0"] = m;
+    return ((+h * 60 + +mi) * 60 + +s) * 1e3 + +frac.padEnd(3, "0");
+  }
+  var TRANSCRIPT_LINE = /^\[\d{2,}:\d{2}:\d{2}\] /;
+  var SPEAKER_LABEL = /^([^:\n]{1,200}): /;
+  var NO_SPEAKER_MARK = "– ";
+  function buildTranscript(cues) {
+    const lines = [];
+    const renderCues = [];
+    let pos = 0;
+    for (const cue of cues || []) {
+      const time = `[${formatCueTime(cue.startTime)}] `;
+      const speakerName = cue.speaker ? replaceIllegalChars(String(cue.speaker).replace(/[\r\n]/g, " ").replace(/:/g, "∶")) : "";
+      const body = replaceIllegalChars(String(cue.text ?? "").replace(/[\r\n]/g, " "));
+      const speaker = speakerName ? `${speakerName}: ` : SPEAKER_LABEL.test(body) ? NO_SPEAKER_MARK : "";
+      const line = time + speaker + body;
+      if (lines.length) pos += 1;
+      renderCues.push({
+        start: pos,
+        // line start
+        speakerStart: pos + time.length,
+        // == textStart when no speaker
+        textStart: pos + time.length + speaker.length,
+        end: pos + line.length,
+        // line end (exclusive, before "\n")
+        startMs: parseTimestampMs(cue.startTime),
+        endMs: parseTimestampMs(cue.endTime),
+        speaker: speakerName || null
+      });
+      lines.push(line);
+      pos += line.length;
+    }
+    return {
+      text: lines.join("\n"),
+      render: { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues: renderCues }
+    };
+  }
+  function detectTranscript(text) {
+    const lines = text.split("\n");
+    if (lines.filter(Boolean).length < 2) return null;
+    const cues = [];
+    let pos = 0;
+    for (const line of lines) {
+      if (line && !TRANSCRIPT_LINE.test(line)) return null;
+      if (line) {
+        const timeLen = line.indexOf("] ") + 2;
+        const rest = line.slice(timeLen);
+        const unattributed = rest.startsWith(NO_SPEAKER_MARK);
+        const sp = unattributed ? null : rest.match(SPEAKER_LABEL);
+        const labelLen = unattributed ? NO_SPEAKER_MARK.length : sp ? sp[0].length : 0;
+        cues.push({
+          start: pos,
+          speakerStart: pos + timeLen,
+          textStart: pos + timeLen + labelLen,
+          end: pos + line.length,
+          startMs: parseTimestampMs(line.slice(1, timeLen - 2)),
+          endMs: null,
+          speaker: sp ? sp[1] : null
+        });
+      }
+      pos += line.length + 1;
+    }
+    return { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues };
+  }
+  function buildPdf(pages) {
+    const parts = [];
+    const renderPages2 = [];
+    let pos = 0;
+    for (const page of pages || []) {
+      const body = replaceIllegalChars(String(page.text ?? "").replace(/\r\n?/g, "\n"));
+      if (parts.length) pos += 2;
+      renderPages2.push({ pageNum: page.pageNum, start: pos, end: pos + body.length });
+      parts.push(body);
+      pos += body.length;
+    }
+    return {
+      text: parts.join("\n\n"),
+      render: { v: 1, kind: "pdf", textVersion: TEXT_VERSION, pages: renderPages2 }
+    };
+  }
+  var BLOCK_CLOSE = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "blockquote", "div", "pre", "dt", "dd", "caption"]);
+  var BLOCK_OPEN = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "blockquote", "div", "pre", "dl", "dt", "dd"]);
+  var browserText = (s) => s.replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
+  var escapeAttrValue = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  function safeTag(t) {
+    if (t.closing) return `</${t.name}>`;
+    const attrs = {};
+    for (const m of t.raw.matchAll(/\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+      attrs[m[1].toLowerCase()] = decodeEntities(m[3] ?? m[4] ?? m[5] ?? "");
+    }
+    let out = `<${t.name}`;
+    if (t.name === "img") {
+      if (/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(attrs.src || "")) out += ` src="${escapeAttrValue(attrs.src)}"`;
+      if (attrs.alt) out += ` alt="${escapeAttrValue(attrs.alt)}"`;
+    } else if (t.name === "td" || t.name === "th") {
+      for (const k of ["colspan", "rowspan"]) if (/^\d{1,3}$/.test(attrs[k] || "")) out += ` ${k}="${attrs[k]}"`;
+    }
+    return out + (/\/\s*>$/.test(t.raw) ? " />" : ">");
+  }
+  var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  function decodeEntities(s) {
+    return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {
+      if (e[0] === "#") {
+        const cp = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return m;
+        }
+      }
+      return NAMED_ENTITIES[e] ?? m;
+    });
+  }
+  function escapeText(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function tokenizeHtml(html) {
+    const tokens = [];
+    const re = /<!--[\s\S]*?-->|<\/?[a-zA-Z](?:[^>"']|"[^"]*"|'[^']*')*>/g;
+    let last = 0, m;
+    while (m = re.exec(html)) {
+      if (m.index > last) tokens.push({ type: "text", raw: html.slice(last, m.index) });
+      const raw = m[0];
+      if (raw.startsWith("<!--")) tokens.push({ type: "comment", raw });
+      else {
+        const tm = raw.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/);
+        tokens.push({ type: "tag", raw, closing: tm[1] === "/", name: tm[2].toLowerCase() });
+      }
+      last = re.lastIndex;
+    }
+    if (last < html.length) tokens.push({ type: "text", raw: html.slice(last) });
+    return tokens;
+  }
+  var NEUTRALISE = /* @__PURE__ */ new Set(["script", "style", "iframe", "object", "embed", "frame", "frameset", "form", "input", "button", "textarea", "select", "link", "meta", "base", "svg", "math"]);
+  function sanitizeHtmlForDisplay(rawHtml) {
+    let out = "";
+    for (const t of tokenizeHtml(String(rawHtml ?? ""))) {
+      if (t.type === "text") out += t.raw.replace(/</g, "&lt;");
+      else if (t.type === "comment") continue;
+      else if (NEUTRALISE.has(t.name)) out += t.closing ? "</span>" : "<span hidden>";
+      else out += safeTag(t);
+    }
+    return out;
+  }
+  var DROPS_LEADING_NEWLINE = /* @__PURE__ */ new Set(["pre", "listing", "textarea"]);
+  function* textTokens(tokens) {
+    let dropNewline = false;
+    for (const t of tokens) {
+      if (t.type === "text") {
+        let raw = t.raw;
+        if (dropNewline) raw = raw.replace(/^(\r\n|\r|\n)/, "");
+        dropNewline = false;
+        yield { token: t, raw };
+      } else {
+        dropNewline = t.type === "tag" && !t.closing && DROPS_LEADING_NEWLINE.has(t.name);
+        yield { token: t, raw: null };
+      }
+    }
+  }
+  function htmlTextContent(html) {
+    let text = "";
+    for (const { token, raw } of textTokens(tokenizeHtml(String(html ?? "")))) if (token.type === "text") text += browserText(decodeEntities(raw));
+    return text;
+  }
+  function buildDocx(rawHtml) {
+    let html = "";
+    let text = "";
+    let origPos = 0;
+    const insertions = [];
+    const insertNewline = () => {
+      html += "\n";
+      text += "\n";
+      insertions.push(origPos);
+    };
+    let skipping = null;
+    for (const { token: t, raw: textRaw } of textTokens(tokenizeHtml(String(rawHtml ?? "")))) {
+      if (skipping) {
+        if (t.type === "tag" && t.closing && t.name === skipping) skipping = null;
+        else if (t.type === "text") origPos += browserText(decodeEntities(textRaw)).length;
+        continue;
+      }
+      if (t.type === "tag" && !t.closing && (t.name === "script" || t.name === "style")) {
+        skipping = t.name;
+        continue;
+      }
+      if (t.type === "text") {
+        const decoded = browserText(decodeEntities(textRaw));
+        origPos += decoded.length;
+        const clean = replaceIllegalChars(decoded);
+        html += escapeText(clean);
+        text += clean;
+      } else if (t.type === "comment") {
+        continue;
+      } else if (t.closing && BLOCK_CLOSE.has(t.name)) {
+        if (text && !text.endsWith("\n")) insertNewline();
+        html += safeTag(t);
+      } else if (!t.closing && t.name === "br") {
+        html += safeTag(t);
+        insertNewline();
+      } else {
+        if (!t.closing && BLOCK_OPEN.has(t.name) && text && !text.endsWith("\n")) insertNewline();
+        html += safeTag(t);
+      }
+    }
+    return {
+      text,
+      render: { v: 1, kind: "html", textVersion: TEXT_VERSION, html },
+      insertions
+    };
+  }
+
+  // app/js/models/codebook.js
+  var DEFAULT_COLORS = [
+    "#E63946",
+    "#457B9D",
+    "#2A9D8F",
+    "#E9C46A",
+    "#F4A261",
+    "#264653",
+    "#6A4C93",
+    "#1982C4",
+    "#8AC926",
+    "#FF595E",
+    "#FFCA3A",
+    "#6A0572",
+    "#AB83A1",
+    "#F15BB5",
+    "#00BBF9",
+    "#00F5D4",
+    "#9B5DE5",
+    "#FEE440",
+    "#F72585",
+    "#4CC9F0"
+  ];
+  var colorIndex = 0;
+  function nextColor() {
+    const color2 = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
+    colorIndex++;
+    return color2;
+  }
+  function createCode(name, description, color2, parentId, userId) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    return {
+      id: uuid(),
+      name: name || "New Code",
+      description: description || "",
+      color: color2 || nextColor(),
+      parentId: parentId || null,
+      created: now,
+      createdBy: userId,
+      modified: now,
+      modifiedBy: userId,
+      children: [],
+      deleted: false
+    };
+  }
+  function addCodeToList(codes, newCode) {
+    const updated = [...codes, newCode];
+    if (newCode.parentId) {
+      const parent = updated.find((c) => c.id === newCode.parentId);
+      if (parent && !parent.children.includes(newCode.id)) {
+        parent.children = [...parent.children, newCode.id];
+      }
+    }
+    return updated;
+  }
+  function updateCode(codes, codeId, changes, userId) {
+    return codes.map((c) => {
+      if (c.id === codeId) {
+        return { ...c, ...changes, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
+      }
+      return c;
+    });
+  }
+  function deleteCode(codes, codeId) {
+    let updated = codes.map((c) => {
+      if (c.id === codeId) return { ...c, deleted: true };
+      if (c.children.includes(codeId)) {
+        return { ...c, children: c.children.filter((id) => id !== codeId) };
+      }
+      return c;
+    });
+    const toDelete = [codeId];
+    let found = true;
+    while (found) {
+      found = false;
+      for (const c of updated) {
+        if (!c.deleted && toDelete.includes(c.parentId)) {
+          toDelete.push(c.id);
+          found = true;
+        }
+      }
+    }
+    return updated.map((c) => toDelete.includes(c.id) ? { ...c, deleted: true } : c);
+  }
+  function isSelfOrDescendant(codes, ancestorId, id) {
+    const byId = new Map(codes.map((c) => [c.id, c]));
+    const seen = /* @__PURE__ */ new Set();
+    for (let cur = id; cur != null && !seen.has(cur); cur = byId.get(cur)?.parentId) {
+      if (cur === ancestorId) return true;
+      seen.add(cur);
+    }
+    return false;
+  }
+  function withChildrenFromParents(codes) {
+    const kids2 = /* @__PURE__ */ new Map();
+    for (const c of codes) if (!c.deleted && c.parentId != null) {
+      if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
+      kids2.get(c.parentId).push(c.id);
+    }
+    return codes.map((c) => {
+      const next = kids2.get(c.id) || [];
+      const prev = c.children || [];
+      return prev.length === next.length && prev.every((id, i2) => id === next[i2]) ? c : { ...c, children: next };
+    });
+  }
+  function moveCode(codes, codeId, newParentId) {
+    if (newParentId != null && isSelfOrDescendant(codes, codeId, newParentId)) return codes;
+    return withChildrenFromParents(codes.map((c) => c.id === codeId ? { ...c, parentId: newParentId || null } : c));
+  }
+  function mergeCodes(codes, sourceCodeId, targetCodeId) {
+    const source = codes.find((c) => c.id === sourceCodeId);
+    const sourceParent = source ? source.parentId ?? null : null;
+    const updated = codes.map((c) => {
+      if (c.id === sourceCodeId) return { ...c, deleted: true };
+      if (c.parentId === sourceCodeId) {
+        const onPathToTarget = isSelfOrDescendant(codes, c.id, targetCodeId);
+        return { ...c, parentId: onPathToTarget ? sourceParent : targetCodeId };
+      }
+      return c;
+    });
+    return { codes: withChildrenFromParents(updated), remapping: { [sourceCodeId]: targetCodeId } };
+  }
+  function codesToTree(codes) {
+    const active = codes.filter((c) => !c.deleted);
+    const byId = new Map(active.map((c) => [c.id, c]));
+    const inLoop = (c) => {
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = byId.get(c.parentId); cur; cur = byId.get(cur.parentId)) {
+        if (cur.id === c.id) return true;
+        if (seen.has(cur.id)) return false;
+        seen.add(cur.id);
+      }
+      return false;
+    };
+    const effectiveParent = (c) => c.parentId != null && byId.has(c.parentId) && !inLoop(c) ? c.parentId : null;
+    const childrenOf = /* @__PURE__ */ new Map();
+    for (const c of active) {
+      const p = effectiveParent(c);
+      if (!childrenOf.has(p)) childrenOf.set(p, []);
+      childrenOf.get(p).push(c);
+    }
+    function buildNode(code) {
+      return { ...code, childNodes: (childrenOf.get(code.id) || []).map(buildNode) };
+    }
+    return (childrenOf.get(null) || []).map(buildNode);
+  }
+  function codesToCSV(codes, segmentCounts = {}) {
+    const header = "Code ID,Code Name,Parent,Description,Color,Created,Created By,Segment Count";
+    const rows = codes.filter((c) => !c.deleted).map((c) => {
+      const parent = c.parentId ? codes.find((p) => p.id === c.parentId)?.name || "" : "";
+      const count = segmentCounts[c.id] || 0;
+      return [c.id, csvEscape(c.name), csvEscape(parent), csvEscape(c.description), c.color, c.created, c.createdBy, count].join(",");
+    });
+    return [header, ...rows].join("\n");
+  }
+  function csvEscape(str2) {
+    if (!str2) return "";
+    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
+      return '"' + str2.replace(/"/g, '""') + '"';
+    }
+    return str2;
+  }
+
+  // app/js/models/theme.js
+  var THEME_COLORS = [
+    "#8B5CF6",
+    "#EC4899",
+    "#14B8A6",
+    "#F59E0B",
+    "#6366F1",
+    "#EF4444",
+    "#10B981",
+    "#3B82F6",
+    "#F97316",
+    "#84CC16"
+  ];
+  var themeColorIndex = 0;
+  function nextThemeColor() {
+    const color2 = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
+    themeColorIndex++;
+    return color2;
+  }
+  function createTheme(name, description, color2, codeIds, userId) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    return {
+      id: uuid(),
+      name: name || "New Theme",
+      description: description || "",
+      color: color2 || nextThemeColor(),
+      codeIds: codeIds || [],
+      created: now,
+      createdBy: userId,
+      modified: now,
+      modifiedBy: userId,
+      noteId: null,
+      deleted: false
+    };
+  }
+  function updateTheme(themes, themeId, changes, userId) {
+    return themes.map((t) => {
+      if (t.id === themeId) {
+        return { ...t, ...changes, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
+      }
+      return t;
+    });
+  }
+  function deleteTheme(themes, themeId) {
+    return themes.map((t) => t.id === themeId ? { ...t, deleted: true } : t);
+  }
+  function addCodesToTheme(themes, themeId, codeIds, userId) {
+    return themes.map((t) => {
+      if (t.id === themeId) {
+        const merged = [.../* @__PURE__ */ new Set([...t.codeIds, ...codeIds])];
+        return { ...t, codeIds: merged, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
+      }
+      return t;
+    });
+  }
+  function removeCodesFromTheme(themes, themeId, codeIds, userId) {
+    return themes.map((t) => {
+      if (t.id === themeId) {
+        return {
+          ...t,
+          codeIds: t.codeIds.filter((id) => !codeIds.includes(id)),
+          modified: (/* @__PURE__ */ new Date()).toISOString(),
+          modifiedBy: userId
+        };
+      }
+      return t;
+    });
+  }
+  function getThemeSegments(theme, codings, codes) {
+    const codeIdSet = new Set(theme.codeIds);
+    const segments = [];
+    for (const [sourceId, coding] of Object.entries(codings)) {
+      for (const seg of coding.segments || []) {
+        if (codeIdSet.has(seg.codeId)) {
+          segments.push({ ...seg, sourceId });
+        }
+      }
+    }
+    return segments;
+  }
+  function getThemesForCode(themes, codeId) {
+    return themes.filter((t) => !t.deleted && t.codeIds.includes(codeId));
+  }
+
+  // app/js/refi/koali-mapping.js
+  var EXTRAS_PATH = "koali/extras.json";
+  var renderPath = (sourceGuid) => `koali/render/${sourceGuid}.json`;
+  var arr = (v) => Array.isArray(v) ? v : [];
+  var MAX_CODE_DEPTH = 100;
+  var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote = (s) => `“${s}”`;
+  function guidRegistry() {
+    const taken = /* @__PURE__ */ new Set();
+    let clashes = 0;
+    return {
+      claim(preferred, seed) {
+        let g = normalizeGuid(preferred) || uuidv5(`generated:${seed}`);
+        if (taken.has(g)) {
+          clashes++;
+          g = uuidv5(`dedup:${seed}:${g}`);
+        }
+        while (taken.has(g)) g = uuidv5(`dedup:${g}`);
+        taken.add(g);
+        return g;
+      },
+      get clashes() {
+        return clashes;
+      }
+    };
+  }
+  function dedupeById(items, prefer = () => false) {
+    const byId = /* @__PURE__ */ new Map();
+    let dropped = 0;
+    for (const item of arr(items)) {
+      if (!item || item.id == null) {
+        dropped++;
+        continue;
+      }
+      const existing = byId.get(item.id);
+      if (!existing) byId.set(item.id, item);
+      else {
+        dropped++;
+        if (!prefer(existing) && prefer(item)) byId.set(item.id, item);
+      }
+    }
+    return [[...byId.values()], dropped];
+  }
+  function koaliToRefi(input, opts = {}) {
+    const { origin = "Koali", pdfAsText = true, includeDocx = true, crlf = false } = opts;
+    const htmlToText = opts.htmlToText || ((h) => String(h ?? "").replace(/<[^>]*>/g, ""));
+    const report = [];
+    const warn = (message) => report.push({ level: "warn", message });
+    const info = (message) => report.push({ level: "info", message });
+    const projectId = input.project?.projectId || "koali-project";
+    const files = [];
+    const guids = guidRegistry();
+    const users = /* @__PURE__ */ new Map();
+    for (const u of arr(input.users)) {
+      const g = normalizeGuid(u?.id);
+      if (g && !users.has(g)) users.set(g, { guid: guids.claim(g, `user:${u.id}`), name: u.name || "Coder" });
+    }
+    const userRef = (id) => {
+      const g = normalizeGuid(id);
+      if (!g) return void 0;
+      if (!users.has(g)) users.set(g, { guid: guids.claim(g, `user:${id}`), name: `Coder ${g.slice(0, 4)}` });
+      return users.get(g).guid;
+    };
+    const isLiveFlag = (c) => !c.deleted && !c.mergedInto;
+    const [codesIn, dupCodes] = dedupeById(input.codes, isLiveFlag);
+    const codeById = new Map(codesIn.map((c) => [c.id, c]));
+    const liveCache = /* @__PURE__ */ new Map();
+    function isLive(c) {
+      if (liveCache.has(c)) return liveCache.get(c);
+      const chain = [];
+      const seen = /* @__PURE__ */ new Set();
+      let cur = c, live = true;
+      while (cur && !seen.has(cur)) {
+        if (liveCache.has(cur)) {
+          live = liveCache.get(cur);
+          break;
+        }
+        seen.add(cur);
+        chain.push(cur);
+        if (!isLiveFlag(cur)) {
+          live = false;
+          break;
+        }
+        cur = cur.parentId != null ? codeById.get(cur.parentId) : null;
+      }
+      for (const x2 of chain) liveCache.set(x2, live);
+      return live;
+    }
+    const resolveCode = (id) => {
+      const seen = /* @__PURE__ */ new Set();
+      let c = codeById.get(id);
+      while (c && c.mergedInto && !seen.has(c)) {
+        seen.add(c);
+        c = codeById.get(c.mergedInto);
+      }
+      return c && isLive(c) ? c : null;
+    };
+    const liveCodes = codesIn.filter(isLive);
+    const liveIds = new Set(liveCodes.map((c) => c.id));
+    const codeGuid = new Map(liveCodes.map((c) => [c.id, guids.claim(c.id, `code:${c.id}`)]));
+    const [notesIn] = dedupeById(input.notes, (n) => !n.deleted);
+    const liveNotes = notesIn.filter((n) => !n.deleted);
+    const noteGuid = new Map(liveNotes.map((n) => [n.id, guids.claim(n.id, `note:${n.id}`)]));
+    const notesByTarget = /* @__PURE__ */ new Map();
+    for (const n of liveNotes) {
+      const t = n.linkedTo;
+      if (!t || t.id == null) continue;
+      const key = `${t.type}:${t.id}`;
+      if (!notesByTarget.has(key)) notesByTarget.set(key, []);
+      notesByTarget.get(key).push(noteGuid.get(n.id));
+    }
+    const notesFor = (type, id) => notesByTarget.get(`${type}:${id}`) || [];
+    const childrenOf = /* @__PURE__ */ new Map();
+    for (const c of liveCodes) {
+      const parent = c.parentId != null && liveIds.has(c.parentId) && !createsCycle(c, codeById) ? c.parentId : null;
+      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+      childrenOf.get(parent).push(c);
+    }
+    const codeNode = (c) => ({
+      guid: codeGuid.get(c.id),
+      name: c.name || "Unnamed code",
+      isCodable: true,
+      color: safeColor(c.color, null) || void 0,
+      description: c.description || void 0,
+      noteGuids: notesFor("code", c.id),
+      children: []
+    });
+    const codes = [];
+    let flattened = 0;
+    const stack = [...childrenOf.get(null) || []].reverse().map((c) => ({ c, parent: null, depth: 1 }));
+    while (stack.length) {
+      const { c, parent, depth } = stack.pop();
+      const node = codeNode(c);
+      (parent ? parent.children : codes).push(node);
+      const kids2 = [...childrenOf.get(c.id) || []].reverse();
+      for (const k of kids2) {
+        if (depth >= MAX_CODE_DEPTH) {
+          flattened++;
+          stack.push({ c: k, parent, depth });
+        } else stack.push({ c: k, parent: node, depth: depth + 1 });
+      }
+    }
+    if (flattened) warn(`${plural(flattened, "code was", "codes were")} nested more than ${MAX_CODE_DEPTH} levels deep, so ${flattened === 1 ? "it was" : "they were"} placed at level ${MAX_CODE_DEPTH} in the export.`);
+    const variables = /* @__PURE__ */ new Map();
+    const variableFor = (name) => {
+      if (!variables.has(name)) variables.set(name, { guid: guids.claim(uuidv5(`variable:${projectId}:${name}`), `variable:${name}`), name, type: "Text" });
+      return variables.get(name).guid;
+    };
+    const attrValue = (v) => v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    const sources = [];
+    const extrasSources = {};
+    const sourceGuid = /* @__PURE__ */ new Map();
+    const exportedSegmentIds = /* @__PURE__ */ new Set();
+    const deletedCodeSegmentIds = /* @__PURE__ */ new Set();
+    const unplacedSegmentIds = /* @__PURE__ */ new Set();
+    const seenSegmentIds = /* @__PURE__ */ new Set();
+    const allSegmentIds = /* @__PURE__ */ new Set();
+    let duplicateSegments = 0;
+    const [sourcesIn, dupSources] = dedupeById(input.sources, (s) => !s.deleted);
+    for (const src of sourcesIn) {
+      if (src.deleted) continue;
+      const segs = arr(input.codings?.[src.id]?.segments);
+      for (const seg of segs) if (seg && seg.id != null) allSegmentIds.add(seg.id);
+      if (typeof src.text !== "string") {
+        for (const seg of segs) if (seg && !seg.deleted && seg.id != null && !resolveCode(seg.codeId)) deletedCodeSegmentIds.add(seg.id);
+        if (!src.textMissingReported) warn(`${quote(src.title)} wasn’t exported because Koali couldn’t read its text.`);
+        continue;
+      }
+      const guid = guids.claim(src.id, `source:${src.id}`);
+      sourceGuid.set(src.id, guid);
+      const text = src.text.replace(/^\uFEFF/, "⁠");
+      const mapper = positionMapper(text);
+      const selections = /* @__PURE__ */ new Map();
+      let badPositions = 0;
+      for (const seg of segs) {
+        if (!seg || seg.deleted) continue;
+        if (seg.id == null || seenSegmentIds.has(seg.id)) {
+          duplicateSegments++;
+          continue;
+        }
+        seenSegmentIds.add(seg.id);
+        const code = resolveCode(seg.codeId);
+        if (!code) {
+          deletedCodeSegmentIds.add(seg.id);
+          continue;
+        }
+        if (seg.unplaced) {
+          unplacedSegmentIds.add(seg.id);
+          continue;
+        }
+        const s = seg.start?.offset, e = seg.end?.offset;
+        if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > text.length || s >= e) {
+          badPositions++;
+          continue;
+        }
+        const key = String(seg.selectionId ?? `segment:${seg.id}`);
+        let sel = selections.get(key);
+        if (sel && (sel.uStart !== s || sel.uEnd !== e)) sel = selections.get(`segment:${seg.id}`);
+        if (!sel) {
+          const selKey = selections.has(key) ? `segment:${seg.id}` : key;
+          const r = toRefiRange(mapper, s, e);
+          sel = {
+            guid: guids.claim(seg.selectionId ?? uuidv5(`selection:${seg.id}`), `selection:${seg.id}`),
+            uStart: s,
+            uEnd: e,
+            start: r.startPosition,
+            end: r.endPosition,
+            creatingUser: userRef(seg.createdBy),
+            creationDateTime: seg.created,
+            codings: [],
+            noteGuids: []
+          };
+          selections.set(selKey, sel);
+        }
+        sel.codings.push({ guid: guids.claim(seg.id, `coding:${seg.id}`), codeGuid: codeGuid.get(code.id), creatingUser: userRef(seg.createdBy), creationDateTime: seg.created });
+        for (const ng of notesFor("segment", seg.id)) if (!sel.noteGuids.includes(ng)) sel.noteGuids.push(ng);
+        exportedSegmentIds.add(seg.id);
+      }
+      if (badPositions) warn(`${plural(badPositions, "coded segment", "coded segments")} in ${quote(src.title)} couldn’t be exported because ${badPositions === 1 ? "its position in the document isn’t valid" : "their positions in the document aren’t valid"}.`);
+      const selectionList = [...selections.values()].sort((a, b) => a.uStart - b.uStart || a.uEnd - b.uEnd).map(({ uStart, uEnd, ...rest }) => rest);
+      const attrs = /* @__PURE__ */ new Map();
+      for (const [k, v] of Object.entries(src.attributes && typeof src.attributes === "object" ? src.attributes : {})) {
+        const name = String(k).trim();
+        if (name) attrs.set(name, attrValue(v));
+      }
+      const variableValues = [...attrs].map(([k, v]) => ({ variableGuid: variableFor(k), type: "Text", value: v }));
+      const common = {
+        name: src.title || src.originalName || "Untitled source",
+        description: src.description || void 0,
+        creatingUser: userRef(src.importedBy),
+        creationDateTime: src.imported,
+        modifyingUser: userRef(src.modifiedBy),
+        modifiedDateTime: src.modified,
+        noteGuids: notesFor("source", src.id),
+        variableValues
+      };
+      const txtData = crlf ? text.replace(/\n/g, "\r\n") : text;
+      if (src.type === "pdf" && !pdfAsText && src.originalBytes) {
+        const repGuid = guids.claim(uuidv5(`representation:${src.id}`), `representation:${src.id}`);
+        const pdfGuid = uuidv5(`pdf:${src.id}`);
+        files.push({ path: `sources/${pdfGuid}.pdf`, data: src.originalBytes });
+        files.push({ path: `sources/${repGuid}.txt`, data: txtData });
+        sources.push({
+          type: "pdf",
+          guid,
+          ...common,
+          path: `internal://${pdfGuid}.pdf`,
+          representation: { type: "text", guid: repGuid, plainTextPath: `internal://${repGuid}.txt`, textLength: mapper.codePointLength, selections: selectionList }
+        });
+      } else {
+        if (src.type === "pdf" && !pdfAsText) info(`${quote(src.title)} was exported as text because its PDF file isn’t available.`);
+        const textSource = { type: "text", guid, ...common, plainTextPath: `internal://${guid}.txt`, textLength: mapper.codePointLength, selections: selectionList };
+        if (src.type === "docx" && includeDocx && src.originalBytes) {
+          const docxGuid = uuidv5(`richtext:${src.id}`);
+          files.push({ path: `sources/${docxGuid}.docx`, data: src.originalBytes });
+          textSource.richTextPath = `internal://${docxGuid}.docx`;
+        }
+        files.push({ path: `sources/${guid}.txt`, data: txtData });
+        sources.push(textSource);
+      }
+      if (src.render) files.push({ path: renderPath(guid), data: JSON.stringify(src.render) });
+      extrasSources[guid] = { type: src.type, speakers: arr(src.speakers), originalName: src.originalName || null };
+    }
+    if (deletedCodeSegmentIds.size) {
+      const n = deletedCodeSegmentIds.size;
+      info(`${plural(n, "coded segment uses a code", "coded segments use codes")} you’ve deleted, so ${n === 1 ? "it wasn’t" : "they weren’t"} exported.`);
+    }
+    const exportedSourceIds = new Set(sourceGuid.keys());
+    const notes = liveNotes.map((n) => ({
+      guid: noteGuid.get(n.id),
+      name: n.title || "Untitled note",
+      plainTextContent: htmlToText(n.content || ""),
+      creatingUser: userRef(n.createdBy),
+      creationDateTime: n.created,
+      modifyingUser: userRef(n.modifiedBy),
+      modifiedDateTime: n.modified
+    }));
+    for (const n of liveNotes) {
+      const t = n.linkedTo;
+      if (!t || t.id == null) continue;
+      if (t.type === "segment" && !exportedSegmentIds.has(t.id)) {
+        info(allSegmentIds.has(t.id) ? `The note ${quote(n.title)} is about a coded segment that wasn’t exported, so it’s exported as a general note.` : `The note ${quote(n.title)} was attached to something you’ve since deleted, so it’s exported as a general note.`);
+      } else if (t.type === "code" && !liveIds.has(t.id) || t.type === "source" && !exportedSourceIds.has(t.id)) {
+        info(`The note ${quote(n.title)} was attached to something that wasn’t exported, so it’s exported as a general note.`);
+      }
+    }
+    const links = [];
+    const linked = /* @__PURE__ */ new Set();
+    for (const n of liveNotes) {
+      for (const target of arr(n.linkedNotes)) {
+        if (!noteGuid.has(target) || target === n.id || linked.has(`${n.id}\0${target}`)) continue;
+        linked.add(`${n.id}\0${target}`);
+        links.push({ guid: guids.claim(uuidv5(`link:${n.id}:${target}`), `link:${n.id}:${target}`), direction: "OneWay", originGUID: noteGuid.get(n.id), targetGUID: noteGuid.get(target) });
+      }
+    }
+    const sets = [];
+    const extrasSets = {};
+    const [themesIn] = dedupeById(input.themes, (t) => !t.deleted);
+    for (const t of themesIn) {
+      if (t.deleted) continue;
+      const members = [...new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map((c) => codeGuid.get(c.id)))];
+      const guid = guids.claim(t.id, `theme:${t.id}`);
+      sets.push({ guid, name: t.name || "Theme", description: t.description || void 0, memberCodes: members });
+      extrasSets[guid] = { kind: "theme", color: safeColor(t.color, null) };
+    }
+    const [groupsIn] = dedupeById(input.groups, (g) => !g.deleted);
+    for (const g of groupsIn) {
+      if (g.deleted) continue;
+      const guid = guids.claim(g.id, `group:${g.id}`);
+      const members = [...new Set(arr(g.sourceIds).filter((id) => sourceGuid.has(id)).map((id) => sourceGuid.get(id)))];
+      sets.push({ guid, name: g.name || "Group", memberSources: members });
+      extrasSets[guid] = { kind: "group" };
+    }
+    const duplicates = dupCodes + dupSources + duplicateSegments + guids.clashes;
+    if (duplicates) warn(`Koali found ${plural(duplicates, "item", "items")} sharing an ID with something else in this project and exported the first of each. This can happen after merging or copying project files.`);
+    const p = input.project || {};
+    const model = {
+      name: p.name || "Untitled Project",
+      origin,
+      description: p.description || void 0,
+      creatingUserGUID: userRef(arr(p.creators)[0]),
+      creationDateTime: p.created,
+      modifiedDateTime: p.modified,
+      users: [...users.values()],
+      codes,
+      variables: [...variables.values()],
+      sources,
+      notes,
+      links,
+      sets
+    };
+    const extras = {
+      format: "koali-extras",
+      version: 1,
+      project: { projectId, settings: p.settings || {}, members: arr(p.members), independentCoding: !!p.independentCoding },
+      users: Object.fromEntries(arr(input.users).filter((u) => u?.id && users.has(normalizeGuid(u.id))).map((u) => [users.get(normalizeGuid(u.id)).guid, { color: safeColor(u.color, null) }])),
+      sources: extrasSources,
+      sets: extrasSets,
+      notes: Object.fromEntries(liveNotes.map((n) => [noteGuid.get(n.id), { type: n.type || null, tags: arr(n.tags), html: n.content || "" }])),
+      queries: arr(input.queries)
+    };
+    files.push({ path: EXTRAS_PATH, data: JSON.stringify(extras, null, 2) });
+    return { model, files, extras, report, exportedSegmentIds, deletedCodeSegmentIds, unplacedSegmentIds };
+  }
+  function createsCycle(code, byId) {
+    const seen = /* @__PURE__ */ new Set([code.id]);
+    let p = code.parentId;
+    while (p != null) {
+      if (seen.has(p)) return true;
+      seen.add(p);
+      p = byId.get(p)?.parentId;
+    }
+    return false;
+  }
+  function koaliToQdcModel({ codes, themes }, { origin = "Koali" } = {}) {
+    const { model } = koaliToRefi({ codes, themes, sources: [], notes: [] }, { origin });
+    const stack = [...model.codes];
+    while (stack.length) {
+      const c = stack.pop();
+      c.noteGuids = [];
+      stack.push(...c.children);
+    }
+    return { origin, codes: model.codes, sets: model.sets.filter((s) => (s.memberCodes || []).length) };
+  }
+
+  // app/js/refi/refi-to-koali.js
+  var IMPORTED_TRANSCRIPT_TYPE = "transcript-refi";
+  var KNOWN_TYPES = /* @__PURE__ */ new Set(["text", "docx", "pdf", "transcript-vtt", "transcript-srt", "transcript-zoom-json", "transcript-teams-docx", IMPORTED_TRANSCRIPT_TYPE]);
+  var NOTE_TYPES = /* @__PURE__ */ new Set(["analytic", "reflexive", "procedural", "theoretical", "other"]);
+  var ORIGINAL_EXT = /\.([a-z0-9]{1,8})$/i;
+  var arr2 = (v) => Array.isArray(v) ? v : [];
+  var isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+  var plural2 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote2 = (s) => `“${s}”`;
+  var cleanName = (s, fallback) => String(s ?? "").replace(/[\r\n\t]+/g, " ").trim() || fallback;
+  var squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  function nameList(names, max2 = 3) {
+    const q = names.slice(0, max2).map(quote2);
+    const rest = names.length - q.length;
+    if (rest > 0) return `${q.join(", ")} and ${plural2(rest, "other", "others")}`;
+    return q.length > 1 ? `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}` : q[0] || "";
+  }
+  function importDate(s) {
+    if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(s.trim())) return null;
+    let v = s.trim();
+    if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) v += "Z";
+    const t = Date.parse(v);
+    if (Number.isNaN(t)) return null;
+    const d = new Date(t);
+    return d.getUTCFullYear() >= 1 && d.getUTCFullYear() <= 9999 ? d.toISOString() : null;
+  }
+  function idRegistry(kind) {
+    const taken = /* @__PURE__ */ new Set();
+    const nextDup = /* @__PURE__ */ new Map();
+    let clashes = 0, generated = 0;
+    return {
+      claim(guid) {
+        let id = guid || uuidv5(`refi-import:${kind}:${++generated}`);
+        if (taken.has(id)) {
+          clashes++;
+          let n = nextDup.get(guid) || 1;
+          do {
+            id = uuidv5(`refi-import-dup:${kind}:${guid}:${n++}`);
+          } while (taken.has(id));
+          nextDup.set(guid, n);
+        }
+        taken.add(id);
+        return id;
+      },
+      get clashes() {
+        return clashes;
+      }
+    };
+  }
+  function prepareImportedText(raw) {
+    const s = String(raw ?? "").replace(/^\uFEFF/, "");
+    const text = replaceIllegalChars(s.includes("\r") ? s.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : s);
+    const m = positionMapper(text);
+    const viaLf = (cp) => Number.isInteger(cp) && cp >= 0 && cp <= m.codePointLength ? m.toUtf16(cp) : null;
+    const mappers = [viaLf];
+    if (s.includes("\r\n")) {
+      const rawMap = positionMapper(s);
+      let n = 0;
+      for (let i2 = s.indexOf("\r\n"); i2 !== -1; i2 = s.indexOf("\r\n", i2 + 2)) n++;
+      const dropped = new Uint32Array(n);
+      n = 0;
+      for (let i2 = s.indexOf("\r\n"); i2 !== -1; i2 = s.indexOf("\r\n", i2 + 2)) dropped[n++] = i2;
+      const droppedBefore = (u) => {
+        let lo = 0, hi = dropped.length;
+        while (lo < hi) {
+          const mid = lo + hi >> 1;
+          if (dropped[mid] < u) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      };
+      mappers.push((cp) => {
+        if (!Number.isInteger(cp) || cp < 0 || cp > rawMap.codePointLength) return null;
+        const u = rawMap.toUtf16(cp);
+        return u - droppedBefore(u);
+      });
+    }
+    return { text, mappers };
+  }
+  function mapRange(map, start, end, length) {
+    const endCp = END_EXCLUSIVE ? end : end + 1;
+    const lo = Math.min(start, endCp), hi = Math.max(start, endCp);
+    const s = map(lo);
+    if (s == null) return null;
+    const e = map(hi);
+    return e == null ? { s, e: length, clamped: true } : { s, e, clamped: false };
+  }
+  var WORD = /[\p{L}\p{N}]/u;
+  var splitsWord = (text, i2) => i2 > 0 && i2 < text.length && WORD.test(text[i2 - 1]) && WORD.test(text[i2]);
+  function boundaryScore(text, ranges) {
+    let score = 0;
+    for (const r of ranges) {
+      if (!r) {
+        score -= 2;
+        continue;
+      }
+      if (r.clamped) score -= 1;
+      if (!splitsWord(text, r.s)) score++;
+      if (!splitsWord(text, r.e)) score++;
+    }
+    return score;
+  }
+  function validateRender(text, r) {
+    if (!isObj(r)) return null;
+    const int = Number.isInteger;
+    const len = text.length;
+    const ms = (v) => int(v) && v >= 0 ? v : null;
+    if (r.kind === "plain") return { v: 1, kind: "plain" };
+    if (r.kind === "transcript") {
+      const cues = [];
+      let prev = 0;
+      for (const c of arr2(r.cues)) {
+        if (!isObj(c) || ![c.start, c.speakerStart, c.textStart, c.end].every(int)) return null;
+        if (!(prev <= c.start && c.start <= c.speakerStart && c.speakerStart <= c.textStart && c.textStart <= c.end && c.end <= len)) return null;
+        prev = c.end;
+        cues.push({ start: c.start, speakerStart: c.speakerStart, textStart: c.textStart, end: c.end, startMs: ms(c.startMs), endMs: ms(c.endMs), speaker: typeof c.speaker === "string" ? c.speaker : null });
+      }
+      return cues.length ? { v: 1, kind: "transcript", cues } : null;
+    }
+    if (r.kind === "pdf") {
+      const pages = [];
+      let prev = 0;
+      for (const p of arr2(r.pages)) {
+        if (!isObj(p) || ![p.start, p.end].every(int) || !(prev <= p.start && p.start <= p.end && p.end <= len)) return null;
+        prev = p.end;
+        pages.push({ pageNum: int(p.pageNum) ? p.pageNum : pages.length + 1, start: p.start, end: p.end });
+      }
+      return pages.length ? { v: 1, kind: "pdf", pages } : null;
+    }
+    if (r.kind === "html") {
+      if (typeof r.html !== "string" || htmlTextContent(r.html) !== text) return null;
+      return { v: 1, kind: "html", html: r.html };
+    }
+    return null;
+  }
+  function rangeAt(ranges, offset) {
+    let lo = 0, hi = ranges.length - 1, found = -1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      if (ranges[mid].start <= offset) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found >= 0 && offset <= ranges[found].end ? found : -1;
+  }
+  function locatePassage(render, s, e) {
+    if (render?.kind === "transcript") {
+      const i2 = rangeAt(render.cues, s), j = rangeAt(render.cues, Math.max(s, e - 1));
+      return {
+        start: i2 >= 0 ? { cueIndex: i2 } : {},
+        end: j >= 0 ? { cueIndex: j } : {},
+        speaker: i2 >= 0 ? render.cues[i2].speaker || null : null
+      };
+    }
+    if (render?.kind === "pdf") {
+      const p = rangeAt(render.pages, s);
+      return { start: p >= 0 ? { page: render.pages[p].pageNum } : {}, end: {}, speaker: null };
+    }
+    return { start: {}, end: {}, speaker: null };
+  }
+  function setOwn(obj, key, value) {
+    Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+  }
+  function readJson(text) {
+    if (typeof text !== "string") return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  function refiToKoali(pkg, opts = {}) {
+    const model = pkg?.model || {};
+    const now = opts.now || (/* @__PURE__ */ new Date()).toISOString();
+    const userId = opts.userId || null;
+    const htmlToText = opts.htmlToText || ((h) => String(h ?? "").replace(/<[^>]*>/g, ""));
+    const sanitizeHtml = opts.sanitizeHtml || ((h) => String(h ?? ""));
+    const plainToHtml = opts.plainToHtml || ((t2) => String(t2 ?? "").split("\n").map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") || "<br>"}</p>`).join(""));
+    const readText = (ref) => {
+      if (!ref) return null;
+      let r = pkg.readText?.(ref) || null;
+      if (!r && !/^internal:\/\//i.test(ref)) {
+        const base = String(ref).split(/[\\/]/).pop();
+        if (base) r = pkg.readText?.(`internal://${base}`) || null;
+      }
+      return r;
+    };
+    const extras = (() => {
+      const e = readJson(pkg.readKoali?.(EXTRAS_PATH));
+      return isObj(e) && e.format === "koali-extras" ? e : null;
+    })();
+    const extraFor = (section, guid) => extras && isObj(extras[section]) && isObj(extras[section][guid]) ? extras[section][guid] : null;
+    const notices = [];
+    const warn = (message) => notices.push({ level: "warn", message });
+    const info = (message) => notices.push({ level: "info", message });
+    const tally = {
+      pictures: [],
+      mediaNoTranscript: [],
+      transcriptsOf: [],
+      mediaCodings: 0,
+      pdfNoText: [],
+      noText: [],
+      lossy: [],
+      pdfAreas: 0,
+      outside: 0,
+      empty: 0,
+      clamped: 0,
+      unknownCode: 0,
+      duplicateCodings: 0,
+      crowdedNotes: 0,
+      uncodedNotes: 0,
+      memos: 0,
+      codedNotes: 0,
+      otherLinks: 0,
+      noteMembers: 0,
+      caseNoDocs: 0,
+      caseGroupAttrs: 0,
+      caseByName: [],
+      caseRefs: 0,
+      notCodable: 0,
+      missingSync: 0,
+      unknownVariables: 0,
+      crlfReread: [],
+      crlfGuessed: [],
+      splitWords: []
+    };
+    const users = [];
+    const userSeen = /* @__PURE__ */ new Set();
+    for (const u of arr2(model.users)) {
+      if (!u?.guid || userSeen.has(u.guid)) continue;
+      userSeen.add(u.guid);
+      const color2 = safeColor(extraFor("users", u.guid)?.color, null);
+      users.push({ id: u.guid, name: cleanName(u.name, "Coder"), ...color2 ? { color: color2 } : {} });
+    }
+    const noteIds = idRegistry("note");
+    const noteModels = arr2(model.notes).filter(isObj);
+    const noteIdByGuid = /* @__PURE__ */ new Map();
+    const noteIdOf = /* @__PURE__ */ new Map();
+    for (const n of noteModels) {
+      const id = noteIds.claim(n.guid);
+      noteIdOf.set(n, id);
+      if (n.guid && !noteIdByGuid.has(n.guid)) noteIdByGuid.set(n.guid, id);
+    }
+    const noteTargets = /* @__PURE__ */ new Map();
+    let danglingNoteRefs = 0;
+    const targetNote = (guid, linkedTo) => {
+      const id = noteIdByGuid.get(guid);
+      if (!id) {
+        danglingNoteRefs++;
+        return null;
+      }
+      if (!noteTargets.has(id)) noteTargets.set(id, linkedTo);
+      return id;
+    };
+    const codeIds = idRegistry("code");
+    const codes = [];
+    const codeIdByGuid = /* @__PURE__ */ new Map();
+    const codeNoteRefs = [];
+    const stack = arr2(model.codes).slice().reverse().map((c) => ({ c, parentId: null }));
+    while (stack.length) {
+      const { c, parentId } = stack.pop();
+      if (!isObj(c)) continue;
+      const id = codeIds.claim(c.guid);
+      if (c.guid && !codeIdByGuid.has(c.guid)) codeIdByGuid.set(c.guid, id);
+      if (c.isCodable === false) tally.notCodable++;
+      codes.push({
+        id,
+        name: cleanName(c.name, "Unnamed code"),
+        description: typeof c.description === "string" ? c.description : "",
+        color: safeColor(c.color, null) || nextColor(),
+        parentId,
+        created: now,
+        createdBy: userId,
+        modified: now,
+        modifiedBy: userId,
+        children: [],
+        deleted: false
+      });
+      codeNoteRefs.push([id, arr2(c.noteGuids)]);
+      for (const ch of arr2(c.children).slice().reverse()) stack.push({ c: ch, parentId: id });
+    }
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    for (const c of codes) if (c.parentId) codeById.get(c.parentId)?.children.push(c.id);
+    const variableName = new Map(arr2(model.variables).filter((v) => v?.guid).map((v) => [v.guid, cleanName(v.name, "Variable")]));
+    const sourceIds = idRegistry("source");
+    const segmentIds = idRegistry("segment");
+    const sources = [];
+    const codings = {};
+    const sourceIdsByGuid = /* @__PURE__ */ new Map();
+    const addSourceGuid = (guid, id) => {
+      if (!guid) return;
+      if (!sourceIdsByGuid.has(guid)) sourceIdsByGuid.set(guid, []);
+      sourceIdsByGuid.get(guid).push(id);
+    };
+    function addDocument({ args, prepared, readings, diff }) {
+      const { guid, renderGuid, name, lossy, selections, wholeCodings, noteGuids, variableValues, description, type, original, created, createdBy } = args;
+      const id = sourceIds.claim(guid);
+      const text = prepared.text;
+      if (lossy) tally.lossy.push(name);
+      let ranges;
+      if (!readings) {
+        ranges = selections.map((sel) => mapRange(prepared.mappers[0], sel.start, sel.end, text.length));
+      } else {
+        const clear = Math.abs(diff) >= 4;
+        const choice = clear ? diff > 0 ? 1 : 0 : projectReading;
+        ranges = readings[choice];
+        const differs = readings[0].some((r, i2) => r?.s !== readings[1][i2]?.s || r?.e !== readings[1][i2]?.e);
+        if (differs && choice === 1) tally.crlfReread.push(name);
+        if (differs && !clear) tally.crlfGuessed.push(name);
+      }
+      let render = validateRender(text, readJson(pkg.readKoali?.(renderPath(renderGuid || guid))));
+      if (!render || render.kind === "plain") render = detectTranscript(text) || render;
+      const docType = KNOWN_TYPES.has(type) ? type : render?.kind === "transcript" ? IMPORTED_TRANSCRIPT_TYPE : type || "text";
+      const segments = [];
+      const attachNoteToPassage = (noteGuid, candidates) => {
+        if (!noteIdByGuid.has(noteGuid)) {
+          danglingNoteRefs++;
+          return;
+        }
+        const free = candidates.find((s) => !s.noteId);
+        if (!free) {
+          if (candidates.length) tally.crowdedNotes++;
+          else tally.uncodedNotes++;
+          targetNote(noteGuid, { type: "source", id });
+          return;
+        }
+        const noteId = targetNote(noteGuid, { type: "segment", id: free.id, sourceId: id });
+        if (noteId && noteTargets.get(noteId)?.id === free.id) free.noteId = noteId;
+      };
+      const memoFor = (sel, index, candidates) => {
+        if (typeof sel.description !== "string" || !sel.description.trim()) return;
+        tally.memos++;
+        const memoGuid = uuidv5(`refi-import-memo:${id}:${index}:${sel.guid || ""}`);
+        const memo = { guid: memoGuid, name: "Coding memo", plainTextContent: sel.description, creatingUser: sel.creatingUser, creationDateTime: sel.creationDateTime };
+        const memoId = noteIds.claim(memoGuid);
+        noteIdOf.set(memo, memoId);
+        noteIdByGuid.set(memoGuid, memoId);
+        memoNotes.push(memo);
+        attachNoteToPassage(memoGuid, candidates);
+      };
+      const makeSegments = (sel, s, e, list, unused = []) => {
+        const loc = locatePassage(render, s, e);
+        const out = [];
+        const codesHere = /* @__PURE__ */ new Set();
+        for (const c of arr2(list)) {
+          const codeId = codeIdByGuid.get(c?.codeGuid);
+          if (!codeId) {
+            tally.unknownCode++;
+            unused.push(c);
+            continue;
+          }
+          if (codesHere.has(codeId)) {
+            tally.duplicateCodings++;
+            unused.push(c);
+            continue;
+          }
+          codesHere.add(codeId);
+          const seg = {
+            id: segmentIds.claim(c.guid),
+            codeId,
+            start: { offset: s, ...loc.start },
+            end: { offset: e, ...loc.end },
+            text: text.slice(s, e),
+            speaker: loc.speaker,
+            created: importDate(c.creationDateTime) || importDate(sel?.creationDateTime) || now,
+            createdBy: c.creatingUser || sel?.creatingUser || null,
+            noteId: null,
+            selectionId: sel?.guid || null
+          };
+          out.push({ seg, coding: c });
+        }
+        return out;
+      };
+      selections.forEach((sel, i2) => {
+        const r = ranges[i2];
+        if (!r || r.s >= r.e) {
+          if (!r) tally.outside++;
+          else tally.empty++;
+          for (const c of arr2(sel.codings)) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, []);
+          for (const g of arr2(sel.noteGuids)) attachNoteToPassage(g, []);
+          memoFor(sel, i2, []);
+          return;
+        }
+        if (r.clamped) tally.clamped++;
+        const unused = [];
+        const made = makeSegments(sel, r.s, r.e, sel.codings, unused);
+        segments.push(...made.map((m) => m.seg));
+        const segs = made.map((m) => m.seg);
+        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg, ...segs.filter((x2) => x2 !== seg)]);
+        for (const c of unused) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, segs);
+        for (const g of arr2(sel.noteGuids)) attachNoteToPassage(g, segs);
+        memoFor(sel, i2, segs);
+      });
+      if (arr2(wholeCodings).length && text.length) {
+        const unused = [];
+        const made = makeSegments(null, 0, text.length, wholeCodings, unused);
+        segments.push(...made.map((m) => m.seg));
+        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg]);
+        for (const c of unused) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, []);
+      }
+      for (const g of arr2(noteGuids)) targetNote(g, { type: "source", id });
+      if (segments.length >= 5) {
+        const split = segments.reduce((n, sg) => n + splitsWord(text, sg.start.offset) + splitsWord(text, sg.end.offset), 0);
+        if (split / (2 * segments.length) > 0.2) tally.splitWords.push(name);
+      }
+      const attributes = {};
+      for (const vv of arr2(variableValues)) {
+        const n = variableName.get(vv?.variableGuid);
+        if (!n) {
+          tally.unknownVariables++;
+          continue;
+        }
+        setOwn(attributes, n, String(vv.value ?? ""));
+      }
+      const files = { textFile: `${id}.txt` };
+      if (render) files.renderFile = `${id}.render.json`;
+      let originalOut = null;
+      if (original?.bytes?.length) {
+        const ext = (String(original.ref || "").match(ORIGINAL_EXT)?.[1] || "bin").toLowerCase();
+        files.originalFile = `${id}.original.${ext}`;
+        originalOut = { file: files.originalFile, bytes: original.bytes };
+      }
+      const speakers = arr2(extraFor("sources", guid)?.speakers).filter((s) => typeof s === "string");
+      const entry = {
+        id,
+        filename: files.textFile,
+        originalName: cleanName(extraFor("sources", guid)?.originalName, name),
+        title: name,
+        type: docType,
+        imported: now,
+        importedBy: userId,
+        created: importDate(created) || null,
+        createdBy: createdBy || null,
+        size: new TextEncoder().encode(text).length,
+        pageCount: render?.kind === "pdf" ? render.pages.length : null,
+        duration: null,
+        speakers: speakers.length ? speakers : render?.kind === "transcript" ? [...new Set(render.cues.map((c) => c.speaker).filter(Boolean))] : [],
+        attributes,
+        description: typeof description === "string" ? description : "",
+        textModel: "canonical",
+        ...files
+      };
+      sources.push({ entry, text, render, original: originalOut });
+      codings[id] = { sourceId: id, version: 1, modified: now, segments };
+      return id;
+    }
+    const memoNotes = [];
+    const jobs = [];
+    for (const src of arr2(model.sources)) {
+      if (!isObj(src)) continue;
+      const name = cleanName(src.name, "Untitled document");
+      if (src.type === "picture") {
+        tally.pictures.push(name);
+        continue;
+      }
+      if (src.type === "audio" || src.type === "video") {
+        tally.mediaCodings += arr2(src.codings).length + (Number(src.mediaSelectionCodings) || 0);
+        const transcripts = arr2(src.transcripts);
+        if (!transcripts.length) {
+          tally.mediaNoTranscript.push(name);
+          continue;
+        }
+        let added = 0;
+        transcripts.forEach((t2, ti) => {
+          const read2 = t2.plainTextContent != null ? { text: t2.plainTextContent, lossy: false } : readText(t2.plainTextPath);
+          if (!read2) {
+            tally.noText.push(cleanName(t2.name, `${name} (transcript)`));
+            return;
+          }
+          const sync = new Map(arr2(t2.syncPoints).filter((p) => p?.guid && Number.isInteger(p.position)).map((p) => [p.guid, p.position]));
+          const selections = [];
+          for (const ts of arr2(t2.transcriptSelections)) {
+            const a = sync.get(ts.fromSyncPoint), b = sync.get(ts.toSyncPoint);
+            if (a == null || b == null) {
+              tally.missingSync++;
+              continue;
+            }
+            selections.push({ ...ts, start: a, end: END_EXCLUSIVE ? b : b - 1 });
+          }
+          jobs.push({ srcGuid: src.guid, args: {
+            guid: t2.guid || uuidv5(`refi-import-transcript:${src.guid}:${ti}`),
+            renderGuid: src.guid,
+            name: cleanName(t2.name, transcripts.length > 1 ? `${name} (transcript ${ti + 1})` : `${name} (transcript)`),
+            raw: read2.text,
+            lossy: read2.lossy,
+            selections,
+            wholeCodings: [],
+            noteGuids: [...arr2(src.noteGuids), ...arr2(t2.noteGuids)],
+            variableValues: src.variableValues,
+            description: src.description,
+            type: IMPORTED_TRANSCRIPT_TYPE,
+            created: t2.creationDateTime || src.creationDateTime,
+            createdBy: t2.creatingUser || src.creatingUser
+          } });
+          added++;
+        });
+        if (added) tally.transcriptsOf.push(name);
+        continue;
+      }
+      const isPdf = src.type === "pdf";
+      const textNode = isPdf ? src.representation : src;
+      if (isPdf) tally.pdfAreas += arr2(src.pdfSelections).length;
+      if (!textNode) {
+        tally.pdfNoText.push(name);
+        continue;
+      }
+      const read = textNode.plainTextContent != null ? { text: textNode.plainTextContent, lossy: false } : readText(textNode.plainTextPath);
+      if (!read) {
+        tally.noText.push(name);
+        continue;
+      }
+      const originalRef = isPdf ? src.path : src.richTextPath;
+      const originalBytes = originalRef ? pkg.readBytes?.(originalRef) : null;
+      const hinted = extraFor("sources", src.guid)?.type;
+      const type = KNOWN_TYPES.has(hinted) ? hinted : isPdf ? "pdf" : /\.docx$/i.test(originalRef || "") ? "docx" : "text";
+      jobs.push({ srcGuid: src.guid, args: {
+        guid: src.guid,
+        name,
+        raw: read.text,
+        lossy: read.lossy,
+        selections: arr2(textNode.selections),
+        wholeCodings: [...arr2(src.codings), ...isPdf ? arr2(textNode.codings) : []],
+        noteGuids: [...arr2(src.noteGuids), ...isPdf ? arr2(textNode.noteGuids) : []],
+        variableValues: src.variableValues,
+        description: src.description,
+        type,
+        original: originalBytes ? { ref: originalRef, bytes: originalBytes } : null,
+        created: src.creationDateTime,
+        createdBy: src.creatingUser
+      } });
+    }
+    let pooled = 0;
+    for (const job of jobs) {
+      job.prepared = prepareImportedText(job.args.raw);
+      job.args.raw = null;
+      if (job.prepared.mappers.length < 2) continue;
+      const len = job.prepared.text.length;
+      job.readings = job.prepared.mappers.map((m) => job.args.selections.map((sel) => mapRange(m, sel.start, sel.end, len)));
+      job.diff = boundaryScore(job.prepared.text, job.readings[1]) - boundaryScore(job.prepared.text, job.readings[0]);
+      pooled += job.diff;
+    }
+    const projectReading = pooled > 0 ? 1 : pooled < 0 ? 0 : /nvivo.*windows/i.test(String(model.origin || "")) ? 1 : 0;
+    for (const job of jobs) {
+      const id = addDocument(job);
+      addSourceGuid(job.srcGuid, id);
+    }
+    for (const [codeId, guids] of codeNoteRefs) for (const g of guids) targetNote(g, { type: "code", id: codeId });
+    const sourceGuidsByName = /* @__PURE__ */ new Map();
+    for (const src of arr2(model.sources)) {
+      if (!src?.guid) continue;
+      const k = cleanName(src.name, "").toLowerCase();
+      if (!sourceGuidsByName.has(k)) sourceGuidsByName.set(k, []);
+      sourceGuidsByName.get(k).push(src.guid);
+    }
+    const groups = [];
+    const groupIds = idRegistry("group");
+    for (const c of arr2(model.cases)) {
+      if (!isObj(c)) continue;
+      let docs = [...new Set(arr2(c.sourceGuids).flatMap((g) => sourceIdsByGuid.get(g) || []))];
+      if (arr2(c.codeGuids).length || arr2(c.selectionGuids).length) tally.caseRefs++;
+      if (!docs.length && arr2(c.variableValues).length) {
+        const same = sourceGuidsByName.get(cleanName(c.name, "").toLowerCase()) || [];
+        const byName = same.length === 1 ? sourceIdsByGuid.get(same[0]) || [] : [];
+        if (byName.length === 1) {
+          docs = byName;
+          tally.caseByName.push(cleanName(c.name, "Case"));
+        }
+      }
+      if (docs.length === 1) {
+        const entry = sources.find((s) => s.entry.id === docs[0]).entry;
+        for (const vv of arr2(c.variableValues)) {
+          const n = variableName.get(vv?.variableGuid);
+          if (!n) {
+            tally.unknownVariables++;
+            continue;
+          }
+          if (!Object.hasOwn(entry.attributes, n)) setOwn(entry.attributes, n, String(vv.value ?? ""));
+        }
+      } else if (docs.length > 1) {
+        groups.push({ id: groupIds.claim(c.guid), name: cleanName(c.name, "Case"), sourceIds: docs });
+        if (arr2(c.variableValues).length) tally.caseGroupAttrs++;
+      } else {
+        tally.caseNoDocs++;
+      }
+    }
+    const notesOut = [];
+    const noteById = /* @__PURE__ */ new Map();
+    for (const n of [...noteModels, ...memoNotes]) {
+      const id = noteIdOf.get(n);
+      const plain = n.plainTextContent != null ? n.plainTextContent : readText(n.plainTextPath)?.text ?? "";
+      const ex = n.guid ? extraFor("notes", n.guid) : null;
+      let content = plainToHtml(plain);
+      if (ex && typeof ex.html === "string" && ex.html.trim()) {
+        const clean = sanitizeHtml(ex.html);
+        if (squash(htmlToText(clean)) === squash(plain)) content = clean;
+      }
+      if (arr2(n.selections).length || arr2(n.codings).length) tally.codedNotes++;
+      const created = importDate(n.creationDateTime) || now;
+      const note = {
+        id,
+        type: NOTE_TYPES.has(ex?.type) ? ex.type : "analytic",
+        title: cleanName(n.name, "Untitled note"),
+        content,
+        linkedTo: noteTargets.get(id) || null,
+        created,
+        createdBy: n.creatingUser || userId,
+        modified: importDate(n.modifiedDateTime) || created,
+        modifiedBy: n.modifyingUser || n.creatingUser || userId,
+        tags: arr2(ex?.tags).filter((t2) => typeof t2 === "string"),
+        linkedNotes: []
+      };
+      notesOut.push(note);
+      noteById.set(id, note);
+    }
+    for (const l of arr2(model.links)) {
+      const a = noteIdByGuid.get(l?.originGUID), b = noteIdByGuid.get(l?.targetGUID);
+      if (!a || !b || a === b) {
+        tally.otherLinks++;
+        continue;
+      }
+      const link = (from, to) => {
+        const n = noteById.get(from);
+        if (n && !n.linkedNotes.includes(to)) n.linkedNotes.push(to);
+      };
+      link(a, b);
+      if (l.direction !== "OneWay") link(b, a);
+    }
+    const themes = [];
+    const themeIds = idRegistry("theme");
+    for (const s of arr2(model.sets)) {
+      if (!isObj(s)) continue;
+      const memberCodes = [...new Set(arr2(s.memberCodes).map((g) => codeIdByGuid.get(g)).filter(Boolean))];
+      const memberSources = [...new Set(arr2(s.memberSources).flatMap((g) => sourceIdsByGuid.get(g) || []))];
+      tally.noteMembers += arr2(s.memberNotes).length;
+      const ex = extraFor("sets", s.guid);
+      const name = cleanName(s.name, "Set");
+      const wantsTheme = memberCodes.length || !memberSources.length && ex?.kind !== "group";
+      const wantsGroup = memberSources.length || !memberCodes.length && ex?.kind === "group";
+      if (wantsTheme) {
+        themes.push({
+          id: themeIds.claim(s.guid),
+          name,
+          description: typeof s.description === "string" ? s.description : "",
+          color: safeColor(ex?.color, null) || nextThemeColor(),
+          codeIds: memberCodes,
+          created: now,
+          createdBy: userId,
+          modified: now,
+          modifiedBy: userId,
+          noteId: null,
+          deleted: false
+        });
+      }
+      if (wantsGroup) groups.push({ id: groupIds.claim(wantsTheme ? uuidv5(`refi-import-group:${s.guid}`) : s.guid), name, sourceIds: memberSources });
+    }
+    const queries = arr2(extras?.queries).filter((q) => isObj(q) && typeof q.id === "string" && typeof q.name === "string");
+    const exProject = isObj(extras?.project) ? extras.project : {};
+    const members = arr2(exProject.members).filter((m) => isObj(m) && typeof m.userId === "string" && typeof m.role === "string");
+    const project = {
+      koaliVersion: "1.0",
+      projectId: opts.projectId || uuidv5(`refi-import-project:${now}:${model.name}`),
+      name: cleanName(model.name, "Imported project"),
+      description: typeof model.description === "string" ? model.description : "",
+      created: importDate(model.creationDateTime) || now,
+      modified: now,
+      creators: userId ? [userId] : [],
+      settings: { defaultLanguage: "en", timestampFormat: "ISO8601", ...isObj(exProject.settings) ? exProject.settings : {} },
+      ...members.length ? { members } : {},
+      users,
+      importedFrom: { origin: typeof model.origin === "string" ? model.origin : null, date: now }
+    };
+    const segmentCount = Object.values(codings).reduce((n, c) => n + c.segments.length, 0);
+    const t = tally;
+    if (t.noText.length) warn(`${nameList(t.noText)} ${t.noText.length === 1 ? "wasn’t" : "weren’t"} imported because the file doesn’t include ${t.noText.length === 1 ? "its" : "their"} text.`);
+    if (t.pdfNoText.length) warn(`${nameList(t.pdfNoText)} ${t.pdfNoText.length === 1 ? "is a PDF" : "are PDFs"} without a text version in this file, so Koali couldn’t import ${t.pdfNoText.length === 1 ? "it" : "them"}.`);
+    if (t.pictures.length) warn(`${nameList(t.pictures)} ${t.pictures.length === 1 ? "is a picture" : "are pictures"}, which Koali can’t open, so ${t.pictures.length === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.mediaNoTranscript.length) warn(`${nameList(t.mediaNoTranscript)} ${t.mediaNoTranscript.length === 1 ? "is an audio or video recording" : "are audio or video recordings"} without a transcript, so ${t.mediaNoTranscript.length === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.transcriptsOf.length) info(`The ${t.transcriptsOf.length === 1 ? "transcript" : "transcripts"} of ${nameList(t.transcriptsOf)} ${t.transcriptsOf.length === 1 ? "was" : "were"} imported as ${t.transcriptsOf.length === 1 ? "a document" : "documents"}. Koali doesn’t play recordings${t.mediaCodings ? `, so ${plural2(t.mediaCodings, "code", "codes")} applied to the recording itself (rather than the transcript) ${t.mediaCodings === 1 ? "wasn’t" : "weren’t"} imported` : ""}.`);
+    if (t.pdfAreas) warn(`${plural2(t.pdfAreas, "coded area", "coded areas")} of PDF pages (a box drawn on the page rather than selected text) ${t.pdfAreas === 1 ? "wasn’t" : "weren’t"} imported.`);
+    if (t.lossy.length) warn(`Some characters in ${nameList(t.lossy)} couldn’t be read and were replaced with �. Coded passages after them may be slightly out of place.`);
+    if (t.outside) warn(`${plural2(t.outside, "coded passage", "coded passages")} pointed outside the text of ${t.outside === 1 ? "its document" : "their documents"}, so ${t.outside === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.empty) info(`${plural2(t.empty, "coded passage was", "coded passages were")} empty (no text selected), so ${t.empty === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.clamped) info(`${plural2(t.clamped, "coded passage", "coded passages")} ran past the end of ${t.clamped === 1 ? "its document and was" : "their documents and were"} shortened to fit.`);
+    if (t.missingSync) warn(`${plural2(t.missingSync, "coded passage", "coded passages")} in transcripts referred to timestamps that aren’t in the file, so ${t.missingSync === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.unknownCode) warn(`${plural2(t.unknownCode, "coding refers", "codings refer")} to a code that isn’t in the file’s codebook, so ${t.unknownCode === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (t.duplicateCodings) info(`${plural2(t.duplicateCodings, "passage was", "passages were")} coded twice with the same code; Koali kept one coding for each.`);
+    if (t.splitWords.length) warn(`In ${nameList(t.splitWords)}, many coded passages start or end in the middle of a word. The other tool may have counted positions differently for ${t.splitWords.length === 1 ? "this document" : "these documents"}, so check a few passages there.`);
+    if (t.crlfGuessed.length) info(`${nameList(t.crlfGuessed)} ${t.crlfGuessed.length === 1 ? "has" : "have"} too few coded passages for Koali to tell how the other tool counted Windows line breaks there, so it used the same reading as the rest of the project. Check a passage or two.`);
+    if (t.crlfReread.length) info(`The positions of coded passages in ${nameList(t.crlfReread)} counted each Windows line break as two characters; Koali adjusted them.`);
+    if (t.memos) info(`${plural2(t.memos, "memo", "memos")} written on coded passages ${t.memos === 1 ? "was" : "were"} imported as ${t.memos === 1 ? "a note" : "notes"}.`);
+    if (t.crowdedNotes) info(`Koali shows one note per coded passage, so ${plural2(t.crowdedNotes, "extra note was", "extra notes were")} attached to ${t.crowdedNotes === 1 ? "its document" : "their documents"} instead.`);
+    if (t.uncodedNotes) info(`${plural2(t.uncodedNotes, "note was", "notes were")} about text that wasn’t coded or couldn’t be placed, so ${t.uncodedNotes === 1 ? "it’s" : "they’re"} attached to ${t.uncodedNotes === 1 ? "its document" : "their documents"}.`);
+    if (t.codedNotes) info(`Koali can’t code inside notes, so codes applied within ${plural2(t.codedNotes, "note", "notes")} weren’t imported. The notes themselves were.`);
+    if (t.otherLinks) info(`${plural2(t.otherLinks, "link", "links")} between codes, documents or passages ${t.otherLinks === 1 ? "wasn’t" : "weren’t"} imported (Koali links notes to other notes).`);
+    if (t.noteMembers) info(`Sets in Koali hold codes or documents, so ${plural2(t.noteMembers, "note", "notes")} in sets ${t.noteMembers === 1 ? "wasn’t" : "weren’t"} added to them.`);
+    if (t.caseByName.length) info(`${plural2(t.caseByName.length, "case", "cases")} (${nameList(t.caseByName)}) ${t.caseByName.length === 1 ? "wasn’t" : "weren’t"} linked to a document but ${t.caseByName.length === 1 ? "has the same name as one" : "have the same names as documents"}, so ${t.caseByName.length === 1 ? "its attributes were" : "their attributes were"} added to ${t.caseByName.length === 1 ? "that document" : "those documents"}. Check a few to make sure they match.`);
+    if (t.caseNoDocs) info(`${plural2(t.caseNoDocs, "case wasn’t", "cases weren’t")} imported because ${t.caseNoDocs === 1 ? "it isn’t" : "they aren’t"} linked to a document. Koali has no cases: it keeps a case’s attributes when the case is one document, and turns a case made of several documents into a document group.`);
+    if (t.caseGroupAttrs) info(`${plural2(t.caseGroupAttrs, "case made of several documents was", "cases made of several documents were")} imported as document groups, without ${t.caseGroupAttrs === 1 ? "its" : "their"} attributes.`);
+    if (t.caseRefs) info(`${plural2(t.caseRefs, "case links", "cases link")} directly to codes or passages; Koali doesn’t keep those links.`);
+    if (t.notCodable) info(`${plural2(t.notCodable, "code was", "codes were")} marked as a heading (not for coding) in the other tool. In Koali ${t.notCodable === 1 ? "it’s an ordinary code" : "they’re ordinary codes"}.`);
+    if (t.unknownVariables) info(`${plural2(t.unknownVariables, "attribute value", "attribute values")} referred to a variable that isn’t defined in the file, so ${t.unknownVariables === 1 ? "it wasn’t" : "they weren’t"} imported.`);
+    if (danglingNoteRefs) info(`${plural2(danglingNoteRefs, "reference", "references")} to notes that aren’t in the file ${danglingNoteRefs === 1 ? "was" : "were"} ignored.`);
+    if (Number(model.graphCount) > 0) info(`${plural2(model.graphCount, "diagram", "diagrams")} (graphs) ${model.graphCount === 1 ? "wasn’t" : "weren’t"} imported.`);
+    const clashes = codeIds.clashes + sourceIds.clashes + segmentIds.clashes + noteIds.clashes + themeIds.clashes + groupIds.clashes;
+    if (clashes) warn(`${plural2(clashes, "item", "items")} in the file shared an ID with something else, so Koali gave ${clashes === 1 ? "it a new one" : "them new ones"}.`);
+    return {
+      project,
+      codebook: { version: 1, modified: now, modifiedBy: userId, codes },
+      sources,
+      codings,
+      notes: { manifest: notesOut.map((n) => ({ id: n.id })), items: Object.fromEntries(notesOut.map((n) => [n.id, n])) },
+      themes: { version: 1, themes },
+      groups,
+      queries: { saved: queries },
+      report: {
+        counts: { documents: sources.length, codes: codes.length, segments: segmentCount, notes: notesOut.length, themes: themes.length, groups: groups.length },
+        notices
+      }
+    };
+  }
+  function mergeImportedCodebook({ codes = [], themes = [] }, book, { userId = null, now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
+    const notices = [];
+    const out = codes.map((c) => ({ ...c, children: arr2(c.children).slice() }));
+    const live = out.filter((c) => !c.deleted && !c.mergedInto);
+    const liveById = new Map(live.map((c) => [c.id, c]));
+    const allIds = new Set(out.map((c) => c.id));
+    const key = (name) => cleanName(name, "").toLowerCase();
+    const pathOf = /* @__PURE__ */ new Map();
+    for (const c of live) {
+      const parts = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = c; cur && !seen.has(cur.id); cur = liveById.get(cur.parentId)) {
+        seen.add(cur.id);
+        parts.unshift(key(cur.name));
+      }
+      const p = parts.join("\0");
+      if (!pathOf.has(p)) pathOf.set(p, c.id);
+    }
+    let added = 0, matched = 0, notCodable = 0;
+    const addedNow = /* @__PURE__ */ new Set();
+    const resolved = /* @__PURE__ */ new Map();
+    const stack = arr2(book?.codes).slice().reverse().map((c) => ({ c, parentId: null, parentPath: null }));
+    while (stack.length) {
+      const { c, parentId, parentPath } = stack.pop();
+      if (!isObj(c)) continue;
+      const name = cleanName(c.name, "Unnamed code");
+      const path = parentPath == null ? key(name) : `${parentPath}\0${key(name)}`;
+      let id = (c.guid && liveById.has(c.guid) ? c.guid : null) || pathOf.get(path) || null;
+      if (id) {
+        if (!addedNow.has(id)) matched++;
+      } else {
+        id = c.guid && !allIds.has(c.guid) ? c.guid : uuidv5(`refi-import-code:${c.guid || path}`);
+        while (allIds.has(id)) id = uuidv5(`refi-import-code:${id}`);
+        allIds.add(id);
+        const code = {
+          id,
+          name,
+          description: typeof c.description === "string" ? c.description : "",
+          color: safeColor(c.color, null) || nextColor(),
+          parentId,
+          created: now,
+          createdBy: userId,
+          modified: now,
+          modifiedBy: userId,
+          children: [],
+          deleted: false
+        };
+        out.push(code);
+        addedNow.add(id);
+        liveById.set(id, code);
+        pathOf.set(path, id);
+        if (parentId) liveById.get(parentId)?.children.push(id);
+        added++;
+        if (c.isCodable === false) notCodable++;
+      }
+      if (c.guid && !resolved.has(c.guid)) resolved.set(c.guid, id);
+      const childPath = pathOf.get(path) === id ? path : (() => {
+        const parts = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (let cur = liveById.get(id); cur && !seen.has(cur.id); cur = liveById.get(cur.parentId)) {
+          seen.add(cur.id);
+          parts.unshift(key(cur.name));
+        }
+        return parts.join("\0");
+      })();
+      for (const ch of arr2(c.children).slice().reverse()) stack.push({ c: ch, parentId: id, parentPath: childPath });
+    }
+    const themesOut = themes.map((t) => ({ ...t, codeIds: arr2(t.codeIds).slice() }));
+    const liveThemes = themesOut.filter((t) => !t.deleted);
+    let themesAdded = 0, themesUpdated = 0;
+    const themeIdsTaken = new Set(themesOut.map((t) => t.id));
+    for (const s of arr2(book?.sets)) {
+      if (!isObj(s)) continue;
+      const members = [...new Set(arr2(s.memberCodes).map((g) => resolved.get(g)).filter(Boolean))];
+      if (!members.length) continue;
+      const existing = liveThemes.find((t) => t.id === s.guid) || liveThemes.find((t) => key(t.name) === key(s.name));
+      if (existing) {
+        const missing = members.filter((m) => !existing.codeIds.includes(m));
+        if (missing.length) {
+          existing.codeIds.push(...missing);
+          existing.modified = now;
+          existing.modifiedBy = userId;
+          themesUpdated++;
+        }
+        continue;
+      }
+      let id = s.guid && !themeIdsTaken.has(s.guid) ? s.guid : uuidv5(`refi-import-theme:${s.guid || s.name}`);
+      while (themeIdsTaken.has(id)) id = uuidv5(`refi-import-theme:${id}`);
+      themeIdsTaken.add(id);
+      const theme = {
+        id,
+        name: cleanName(s.name, "Theme"),
+        description: typeof s.description === "string" ? s.description : "",
+        color: nextThemeColor(),
+        codeIds: members,
+        created: now,
+        createdBy: userId,
+        modified: now,
+        modifiedBy: userId,
+        noteId: null,
+        deleted: false
+      };
+      themesOut.push(theme);
+      liveThemes.push(theme);
+      themesAdded++;
+    }
+    if (notCodable) notices.push(`${plural2(notCodable, "code was", "codes were")} marked as a heading (not for coding) in the other tool. In Koali ${notCodable === 1 ? "it’s an ordinary code" : "they’re ordinary codes"}.`);
+    return { codes: out, themes: themesOut, added, matched, themesAdded, themesUpdated, notices };
+  }
+
+  // app/js/project/legacy-remap.js
+  var BADGE = "📝";
+  var MAX_BADGE_SHIFTS = 40;
+  var legacySelectionId = (segmentId) => uuidv5(`koali-legacy-selection:${segmentId}`);
+  var str = (v) => v == null ? "" : String(v);
+  function legacyKind(sourceType, parsed) {
+    if ((sourceType || "").startsWith("transcript-") || parsed.cues) return "transcript";
+    if (parsed.html) return "html";
+    if (parsed.pages && parsed.pages.length > 1) return "pages";
+    return "plain";
+  }
+  function buildLegacyMapping(sourceType, parsed) {
+    const kind = legacyKind(sourceType, parsed);
+    if (kind === "transcript") {
+      const cues = Array.isArray(parsed.cues) ? parsed.cues.filter(Boolean) : [];
+      const built2 = buildTranscript(cues);
+      const pieces = [];
+      let pos = 0, oldText = "";
+      cues.forEach((cue, i2) => {
+        const time = str(cue.startTime), speaker = str(cue.speaker), text = str(cue.text);
+        const nc = built2.render.cues[i2];
+        const newTimeLen = nc.speakerStart - nc.start - 3;
+        const newSpeakerLen = nc.textStart - nc.speakerStart - (cue.speaker ? 2 : 0);
+        pieces.push({
+          oldStart: pos,
+          oldSpeakerStart: pos + time.length,
+          oldTextStart: pos + time.length + speaker.length,
+          oldEnd: pos + time.length + speaker.length + text.length,
+          newLine: nc.start,
+          newTimeLen,
+          newSpeakerStart: nc.speakerStart,
+          newSpeakerLen,
+          newTextStart: nc.textStart,
+          newEnd: nc.end
+        });
+        oldText += time + speaker + text;
+        pos += time.length + speaker.length + text.length;
+      });
+      const map = (o, isEnd) => {
+        const p = findPiece(pieces, o, isEnd);
+        if (!p) return isEnd ? built2.text.length : 0;
+        if (isEnd ? o <= p.oldSpeakerStart : o < p.oldSpeakerStart) return p.newLine + 1 + Math.min(o - p.oldStart, p.newTimeLen);
+        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) {
+          if (!p.newSpeakerLen) return isEnd ? p.newLine + 1 + p.newTimeLen : p.newTextStart;
+          return p.newSpeakerStart + Math.min(o - p.oldSpeakerStart, p.newSpeakerLen);
+        }
+        return Math.min(p.newTextStart + (o - p.oldTextStart), p.newEnd);
+      };
+      return { kind, oldText, text: built2.text, render: built2.render, map };
+    }
+    if (kind === "pages") {
+      const pages = parsed.pages.filter(Boolean);
+      const built2 = buildPdf(pages);
+      const pieces = [];
+      let pos = 0, oldText = "";
+      pages.forEach((page, i2) => {
+        const label = `Page ${str(page.pageNum)}`, text = str(page.text);
+        const np = built2.render.pages[i2];
+        const prev = i2 > 0 ? built2.render.pages[i2 - 1].end : np.start;
+        pieces.push({
+          oldStart: pos,
+          oldTextStart: pos + label.length,
+          oldEnd: pos + label.length + text.length,
+          newStart: np.start,
+          newPrevEnd: prev,
+          newEnd: np.end,
+          nl: normalizeNewlines(text).mapOffset
+        });
+        oldText += label + text;
+        pos += label.length + text.length;
+      });
+      const map = (o, isEnd) => {
+        const p = findPiece(pieces, o, isEnd);
+        if (!p) return isEnd ? built2.text.length : 0;
+        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) return isEnd ? p.newPrevEnd : p.newStart;
+        return Math.min(p.newStart + p.nl(o - p.oldTextStart), p.newEnd);
+      };
+      return { kind, oldText, text: built2.text, render: built2.render, map };
+    }
+    if (kind === "html") {
+      const built2 = buildDocx(parsed.html);
+      const ins = built2.insertions;
+      const map = (o, isEnd) => Math.min(o + (isEnd ? countLess(ins, o) : countLessOrEqual(ins, o)), built2.text.length);
+      return { kind, oldText: htmlTextContent(parsed.html), text: built2.text, render: built2.render, map };
+    }
+    const raw = str(parsed.text ?? parsed.pages?.[0]?.text);
+    if (sourceType === "pdf") {
+      const pages = Array.isArray(parsed.pages) && parsed.pages.length ? parsed.pages : [{ pageNum: 1, text: raw }];
+      const built2 = buildPdf(pages);
+      const { mapOffset } = normalizeNewlines(raw);
+      return { kind, oldText: raw, text: built2.text, render: built2.render, map: (o) => Math.min(mapOffset(o), built2.text.length) };
+    }
+    const built = buildPlain(raw);
+    return { kind, oldText: raw, text: built.text, render: built.render, map: (o) => Math.min(built.mapOffset(o), built.text.length) };
+  }
+  function findPiece(pieces, o, isEnd) {
+    let lo = 0, hi = pieces.length - 1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1, p = pieces[mid];
+      if (isEnd ? o <= p.oldStart : o < p.oldStart) hi = mid - 1;
+      else if (isEnd ? o > p.oldEnd : o >= p.oldEnd) lo = mid + 1;
+      else return p;
+    }
+    if (!pieces.length) return null;
+    return o <= 0 ? pieces[0] : pieces[pieces.length - 1];
+  }
+  function countLess(sorted, v) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const m = lo + hi >> 1;
+      if (sorted[m] < v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
+  function countLessOrEqual(sorted, v) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const m = lo + hi >> 1;
+      if (sorted[m] <= v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
+  var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  var squash2 = (s) => str(s).split(BADGE).join("").replace(LONE_SURROGATE, "").replace(/\s+/g, "");
+  var upper = (s) => s.toUpperCase();
+  function squashWithIndex(text, toUpper = false) {
+    let out = "";
+    const idx = [];
+    for (let i2 = 0; i2 < text.length; i2++) {
+      if (text.startsWith(BADGE, i2)) {
+        i2 += BADGE.length - 1;
+        continue;
+      }
+      const code = text.charCodeAt(i2);
+      let ch = text[i2];
+      if (code >= 55296 && code <= 56319 && i2 + 1 < text.length) {
+        const next = text.charCodeAt(i2 + 1);
+        if (next >= 56320 && next <= 57343) {
+          ch = text.slice(i2, i2 + 2);
+        }
+      }
+      if (ch.length === 1 && (/\s/.test(ch) || code >= 55296 && code <= 57343)) continue;
+      const piece = toUpper ? ch.toUpperCase() : ch;
+      for (let k = 0; k < piece.length; k++) idx.push(i2);
+      out += piece;
+      i2 += ch.length - 1;
+    }
+    idx.push(text.length);
+    return { out, idx };
+  }
+  function keptPrefix(text, toUpper = false) {
+    const keep = new Uint32Array(text.length + 1);
+    let n = 0;
+    for (let i2 = 0; i2 < text.length; i2++) {
+      keep[i2] = n;
+      if (text.startsWith(BADGE, i2)) {
+        keep[i2 + 1] = n;
+        i2 += 1;
+        continue;
+      }
+      const code = text.charCodeAt(i2);
+      const lone = code >= 55296 && code <= 56319 && !(text.charCodeAt(i2 + 1) >= 56320 && text.charCodeAt(i2 + 1) <= 57343) || code >= 56320 && code <= 57343 && !(text.charCodeAt(i2 - 1) >= 55296 && text.charCodeAt(i2 - 1) <= 56319);
+      if (!/\s/.test(text[i2]) && !lone) {
+        if (!toUpper) n++;
+        else {
+          const isPair = code >= 55296 && code <= 56319;
+          const ch = isPair ? text.slice(i2, i2 + 2) : text[i2];
+          n += ch.toUpperCase().length;
+          if (isPair) {
+            keep[i2 + 1] = n;
+            i2++;
+          }
+        }
+      }
+    }
+    keep[text.length] = n;
+    return keep;
+  }
+  function trimRange(text, start, end) {
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    return { start, end };
+  }
+  function remapSegments(mapping, segments, opts = {}) {
+    const { oldText, text, map } = mapping;
+    const noteCreated = opts.noteCreated || /* @__PURE__ */ new Map();
+    const list = (Array.isArray(segments) ? segments : []).filter((s) => s && typeof s === "object");
+    const noted = list.filter((s) => s.noteId);
+    const K = Math.min(noted.length, MAX_BADGE_SHIFTS);
+    const keep = keptPrefix(oldText);
+    let keepUpper = null;
+    let index = null, indexUpper = null;
+    const counts = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
+    const placed = [];
+    const unplaced = [];
+    const expectedBadges = (seg) => {
+      const when = seg.created ? Date.parse(seg.created) : NaN;
+      let n = 0;
+      for (const other of noted) {
+        if (other === seg || !(other.end?.offset <= seg.start?.offset)) continue;
+        const nc = noteCreated.get(other.noteId);
+        if (nc && !Number.isNaN(when) && Date.parse(nc) > when) continue;
+        n++;
+      }
+      return Math.min(n, K);
+    };
+    const unplace = (seg) => {
+      counts.unplaced++;
+      unplaced.push({ ...seg, legacyText: seg.text, status: "unplaced" });
+    };
+    for (const seg of list) {
+      const target = squash2(seg.text);
+      const targetUpper = upper(target);
+      const oS = seg.start?.offset, oE = seg.end?.offset;
+      const hasOffsets = Number.isInteger(oS) && Number.isInteger(oE);
+      let found = null, status = null;
+      if (!target) {
+        if (hasOffsets && oS >= 0 && oE <= oldText.length && oS < oE) {
+          found = [oS, oE];
+          status = "exact";
+        }
+      } else if (hasOffsets) {
+        const matchesExact = (s, e) => s >= 0 && e <= oldText.length && s < e && keep[e] - keep[s] === target.length && squash2(oldText.slice(s, e)) === target;
+        const matchesUpper = (s, e) => {
+          if (!(s >= 0 && e <= oldText.length && s < e)) return false;
+          keepUpper ||= keptPrefix(oldText, true);
+          return keepUpper[e] - keepUpper[s] === targetUpper.length && upper(squash2(oldText.slice(s, e))) === targetUpper;
+        };
+        for (const matches of [matchesExact, matchesUpper]) {
+          const cands = [];
+          for (let a = 0; a <= K; a++) {
+            for (let b = a; b <= K; b++) {
+              const s = oS - 2 * a, e = oE - 2 * b;
+              if (matches(s, e) && !cands.some((c) => c.s === s && c.e === e)) cands.push({ s, e, a });
+            }
+          }
+          if (!cands.length) continue;
+          if (cands.length === 1) {
+            found = [cands[0].s, cands[0].e];
+            status = cands[0].a === 0 && cands[0].e === oE ? "exact" : "shifted";
+          } else {
+            const want = expectedBadges(seg);
+            const pick = cands.reduce((x2, y) => Math.abs(y.a - want) < Math.abs(x2.a - want) ? y : x2);
+            found = [pick.s, pick.e];
+            status = "ambiguous";
+          }
+          break;
+        }
+      }
+      if (!found && target) {
+        const hint = hasOffsets ? Math.max(0, oS - 2 * expectedBadges(seg)) : 0;
+        for (const [useUpper, needle] of [[false, target], [true, targetUpper]]) {
+          const ix = useUpper ? indexUpper ||= squashWithIndex(oldText, true) : index ||= squashWithIndex(oldText);
+          const hits = [];
+          for (let i2 = ix.out.indexOf(needle); i2 !== -1; i2 = ix.out.indexOf(needle, i2 + 1)) hits.push(i2);
+          if (!hits.length) continue;
+          const best = hits.reduce((b, i2) => Math.abs(ix.idx[i2] - hint) < Math.abs(ix.idx[b] - hint) ? i2 : b, hits[0]);
+          const s = ix.idx[best];
+          const last = ix.idx[best + needle.length - 1];
+          const e = last + (oldText.codePointAt(last) > 65535 ? 2 : 1);
+          found = [s, e];
+          status = hits.length === 1 ? "relocated" : "ambiguous";
+          break;
+        }
+      }
+      if (!found) {
+        unplace(seg);
+        continue;
+      }
+      let ns = map(found[0], false), ne = map(found[1], true);
+      if (ne < ns) ne = ns;
+      ({ start: ns, end: ne } = trimRange(text, ns, ne));
+      if (ne <= ns) {
+        unplace(seg);
+        continue;
+      }
+      const newText = text.slice(ns, ne);
+      counts[status]++;
+      const out = {
+        ...seg,
+        start: { ...seg.start || {}, offset: ns },
+        end: { ...seg.end || {}, offset: ne },
+        text: newText,
+        selectionId: legacySelectionId(seg.id),
+        status
+      };
+      if (status !== "exact" || squash2(newText) !== target) out.legacyText = seg.text;
+      placed.push(out);
+    }
+    return { segments: placed, unplaced, counts };
+  }
+
+  // app/js/refi/xml-writer.js
+  function el(name, attrs = {}, children = []) {
+    return { name, attrs, children: children.filter(Boolean) };
+  }
+  function textEl(name, text, attrs = {}, { allowEmpty = false } = {}) {
+    if (text == null || text === "" && !allowEmpty) return null;
+    return { name, attrs, children: [], text: String(text) };
+  }
+  var escapeLineSeparators = (s) => s.replace(/\u0085/g, "&#x85;").replace(/\u2028/g, "&#x2028;").replace(/\u2029/g, "&#x2029;");
+  function escapeXmlText(s) {
+    return escapeLineSeparators(replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#13;"));
+  }
+  function escapeXmlAttr(s) {
+    return replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;").replace(/[\u0085\u2028\u2029]/g, (c) => `&#x${c.charCodeAt(0).toString(16)};`);
+  }
+  function attrsToString(attrs) {
+    let out = "";
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === void 0 || v === null || v === "") continue;
+      out += ` ${k}="${escapeXmlAttr(typeof v === "boolean" ? String(v) : v)}"`;
+    }
+    return out;
+  }
+  function serializeElement(root, baseIndent = "") {
+    const out = [];
+    const stack = [{ node: root, indent: baseIndent, i: -1 }];
+    while (stack.length) {
+      const f = stack[stack.length - 1];
+      const { node, indent } = f;
+      if (f.i === -1) {
+        const open = `<${node.name}${attrsToString(node.attrs)}`;
+        if (node.text != null) {
+          out.push(`${indent}${open}>${escapeXmlText(node.text)}</${node.name}>`);
+          stack.pop();
+          continue;
+        }
+        if (!node.children.length) {
+          out.push(`${indent}${open}/>`);
+          stack.pop();
+          continue;
+        }
+        out.push(`${indent}${open}>`);
+        f.i = 0;
+      }
+      if (f.i < node.children.length) {
+        stack.push({ node: node.children[f.i++], indent: indent.length < 80 ? `${indent}  ` : indent, i: -1 });
+      } else {
+        out.push(`${indent}</${node.name}>`);
+        stack.pop();
+      }
+    }
+    return out.join("\n");
+  }
+  function serializeDocument(root) {
+    return `<?xml version="1.0" encoding="utf-8"?>
+${serializeElement(root)}
+`;
+  }
+  function xmlDateTime(value) {
+    if (value == null || value === "") return void 0;
+    let d;
+    if (value instanceof Date) d = value;
+    else if (typeof value === "string") {
+      const s = value.trim();
+      d = new Date(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s}Z` : s);
+    } else return void 0;
+    if (Number.isNaN(d.getTime())) return void 0;
+    const year = d.getUTCFullYear();
+    if (year < 1 || year > 9999) return void 0;
+    return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
+  // app/js/refi/serialize.js
+  var PROJECT_NS = "urn:QDA-XML:project:1.0";
+  var CODEBOOK_NS = "urn:QDA-XML:codebook:1.0";
+  var GUID_RE = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})$/;
+  var RGB_RE = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
+  var DIRECTIONS = /* @__PURE__ */ new Set(["Associative", "OneWay", "Bidirectional"]);
+  var VALUE_ELEMENT = {
+    Text: "TextValue",
+    Boolean: "BooleanValue",
+    Integer: "IntegerValue",
+    Float: "FloatValue",
+    Date: "DateValue",
+    DateTime: "DateTimeValue"
+  };
+  var VALUE_FORMS = {
+    Boolean: /^(true|false|1|0)$/,
+    Integer: /^[+-]?\d+$/,
+    Float: /^[+-]?(\d+(\.\d*)?|\.\d+)$/,
+    Date: /^\d{4}-\d{2}-\d{2}(Z|[+-]\d{2}:\d{2})?$/
+  };
+  var guidKey = (g) => String(g ?? "").replace(/^\{|\}$/g, "").toLowerCase();
+  var color = (c) => typeof c === "string" && RGB_RE.test(c.trim()) ? c.trim() : void 0;
+  var nameOr = (n, fallback) => n != null && String(n).trim() !== "" ? String(n) : fallback;
+  function makeContext(model) {
+    const users = new Set((model.users || []).map((u) => guidKey(u.guid)));
+    return { user: (g) => g && users.has(guidKey(g)) ? g : void 0 };
+  }
+  var noteRefs2 = (guids) => (guids || []).map((g) => el("NoteRef", { targetGUID: g }));
+  function codingEl(c, ctx) {
+    return el("Coding", { guid: c.guid, creatingUser: ctx.user(c.creatingUser), creationDateTime: xmlDateTime(c.creationDateTime) }, [
+      el("CodeRef", { targetGUID: c.codeGuid }),
+      ...noteRefs2(c.noteGuids)
+    ]);
+  }
+  function selectionEl(s, ctx) {
+    return el("PlainTextSelection", {
+      guid: s.guid,
+      name: s.name,
+      startPosition: s.start,
+      endPosition: s.end,
+      creatingUser: ctx.user(s.creatingUser),
+      creationDateTime: xmlDateTime(s.creationDateTime),
+      modifyingUser: ctx.user(s.modifyingUser),
+      modifiedDateTime: xmlDateTime(s.modifiedDateTime)
+    }, [
+      textEl("Description", s.description),
+      ...(s.codings || []).map((c) => codingEl(c, ctx)),
+      ...noteRefs2(s.noteGuids)
+    ]);
+  }
+  function variableValueEl(v) {
+    const type = VALUE_ELEMENT[v.type] ? v.type : "Text";
+    let value = v.value == null ? "" : String(v.value);
+    if (type === "DateTime") value = xmlDateTime(value) || "";
+    else if (VALUE_FORMS[type]) value = value.trim();
+    if (type !== "Text" && !(type === "DateTime" ? value : VALUE_FORMS[type].test(value))) return null;
+    return el("VariableValue", {}, [
+      el("VariableRef", { targetGUID: v.variableGuid }),
+      textEl(VALUE_ELEMENT[type], value, {}, { allowEmpty: true })
+    ]);
+  }
+  var sourceDateAttrs = (s, ctx) => ({
+    creatingUser: ctx.user(s.creatingUser),
+    creationDateTime: xmlDateTime(s.creationDateTime),
+    modifyingUser: ctx.user(s.modifyingUser),
+    modifiedDateTime: xmlDateTime(s.modifiedDateTime)
+  });
+  function textSourceEl(tag, s, ctx) {
+    const hasPath = !!s.plainTextPath;
+    return el(tag, {
+      guid: s.guid,
+      name: s.name,
+      richTextPath: s.richTextPath,
+      plainTextPath: s.plainTextPath,
+      ...sourceDateAttrs(s, ctx)
+    }, [
+      textEl("Description", s.description),
+      hasPath ? null : textEl("PlainTextContent", s.plainTextContent ?? "", {}, { allowEmpty: true }),
+      ...(s.selections || []).map((sel) => selectionEl(sel, ctx)),
+      ...(s.codings || []).map((c) => codingEl(c, ctx)),
+      ...noteRefs2(s.noteGuids),
+      ...(s.variableValues || []).map(variableValueEl)
+    ]);
+  }
+  function sourceEl(s, ctx) {
+    if (s.type === "pdf") {
+      return el("PDFSource", { guid: s.guid, name: s.name, path: s.path, currentPath: s.currentPath, ...sourceDateAttrs(s, ctx) }, [
+        textEl("Description", s.description),
+        s.representation ? textSourceEl("Representation", s.representation, ctx) : null,
+        ...(s.codings || []).map((c) => codingEl(c, ctx)),
+        ...noteRefs2(s.noteGuids),
+        ...(s.variableValues || []).map(variableValueEl)
+      ]);
+    }
+    return textSourceEl("TextSource", s, ctx);
+  }
+  function codeEls(codes, { withNotes }) {
+    const roots = [];
+    const stack = [...codes || []].reverse().map((c) => ({ c, parent: null }));
+    while (stack.length) {
+      const { c, parent } = stack.pop();
+      const e = el("Code", { guid: c.guid, name: nameOr(c.name, "Unnamed code"), isCodable: c.isCodable !== false, color: color(c.color) }, [
+        textEl("Description", c.description),
+        ...withNotes ? noteRefs2(c.noteGuids) : []
+      ]);
+      (parent ? parent.children : roots).push(e);
+      for (const ch of [...c.children || []].reverse()) stack.push({ c: ch, parent: e });
+    }
+    return roots;
+  }
+  var nonEmpty = (name, items) => items && items.length ? el(name, {}, items) : null;
+  function failIfProblems(problems, what) {
+    if (!problems.length) return;
+    const err2 = new Error(`${what} failed its integrity check:
+- ${problems.slice(0, 20).join("\n- ")}`);
+    err2.problems = problems;
+    throw err2;
+  }
+  function toQde(model) {
+    failIfProblems(checkIntegrity(model), "REFI-QDA project");
+    const ctx = makeContext(model);
+    const root = el("Project", {
+      xmlns: PROJECT_NS,
+      name: nameOr(model.name, "Untitled Project"),
+      origin: model.origin,
+      creatingUserGUID: ctx.user(model.creatingUserGUID),
+      creationDateTime: xmlDateTime(model.creationDateTime),
+      modifyingUserGUID: ctx.user(model.modifyingUserGUID),
+      modifiedDateTime: xmlDateTime(model.modifiedDateTime)
+    }, [
+      nonEmpty("Users", (model.users || []).map((u) => el("User", { guid: u.guid, name: u.name }))),
+      model.codes && model.codes.length ? el("CodeBook", {}, [el("Codes", {}, codeEls(model.codes, { withNotes: true }))]) : null,
+      nonEmpty("Variables", (model.variables || []).map((v) => el("Variable", { guid: v.guid, name: nameOr(v.name, "Variable"), typeOfVariable: VALUE_ELEMENT[v.type] ? v.type : "Text" }, [textEl("Description", v.description)]))),
+      nonEmpty("Sources", (model.sources || []).map((s) => sourceEl(s, ctx))),
+      nonEmpty("Notes", (model.notes || []).map((n) => textSourceEl("Note", n, ctx))),
+      nonEmpty("Links", (model.links || []).map((l) => el("Link", {
+        guid: l.guid,
+        name: l.name,
+        direction: DIRECTIONS.has(l.direction) ? l.direction : void 0,
+        color: color(l.color),
+        originGUID: l.originGUID,
+        targetGUID: l.targetGUID
+      }, noteRefs2(l.noteGuids)))),
+      nonEmpty("Sets", (model.sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
+        textEl("Description", s.description),
+        ...(s.memberCodes || []).map((g) => el("MemberCode", { targetGUID: g })),
+        ...(s.memberSources || []).map((g) => el("MemberSource", { targetGUID: g })),
+        ...(s.memberNotes || []).map((g) => el("MemberNote", { targetGUID: g }))
+      ]))),
+      textEl("Description", model.description),
+      ...noteRefs2(model.projectNoteGuids)
+    ]);
+    return serializeDocument(root);
+  }
+  function toQdc({ origin, codes, sets }) {
+    const problems = [];
+    const seen = /* @__PURE__ */ new Set();
+    walkCodes(codes, (c) => checkGuid(c.guid, `code "${c.name}"`, problems, seen));
+    const codeGuids = /* @__PURE__ */ new Set();
+    walkCodes(codes, (c) => codeGuids.add(guidKey(c.guid)));
+    for (const s of sets || []) {
+      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
+      for (const g of s.memberCodes || []) if (!codeGuids.has(guidKey(g))) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
+    }
+    if (!codes || !codes.length) problems.push("there are no codes to export");
+    failIfProblems(problems, "REFI-QDA codebook");
+    const root = el("CodeBook", { xmlns: CODEBOOK_NS, origin }, [
+      el("Codes", {}, codeEls(codes, { withNotes: false })),
+      nonEmpty("Sets", (sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
+        textEl("Description", s.description),
+        ...(s.memberCodes || []).map((g) => el("MemberCode", { guid: g }))
+      ])))
+    ]);
+    return serializeDocument(root);
+  }
+  function walkCodes(codes, fn) {
+    const stack = [...codes || []].reverse();
+    while (stack.length) {
+      const c = stack.pop();
+      fn(c);
+      for (const ch of [...c.children || []].reverse()) stack.push(ch);
+    }
+  }
+  function checkGuid(guid, what, problems, seen) {
+    if (!guid || !GUID_RE.test(guid)) problems.push(`${what} has an invalid GUID: ${guid}`);
+    else if (seen.has(guidKey(guid))) problems.push(`duplicate GUID ${guid} (${what})`);
+    else seen.add(guidKey(guid));
+  }
+  var validPosition = (n) => Number.isSafeInteger(n) && n >= 0;
+  function checkIntegrity(model) {
+    const problems = [];
+    const seen = /* @__PURE__ */ new Set();
+    const codes = /* @__PURE__ */ new Set(), notes = /* @__PURE__ */ new Set(), sources = /* @__PURE__ */ new Set(), variables = /* @__PURE__ */ new Set();
+    const has = (set, g) => set.has(guidKey(g));
+    for (const u of model.users || []) checkGuid(u.guid, `user "${u.name}"`, problems, seen);
+    walkCodes(model.codes, (c) => {
+      checkGuid(c.guid, `code "${c.name}"`, problems, seen);
+      codes.add(guidKey(c.guid));
+    });
+    for (const v of model.variables || []) {
+      checkGuid(v.guid, `variable "${v.name}"`, problems, seen);
+      variables.add(guidKey(v.guid));
+    }
+    for (const n of model.notes || []) {
+      checkGuid(n.guid, `note "${n.name}"`, problems, seen);
+      notes.add(guidKey(n.guid));
+    }
+    const checkNotes = (guids, what) => {
+      for (const g of guids || []) if (!has(notes, g)) problems.push(`${what} refers to a note that doesn't exist (${g})`);
+    };
+    walkCodes(model.codes, (c) => checkNotes(c.noteGuids, `code "${c.name}"`));
+    const checkCoding = (c, what) => {
+      checkGuid(c.guid, `coding in ${what}`, problems, seen);
+      if (!has(codes, c.codeGuid)) problems.push(`a coding in ${what} refers to a code that doesn't exist (${c.codeGuid})`);
+      checkNotes(c.noteGuids, `coding ${c.guid}`);
+    };
+    const checkTextSource = (s, what) => {
+      for (const sel of s.selections || []) {
+        checkGuid(sel.guid, `selection in ${what}`, problems, seen);
+        if (!(validPosition(sel.start) && validPosition(sel.end) && sel.start <= sel.end)) {
+          problems.push(`a selection in ${what} has invalid positions ${sel.start}–${sel.end}`);
+        } else if (Number.isInteger(s.textLength) && sel.end > s.textLength) {
+          problems.push(`a selection in ${what} ends at ${sel.end}, beyond the text length ${s.textLength}`);
+        }
+        for (const c of sel.codings || []) checkCoding(c, what);
+        checkNotes(sel.noteGuids, `selection ${sel.guid}`);
+      }
+      for (const c of s.codings || []) checkCoding(c, what);
+      checkNotes(s.noteGuids, what);
+      for (const vv of s.variableValues || []) if (!has(variables, vv.variableGuid)) problems.push(`${what} refers to a variable that doesn't exist (${vv.variableGuid})`);
+    };
+    for (const s of model.sources || []) {
+      const what = `source "${s.name}"`;
+      checkGuid(s.guid, what, problems, seen);
+      sources.add(guidKey(s.guid));
+      if (s.type === "pdf") {
+        if (!s.path) problems.push(`${what} has no file path`);
+        if (s.representation) {
+          checkGuid(s.representation.guid, `text of ${what}`, problems, seen);
+          checkTextSource(s.representation, `text of ${what}`);
+        }
+        for (const c of s.codings || []) checkCoding(c, what);
+        checkNotes(s.noteGuids, what);
+      } else {
+        checkTextSource(s, what);
+      }
+    }
+    const all = new Set(seen);
+    for (const l of model.links || []) {
+      checkGuid(l.guid, `link ${l.guid}`, problems, seen);
+      for (const g of [l.originGUID, l.targetGUID]) if (!all.has(guidKey(g))) problems.push(`link ${l.guid} refers to something that doesn't exist (${g})`);
+      checkNotes(l.noteGuids, `link ${l.guid}`);
+    }
+    for (const s of model.sets || []) {
+      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
+      for (const g of s.memberCodes || []) if (!has(codes, g)) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
+      for (const g of s.memberSources || []) if (!has(sources, g)) problems.push(`set "${s.name}" refers to a document that doesn't exist (${g})`);
+      for (const g of s.memberNotes || []) if (!has(notes, g)) problems.push(`set "${s.name}" refers to a note that doesn't exist (${g})`);
+    }
+    checkNotes(model.projectNoteGuids, "the project");
+    return problems;
   }
 
   // app/js/parsers/text.js
@@ -1146,6 +4921,1082 @@
     };
   }
 
+  // app/js/utils/export.js
+  function notesToCSV(notes) {
+    const header = "Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified";
+    const active = (notes || []).filter((n) => !n.deleted);
+    const rows = active.map((n) => [
+      n.id,
+      csvEscape2(n.title || ""),
+      csvEscape2(n.type || ""),
+      csvEscape2((n.tags || []).join("; ")),
+      csvEscape2(n.linkedTo?.type || ""),
+      csvEscape2(n.linkedTo?.id || ""),
+      csvEscape2(n.content || ""),
+      csvEscape2(n.createdBy || ""),
+      n.created || "",
+      csvEscape2(n.modifiedBy || ""),
+      n.modified || ""
+    ].join(","));
+    return [header, ...rows].join("\n");
+  }
+  function themesToCSV(themes, codes, codings) {
+    const codeMap = {};
+    for (const c of codes || []) codeMap[c.id] = c;
+    const segCounts = {};
+    for (const coding of Object.values(codings || {})) {
+      for (const seg of coding.segments || []) {
+        const cid = seg.codeId;
+        segCounts[cid] = (segCounts[cid] || 0) + 1;
+      }
+    }
+    const header = "Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified";
+    const active = (themes || []).filter((t) => !t.deleted);
+    const rows = active.map((t) => {
+      const codeNames = (t.codeIds || []).map((id) => codeMap[id]?.name || "").filter(Boolean);
+      const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+      return [
+        t.id,
+        csvEscape2(t.name || ""),
+        csvEscape2(t.description || ""),
+        t.color || "",
+        (t.codeIds || []).length,
+        segCount,
+        csvEscape2(codeNames.join("; ")),
+        csvEscape2(t.createdBy || ""),
+        t.created || "",
+        csvEscape2(t.modifiedBy || ""),
+        t.modified || ""
+      ].join(",");
+    });
+    return [header, ...rows].join("\n");
+  }
+  function allCodedSegmentsToCSV(codings, sources, codes) {
+    const sourceMap = {};
+    for (const s of sources || []) sourceMap[s.id] = s;
+    const codeMap = {};
+    for (const c of codes || []) codeMap[c.id] = c;
+    const header = "Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At";
+    const rows = [];
+    for (const [sourceId, coding] of Object.entries(codings || {})) {
+      const src = sourceMap[sourceId];
+      const docName = src ? src.title : sourceId;
+      for (const seg of coding.segments || []) {
+        if (seg.deleted) continue;
+        const code = codeMap[seg.codeId];
+        const location = seg.start?.page ? `Page ${seg.start.page}` : seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` : `Offset ${seg.start?.offset || 0}`;
+        rows.push([
+          seg.id,
+          csvEscape2(docName),
+          csvEscape2(location),
+          csvEscape2(seg.speaker || ""),
+          csvEscape2(seg.text || ""),
+          csvEscape2(code?.name || ""),
+          code?.color || "",
+          csvEscape2(seg.createdBy || ""),
+          seg.created || ""
+        ].join(","));
+      }
+    }
+    return [header, ...rows].join("\n");
+  }
+  function queryResultsToCSV(results, query, sources) {
+    const sourceMap = {};
+    for (const s of sources || []) sourceMap[s.id] = s;
+    const header = "Segment ID,Document,Location,Speaker,Text,Code,Coded By,Coded At";
+    const rows = results.map((r) => {
+      const src = sourceMap[r.sourceId];
+      const docName = src ? src.title : r.sourceId;
+      const location = r.segment.start?.page ? `Page ${r.segment.start.page}` : r.segment.start?.cueIndex != null ? `Cue ${r.segment.start.cueIndex}` : `Offset ${r.segment.start?.offset || 0}`;
+      return [
+        r.segment.id,
+        csvEscape2(docName),
+        csvEscape2(location),
+        csvEscape2(r.segment.speaker || ""),
+        csvEscape2(r.segment.text),
+        csvEscape2(r.code?.name || ""),
+        r.segment.createdBy,
+        r.segment.created
+      ].join(",");
+    });
+    return [header, ...rows].join("\n");
+  }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  function downloadCSV(csvString, filename) {
+    const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+    downloadBlob(blob, filename);
+  }
+  function downloadDataURL(dataURL, filename) {
+    const a = document.createElement("a");
+    a.href = dataURL;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  function printCodebookPDF(codes, segmentCounts = {}) {
+    const active = codes.filter((c) => !c.deleted);
+    const codeMap = {};
+    for (const c of active) codeMap[c.id] = c;
+    function renderCodeRow(code, depth) {
+      const parent = code.parentId ? codeMap[code.parentId]?.name || "" : "";
+      const count = segmentCounts[code.id] || 0;
+      const indent = depth * 20;
+      return `
+      <tr>
+        <td style="padding-left:${indent + 8}px;">
+          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${safeColor(code.color)};margin-right:6px;vertical-align:middle;"></span>
+          <strong>${esc(code.name)}</strong>
+        </td>
+        <td>${esc(parent)}</td>
+        <td>${esc(code.description)}</td>
+        <td style="text-align:center;">${count}</td>
+      </tr>
+    `;
+    }
+    function buildTree(codes2) {
+      const roots = codes2.filter((c) => !c.parentId);
+      function children(parentId) {
+        return codes2.filter((c) => c.parentId === parentId);
+      }
+      function renderNode(code, depth) {
+        let html2 = renderCodeRow(code, depth);
+        for (const child of children(code.id)) {
+          html2 += renderNode(child, depth + 1);
+        }
+        return html2;
+      }
+      return roots.map((c) => renderNode(c, 0)).join("");
+    }
+    const html = `<!DOCTYPE html><html><head><title>Codebook</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px; padding: 24px; }
+      h1 { font-size: 20px; margin-bottom: 16px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: left; font-size: 11px; text-transform: uppercase; color: #666; padding: 6px 8px; border-bottom: 2px solid #ddd; }
+      td { padding: 6px 8px; border-bottom: 1px solid #eee; font-size: 13px; vertical-align: top; }
+      @media print { body { padding: 0; } }
+    </style></head><body>
+    <h1>Codebook</h1>
+    <p style="color:#666;margin-bottom:16px;">Generated ${(/* @__PURE__ */ new Date()).toLocaleDateString()} &mdash; ${active.length} codes</p>
+    <table>
+      <thead><tr><th>Code</th><th>Parent</th><th>Description</th><th>Segments</th></tr></thead>
+      <tbody>${buildTree(active)}</tbody>
+    </table>
+  </body></html>`;
+    const win = window.open("", "_blank");
+    win.document.write(html);
+    win.document.close();
+    win.print();
+  }
+  function esc(str2) {
+    if (!str2) return "";
+    return str2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function csvEscape2(str2) {
+    if (!str2) return "";
+    str2 = String(str2);
+    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
+      return '"' + str2.replace(/"/g, '""') + '"';
+    }
+    return str2;
+  }
+
+  // app/js/version.js
+  var KOALI_VERSION = "0.2.0";
+  var KOALI_ORIGIN = `Koali ${KOALI_VERSION}`;
+
+  // app/js/components/refi-export.js
+  var PARSERS = {
+    "text": parseText,
+    "transcript-vtt": parseVTT,
+    "transcript-srt": parseSRT,
+    "transcript-zoom-json": parseZoomJSON,
+    "docx": parseDOCX,
+    "transcript-teams-docx": parseDOCX,
+    "pdf": parsePDF
+  };
+  var STATUS_LABELS = {
+    exact: "Exported",
+    shifted: "Exported",
+    relocated: "Exported",
+    ambiguous: "Exported — check it’s the right passage",
+    changed: "Exported — the document’s text has changed, check the passage",
+    unplaced: "Not exported — text not found in the document",
+    "missing-document": "Not exported — document couldn’t be read",
+    "deleted-code": "Not exported — its code was deleted"
+  };
+  var CACHE_TIMEOUT_MS = 4e3;
+  var plural3 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote3 = (s) => `“${s}”`;
+  var tick = () => new Promise((r) => setTimeout(r, 0));
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
+  }
+  function plausibleParse(type, parsed) {
+    if (!parsed || typeof parsed !== "object") return false;
+    if (type.startsWith("transcript-")) return Array.isArray(parsed.cues);
+    if (type === "docx") return typeof parsed.html === "string" || Array.isArray(parsed.cues);
+    if (type === "pdf") return Array.isArray(parsed.pages) && parsed.pages.every((p) => p && typeof p.text === "string");
+    return typeof parsed.text === "string";
+  }
+  async function loadLegacyDocument(source, storage2, { needBytes = false } = {}) {
+    const type = source.type || "";
+    let parsed = null;
+    try {
+      const cached = await withTimeout(storage2.getCached(`parsed-${source.id}`), CACHE_TIMEOUT_MS);
+      if (plausibleParse(type, cached)) parsed = cached;
+    } catch {
+    }
+    let file = null, problem = null;
+    if (!parsed || needBytes) {
+      try {
+        file = await storage2.readFile(`sources/${source.filename}`);
+      } catch (e) {
+        problem = e?.name === "NotFoundError" || e?.name === "TypeMismatchError" ? "missing" : "unreadable";
+      }
+      if (file && source.size && file.size !== source.size) {
+        file = null;
+        problem = "replaced";
+      }
+    }
+    if (!parsed) {
+      const parser = PARSERS[type];
+      if (!parser) problem = problem || "unsupported";
+      else if (file) {
+        try {
+          parsed = await parser(file);
+        } catch {
+          parsed = null;
+        }
+        if (!plausibleParse(type, parsed) && !plausibleParse(parsed?.type || "", parsed)) {
+          parsed = null;
+          problem = "corrupt";
+        }
+      }
+    }
+    let bytes = null;
+    if (parsed && needBytes && file) {
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+      }
+    }
+    return { parsed, bytes, problem: parsed ? null : problem || "missing" };
+  }
+  async function loadCanonicalDocument(source, storage2, { needBytes = false } = {}) {
+    let text;
+    try {
+      text = await (await storage2.readFile(`sources/${source.textFile}`)).text();
+    } catch (e) {
+      return { text: null, problem: e?.name === "NotFoundError" || e?.name === "TypeMismatchError" ? "missing" : "unreadable" };
+    }
+    let render = null;
+    if (source.renderFile) {
+      try {
+        render = JSON.parse(await (await storage2.readFile(`sources/${source.renderFile}`)).text());
+      } catch {
+      }
+    }
+    let bytes = null;
+    if (needBytes && source.originalFile) {
+      try {
+        bytes = new Uint8Array(await (await storage2.readFile(`sources/${source.originalFile}`)).arrayBuffer());
+      } catch {
+      }
+    }
+    return { text, render, bytes, problem: null };
+  }
+  function documentProblemMessage(title, problem, lostCount) {
+    const lost = lostCount ? ` ${lostCount === 1 ? "Its coded segment wasn’t" : `Its ${lostCount} coded segments weren’t`} exported either.` : "";
+    const why = {
+      missing: "its file is missing from your project folder",
+      replaced: "the copy in your project folder has been replaced by a different file with the same name",
+      unreadable: "Koali couldn’t open its file (it may still be downloading from your cloud storage)",
+      corrupt: "its file couldn’t be read (it may be damaged)",
+      unsupported: "Koali can’t read this type of file"
+    }[problem] || "its file couldn’t be read";
+    return `${quote3(title)} wasn’t exported because ${why}.${lost}`;
+  }
+  async function convertLegacyProject(state2, storage2, onProgress = () => {
+  }, opts = {}) {
+    const { pdfAsText = true, includeDocx = true } = opts;
+    const manifest = Array.isArray(state2.get("sources.manifest")) ? state2.get("sources.manifest") : [];
+    const codings = state2.get("codings") || {};
+    const rows = [];
+    const totals = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
+    const missingDocs = [];
+    const sources = [];
+    const newCodings = {};
+    const noteCreated = new Map(Object.values(state2.get("notes.items") || {}).filter((n) => n?.id && n.created).map((n) => [n.id, n.created]));
+    const giveUp = (src, segments, problem) => {
+      missingDocs.push({ title: src.title, problem, segmentIds: segments.map((s) => s.id) });
+      sources.push({ ...src, text: null, textMissingReported: true });
+      newCodings[src.id] = { segments };
+      for (const seg of segments) rows.push({ source: src.title, seg, status: "missing-document", newText: "" });
+    };
+    for (let i2 = 0; i2 < manifest.length; i2++) {
+      const src = manifest[i2];
+      if (!src || !src.id) continue;
+      onProgress(`Preparing ${src.title} (${i2 + 1} of ${manifest.length})…`);
+      await tick();
+      const segments = (Array.isArray(codings[src.id]?.segments) ? codings[src.id].segments : []).filter(Boolean);
+      const needBytes = src.type === "docx" && includeDocx || src.type === "pdf" && !pdfAsText;
+      if (src.textModel === "canonical") {
+        const doc2 = await loadCanonicalDocument(src, storage2, { needBytes });
+        if (doc2.text == null) {
+          giveUp(src, segments, doc2.problem);
+          continue;
+        }
+        const checked = segments.map((seg) => {
+          const s = seg.start?.offset, e = seg.end?.offset;
+          if (seg.deleted || seg.unplaced) return seg;
+          if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > doc2.text.length || s >= e) {
+            totals.unplaced++;
+            rows.push({ source: src.title, seg, status: "unplaced", newText: "" });
+            return { ...seg, unplaced: true };
+          }
+          const now = doc2.text.slice(s, e);
+          const status = typeof seg.text === "string" && seg.text !== now ? "changed" : "exact";
+          totals[status] = (totals[status] || 0) + 1;
+          rows.push({ source: src.title, seg, status, newText: now });
+          return seg;
+        });
+        newCodings[src.id] = { segments: checked };
+        sources.push({ ...src, text: doc2.text, render: doc2.render, originalBytes: doc2.bytes });
+        continue;
+      }
+      const doc = await loadLegacyDocument(src, storage2, { needBytes });
+      if (!doc.parsed) {
+        giveUp(src, segments, doc.problem);
+        continue;
+      }
+      let mapping, result;
+      try {
+        mapping = buildLegacyMapping(src.type, doc.parsed);
+        result = remapSegments(mapping, segments, { noteCreated });
+      } catch {
+        giveUp(src, segments, "corrupt");
+        continue;
+      }
+      for (const [k, v] of Object.entries(result.counts)) totals[k] += v;
+      for (const seg of result.segments) rows.push({ source: src.title, seg, status: seg.status, newText: seg.text });
+      for (const seg of result.unplaced) rows.push({ source: src.title, seg, status: "unplaced", newText: "" });
+      newCodings[src.id] = { segments: [...result.segments, ...result.unplaced.map((s) => ({ ...s, unplaced: true }))] };
+      sources.push({ ...src, text: mapping.text, render: mapping.render, originalBytes: doc.bytes });
+    }
+    const me = state2.get("user") || {};
+    const users = me.id ? [{ id: me.id, name: me.displayName || "Me", color: me.color }] : [];
+    const known = Array.isArray(state2.get("project.users")) ? state2.get("project.users") : [];
+    for (const u of known) if (u?.id && u.id !== me.id) users.push({ id: u.id, name: u.name || "Coder", color: u.color });
+    const noteItems = state2.get("notes.items") || {};
+    const noteRefs3 = Array.isArray(state2.get("notes.manifest")) ? state2.get("notes.manifest") : [];
+    const notes = noteRefs3.map((r) => noteItems[r?.id]).filter(Boolean);
+    return {
+      input: {
+        project: state2.get("project") || {},
+        users,
+        codes: state2.get("codebook.codes") || [],
+        sources,
+        codings: newCodings,
+        notes,
+        themes: state2.get("themes.themes") || [],
+        groups: state2.get("sources.groups") || [],
+        queries: state2.get("queries.saved") || []
+      },
+      totals,
+      rows,
+      missingDocs,
+      /** Plain-language problems (for callers that only need "anything wrong?"). */
+      get issues() {
+        return missingDocs.map((d) => documentProblemMessage(d.title, d.problem, d.segmentIds.length));
+      }
+    };
+  }
+  function safeName(s, fallback = "koali-project") {
+    let n = String(s ?? "").replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
+    if (n.length > 100) n = n.slice(0, 100).trim();
+    return n || fallback;
+  }
+  async function chooseSaveTarget(suggestedName, description, mime, ext) {
+    if (typeof window.showSaveFilePicker !== "function") return { download: true, name: suggestedName };
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
+      return { handle, name: handle.name || suggestedName };
+    } catch (e) {
+      if (e?.name === "AbortError") return null;
+      return { download: true, name: suggestedName, fallbackReason: e?.message || "picker unavailable" };
+    }
+  }
+  async function writeTarget(target, bytes, mime) {
+    const blob = new Blob([bytes], { type: mime });
+    if (target.handle) {
+      let writable = null;
+      try {
+        writable = await target.handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return { savedAs: target.name, downloaded: false };
+      } catch (e) {
+        try {
+          await writable?.abort();
+        } catch {
+        }
+        downloadBlob(blob, target.name);
+        return { savedAs: target.name, downloaded: true, writeError: e?.message || String(e) };
+      }
+    }
+    downloadBlob(blob, target.name);
+    return { savedAs: target.name, downloaded: true, fallbackReason: target.fallbackReason };
+  }
+  var exporting = false;
+  function whenDialogFree(state2, fn) {
+    const modal = state2.get("ui.modal");
+    if (modal == null || modal === "settings") {
+      fn();
+      return;
+    }
+    const unsubscribe = state2.subscribe("ui.modal", (m) => {
+      if (m == null) {
+        unsubscribe();
+        fn();
+      }
+    });
+  }
+  async function saveWhenReady(state2, { bytes, name, description, mime, ext }) {
+    const save = async () => {
+      const target = await chooseSaveTarget(name, description, mime, ext);
+      if (!target) return null;
+      return writeTarget(target, bytes, mime);
+    };
+    const activationAlive = typeof navigator !== "undefined" && navigator.userActivation ? navigator.userActivation.isActive : true;
+    if (activationAlive || typeof window.showSaveFilePicker !== "function") return save();
+    return new Promise((resolve) => {
+      whenDialogFree(state2, () => {
+        const modal = document.getElementById("modal-content");
+        modal.innerHTML = `
+        <div class="modal-header"><h2>Your export is ready</h2><button class="modal-close" id="refi-ready-close">&times;</button></div>
+        <div class="modal-body"><p>Choose where to save <strong>${escapeHtml(name)}</strong>.</p></div>
+        <div class="modal-footer">
+          <button class="btn" id="refi-ready-cancel">Cancel</button>
+          <button class="btn btn-primary" id="refi-ready-save">Save…</button>
+        </div>`;
+        state2.set("ui.modal", "refi-ready", { trackDirty: false });
+        let done = false;
+        const finish = (result) => {
+          if (done) return;
+          done = true;
+          resolve(result);
+        };
+        const cancel = () => {
+          state2.set("ui.modal", null, { trackDirty: false });
+          finish(null);
+        };
+        modal.querySelector("#refi-ready-close").addEventListener("click", cancel);
+        modal.querySelector("#refi-ready-cancel").addEventListener("click", cancel);
+        modal.querySelector("#refi-ready-save").addEventListener("click", async () => {
+          const result = await save();
+          if (!result) return;
+          state2.set("ui.modal", null, { trackDirty: false });
+          finish(result);
+        });
+      });
+    });
+  }
+  async function exportProjectQdpx(state2, storage2, { pdfAsText = true, crlf = false } = {}) {
+    if (exporting) return;
+    exporting = true;
+    const setStatus = (s) => state2.set("ui.status", s, { trackDirty: false });
+    try {
+      const conversion = await convertLegacyProject(state2, storage2, setStatus, { pdfAsText, includeDocx: true });
+      setStatus("Building the REFI-QDA project…");
+      await tick();
+      const result = koaliToRefi(conversion.input, { origin: KOALI_ORIGIN, pdfAsText, crlf, htmlToText: htmlToPlainText });
+      const zip = packQdpx({ qde: toQde(result.model), files: result.files });
+      setStatus("Export ready");
+      const saved = await saveWhenReady(state2, {
+        bytes: zip,
+        name: `${safeName(state2.get("project.name"))}.qdpx`,
+        description: "REFI-QDA Project",
+        mime: "application/zip",
+        ext: ".qdpx"
+      });
+      if (!saved) {
+        setStatus("Export cancelled");
+        return;
+      }
+      const notices = [];
+      if (saved.writeError) notices.push(`Koali couldn’t save to the file you chose (${saved.writeError}), so it was downloaded to your Downloads folder instead.`);
+      else if (saved.fallbackReason) notices.push("Your browser didn’t let Koali ask where to save, so the file was downloaded to your Downloads folder.");
+      for (const d of conversion.missingDocs) {
+        const lost = d.segmentIds.filter((id) => !result.deletedCodeSegmentIds.has(id)).length;
+        notices.push(documentProblemMessage(d.title, d.problem, lost));
+      }
+      notices.push(...result.report.map((r) => r.message));
+      const summary = summarize(conversion, result.deletedCodeSegmentIds);
+      setStatus(`Exported ${saved.savedAs}: ${summary.headline}`);
+      whenDialogFree(state2, () => showExportReport(state2, conversion, notices, saved, result.deletedCodeSegmentIds));
+    } finally {
+      exporting = false;
+    }
+  }
+  async function exportCodebookQdc(state2) {
+    const codes = (state2.get("codebook.codes") || []).filter((c) => c && !c.deleted && !c.mergedInto);
+    if (!codes.length) {
+      alert("There are no codes to export yet.");
+      return;
+    }
+    const qdc = toQdc(koaliToQdcModel({ codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [] }, { origin: KOALI_ORIGIN }));
+    const saved = await saveWhenReady(state2, {
+      bytes: new TextEncoder().encode(qdc),
+      name: `${safeName(state2.get("project.name"))}.qdc`,
+      description: "REFI-QDA Codebook",
+      mime: "application/xml",
+      ext: ".qdc"
+    });
+    if (!saved) {
+      state2.set("ui.status", "Export cancelled", { trackDirty: false });
+      return;
+    }
+    state2.set("ui.status", saved.downloaded ? `Codebook downloaded as ${saved.savedAs}` : `Codebook exported to ${saved.savedAs}`, { trackDirty: false });
+  }
+  function summarize(conversion, deletedCodeSegmentIds) {
+    const rows = conversion.rows.filter((r) => !deletedCodeSegmentIds.has(r.seg.id));
+    const total = rows.length;
+    const check = rows.filter((r) => r.status === "ambiguous");
+    const changed = rows.filter((r) => r.status === "changed");
+    const missingPassages = rows.filter((r) => r.status === "unplaced");
+    const notExported = rows.filter((r) => r.status === "unplaced" || r.status === "missing-document").length;
+    let headline;
+    if (total === 0) headline = deletedCodeSegmentIds.size ? "No coded segments were exported." : "This project doesn’t have any coded segments yet.";
+    else if (notExported === 0) headline = total === 1 ? "Your coded segment was exported." : `All ${total} coded segments were exported.`;
+    else headline = `${total - notExported} of ${plural3(total, "coded segment was", "coded segments were")} exported.`;
+    return { total, check, changed, missingPassages, notExported, headline };
+  }
+  var csvCell = (v) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  function reportCsv(conversion, deletedCodeSegmentIds = /* @__PURE__ */ new Set(), codes = []) {
+    const codeName = new Map((codes || []).map((c) => [c.id, c.name]));
+    const lines = ["Document,Code,Coded text,Result,Text as exported"];
+    for (const r of conversion.rows) {
+      const status = deletedCodeSegmentIds.has(r.seg.id) ? "deleted-code" : r.status;
+      lines.push([r.source, codeName.get(r.seg.codeId) || "", r.seg.legacyText ?? r.seg.text, STATUS_LABELS[status] || status, r.newText].map(csvCell).join(","));
+    }
+    return "\uFEFF" + lines.join("\r\n");
+  }
+  function passageList(rows) {
+    const text = (r) => r.seg.legacyText ?? r.seg.text ?? "";
+    return `<ul class="refi-report-list">${rows.slice(0, 100).map((r) => `
+    <li><span class="refi-report-doc">${escapeHtml(r.source)}</span>
+    “${escapeHtml(text(r).slice(0, 140))}${text(r).length > 140 ? "…" : ""}”</li>`).join("")}
+    ${rows.length > 100 ? `<li>…and ${rows.length - 100} more (see the downloaded list)</li>` : ""}</ul>`;
+  }
+  function showExportReport(state2, conversion, notices, saved, deletedCodeSegmentIds = /* @__PURE__ */ new Set()) {
+    const modal = document.getElementById("modal-content");
+    const { total, check, changed, missingPassages, notExported, headline } = summarize(conversion, deletedCodeSegmentIds);
+    const tools = "NVivo, ATLAS.ti, MAXQDA, QualCoder or any other tool that supports REFI-QDA";
+    const where = saved.downloaded ? `<strong>${escapeHtml(saved.savedAs)}</strong> was saved to your Downloads folder. It’s ready to open in ${tools}.` : `<strong>${escapeHtml(saved.savedAs)}</strong> is ready to open in ${tools}.`;
+    modal.innerHTML = `
+    <div class="modal-header"><h2>Project exported</h2><button class="modal-close" id="refi-report-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p>${where}</p>
+      <p class="refi-report-headline">${total && !notExported ? "✓ " : ""}${escapeHtml(headline)}</p>
+      ${check.length ? `
+        <h4>Worth a quick check (${check.length})</h4>
+        <p>${check.length === 1 ? "This passage appears" : "These passages appear"} more than once in ${check.length === 1 ? "its document" : "their documents"}, so Koali used the closest match. Open the exported project and make sure the right passage is coded.</p>
+        ${passageList(check)}` : ""}
+      ${changed.length ? `
+        <h4>Text has changed (${changed.length})</h4>
+        <p>The text of ${changed.length === 1 ? "this passage’s document" : "these passages’ documents"} has changed since ${changed.length === 1 ? "it was" : "they were"} coded, so the exported passage may cover different words. Check ${changed.length === 1 ? "it" : "them"} in the exported project.</p>
+        ${passageList(changed)}` : ""}
+      ${missingPassages.length ? `
+        <h4>Not exported (${missingPassages.length})</h4>
+        <p>Koali couldn’t find ${missingPassages.length === 1 ? "this passage" : "these passages"} in the document${missingPassages.length === 1 ? "" : "s"} any more, so ${missingPassages.length === 1 ? "it was" : "they were"} left out. ${missingPassages.length === 1 ? "It’s" : "They’re"} still in your Koali project.</p>
+        ${passageList(missingPassages)}` : ""}
+      ${notices.length ? `<h4>Also good to know</h4><ul class="refi-report-notes">${notices.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>` : ""}
+      <p class="refi-report-footnote">Your Koali project hasn’t been changed.</p>
+    </div>
+    <div class="modal-footer">
+      ${conversion.rows.length ? '<button class="btn" id="refi-report-csv">Download list of coded segments</button>' : ""}
+      <button class="btn btn-primary" id="refi-report-ok">Done</button>
+    </div>`;
+    state2.set("ui.modal", "refi-report", { trackDirty: false });
+    const close = () => state2.set("ui.modal", null, { trackDirty: false });
+    modal.querySelector("#refi-report-close").addEventListener("click", close);
+    modal.querySelector("#refi-report-ok").addEventListener("click", close);
+    modal.querySelector("#refi-report-csv")?.addEventListener("click", () => {
+      const csv = reportCsv(conversion, deletedCodeSegmentIds, state2.get?.("codebook.codes"));
+      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), "exported-coded-segments.csv");
+    });
+  }
+
+  // app/js/components/refi-import.js
+  var plural4 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var tick2 = () => new Promise((r) => setTimeout(r, 0));
+  var isZip = (bytes) => bytes.length > 3 && bytes[0] === 80 && bytes[1] === 75;
+  var SYSTEM_FILES = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
+  async function pickFile({ description, accept }) {
+    if (typeof window.showOpenFilePicker === "function") {
+      try {
+        const [handle] = await window.showOpenFilePicker({ types: [{ description, accept }], multiple: false });
+        return handle ? await handle.getFile() : null;
+      } catch (e) {
+        if (e?.name === "AbortError") return null;
+        if (e?.name !== "SecurityError" && e?.name !== "TypeError") throw e;
+      }
+    }
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = Object.values(accept).flat().join(",");
+      input.style.display = "none";
+      const done = (file) => {
+        input.remove();
+        resolve(file);
+      };
+      input.addEventListener("change", () => done(input.files?.[0] || null));
+      input.addEventListener("cancel", () => done(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+  function showModal(state2, id, html) {
+    const modal = document.getElementById("modal-content");
+    modal.innerHTML = html;
+    state2.set("ui.modal", id, { trackDirty: false });
+    return modal;
+  }
+  var closeModal = (state2) => state2.set("ui.modal", null, { trackDirty: false });
+  function noticeList(notices) {
+    if (!notices.length) return "";
+    return `<h4>Good to know</h4><ul class="refi-report-notes">${notices.map((n) => `<li>${escapeHtml(n.message ?? n)}</li>`).join("")}</ul>`;
+  }
+  function countLine(c) {
+    const parts = [
+      plural4(c.documents, "document", "documents"),
+      plural4(c.codes, "code", "codes"),
+      plural4(c.segments, "coded passage", "coded passages"),
+      plural4(c.notes, "note", "notes")
+    ];
+    if (c.themes) parts.push(plural4(c.themes, "theme", "themes"));
+    if (c.groups) parts.push(plural4(c.groups, "document group", "document groups"));
+    return parts.join(", ");
+  }
+  async function readQdpx(file, user) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!isZip(bytes)) throw new Error("This isn’t a .qdpx file (a REFI-QDA project exported from NVivo, ATLAS.ti, MAXQDA, QualCoder or Koali).");
+    const pkg = unpackQdpx(bytes);
+    const { model, report: parseReport } = fromQde(pkg.qde);
+    const result = refiToKoali(
+      { model, readText: pkg.readText, readBytes: pkg.readBytes, readKoali: pkg.readKoali },
+      { userId: user?.id || null, projectId: uuid(), htmlToText: htmlToPlainText, sanitizeHtml: sanitizeNoteHtml, plainToHtml: plainTextToHtml }
+    );
+    const extra = [...parseReport];
+    if (pkg.qdeLossy) extra.push({ level: "warn", message: "Some characters in the project file couldn’t be read and were replaced with �." });
+    if (pkg.duplicates.length) extra.push({ level: "info", message: `${plural4(pkg.duplicates.length, "file", "files")} in the package had the same name as another (apart from capital letters), so only the first of each was used.` });
+    result.report.notices.unshift(...extra);
+    return { result, origin: model.origin || null };
+  }
+  async function isEmptyFolder(dir) {
+    for await (const [name] of dir) if (!SYSTEM_FILES.test(name)) return false;
+    return true;
+  }
+  async function projectFolderIn(parent, projectName) {
+    if (await isEmptyFolder(parent)) return { dir: parent, name: parent.name, created: false };
+    const key = (n) => n.normalize("NFC").toLowerCase();
+    const taken = /* @__PURE__ */ new Set();
+    for await (const [name] of parent) taken.add(key(name));
+    const base = safeName(projectName, "Imported project").normalize("NFC");
+    for (let i2 = 1; i2 < 1e3; i2++) {
+      const name = i2 === 1 ? base : `${base} (${i2})`;
+      if (taken.has(key(name))) continue;
+      const dir = await parent.getDirectoryHandle(name, { create: true });
+      if (await isEmptyFolder(dir)) return { dir, name, created: true, parentName: parent.name };
+      taken.add(key(name));
+    }
+    throw new Error("Koali couldn’t make a new folder for the project there. Choose an empty folder instead.");
+  }
+  function lockWhileSaving(state2, locked) {
+    state2.set("ui.modalLocked", locked, { trackDirty: false });
+    for (const id of ["btn-create-project", "btn-open-project", "btn-import-project"]) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = locked;
+    }
+  }
+  async function writeProject(storage2, result, onProgress) {
+    const jobs = [];
+    for (const s of result.sources) {
+      jobs.push(() => storage2.writeFile(`sources/${s.entry.textFile}`, s.text));
+      if (s.render) jobs.push(() => storage2.writeFile(`sources/${s.entry.renderFile}`, JSON.stringify(s.render)));
+      if (s.original) jobs.push(() => storage2.writeFile(`sources/${s.original.file}`, s.original.bytes));
+    }
+    jobs.push(() => storage2.writeJSON("sources/manifest.json", { sources: result.sources.map((s) => s.entry), groups: result.groups }));
+    for (const [id, coding] of Object.entries(result.codings)) jobs.push(() => storage2.writeJSON(`coding/${id}.coding.json`, coding));
+    for (const note of Object.values(result.notes.items)) jobs.push(() => storage2.writeJSON(`notes/${note.id}.json`, note));
+    jobs.push(() => storage2.writeJSON("notes/manifest.json", { notes: result.notes.manifest }));
+    jobs.push(() => storage2.writeJSON("codebook.json", result.codebook));
+    jobs.push(() => storage2.writeJSON("themes.json", result.themes));
+    jobs.push(() => storage2.writeJSON("queries/saved-queries.json", { queries: result.queries.saved }));
+    jobs.push(() => storage2.writeJSON("settings.json", { users: {} }));
+    jobs.push(() => storage2.writeJSON(".koali/sync-log.json", { lastSync: result.project.created, users: {}, pendingConflicts: [] }));
+    jobs.push(() => storage2.writeJSON("koali.json", result.project));
+    for (let i2 = 0; i2 < jobs.length; i2++) {
+      if (i2 % 10 === 0) {
+        onProgress(i2, jobs.length);
+        await tick2();
+      }
+      await jobs[i2]();
+    }
+    onProgress(jobs.length, jobs.length);
+  }
+  async function importProjectFlow(state2, storage2, { openProject, ensureUser }) {
+    const file = await pickFile({ description: "REFI-QDA project", accept: { "application/zip": [".qdpx"] } });
+    if (!file) return;
+    let read;
+    try {
+      read = await readQdpx(file, state2.get("user"));
+    } catch (e) {
+      console.error("REFI-QDA import failed:", e);
+      alert(`Koali couldn’t import “${file.name}”. ${e.message || e}`);
+      return;
+    }
+    const { result, origin } = read;
+    const from = origin ? ` from ${escapeHtml(origin.replace(/\s+[\d.]+$/, ""))}` : "";
+    const warnings = result.report.notices.filter((n) => n.level === "warn");
+    const modal = showModal(state2, "refi-import", `
+    <div class="modal-header"><h2>Import “${escapeHtml(result.project.name)}”</h2><button class="modal-close" id="refi-import-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p>This project${from} has ${escapeHtml(countLine(result.report.counts))}.</p>
+      ${warnings.length ? `<h4>Some things can’t come across</h4><ul class="refi-report-notes">${warnings.map((n) => `<li>${escapeHtml(n.message)}</li>`).join("")}</ul>` : ""}
+      <p>Koali will save it as a new project. Choose an empty folder for it, or any folder and Koali will make a new folder for the project inside it. Nothing already there is changed.</p>
+      <p class="refi-report-footnote" id="refi-import-progress"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="refi-import-cancel">Cancel</button>
+      <button class="btn btn-primary" id="refi-import-go">Choose folder…</button>
+    </div>`);
+    const progress = modal.querySelector("#refi-import-progress");
+    const goBtn = modal.querySelector("#refi-import-go");
+    let busy = false;
+    const cancel = () => {
+      if (!busy) closeModal(state2);
+    };
+    modal.querySelector("#refi-import-close").addEventListener("click", cancel);
+    modal.querySelector("#refi-import-cancel").addEventListener("click", cancel);
+    goBtn.addEventListener("click", async () => {
+      if (busy) return;
+      let parent;
+      try {
+        ensureUser();
+        parent = await window.showDirectoryPicker({ mode: "readwrite" });
+      } catch (e) {
+        if (e?.name !== "AbortError") alert(e.message || String(e));
+        return;
+      }
+      busy = true;
+      goBtn.disabled = true;
+      modal.querySelector("#refi-import-cancel").disabled = true;
+      lockWhileSaving(state2, true);
+      let target;
+      try {
+        target = await projectFolderIn(parent, result.project.name);
+        const out = new KoaliStorage(state2);
+        out.dirHandle = target.dir;
+        const me = state2.get("user");
+        if (me?.id && !result.project.creators.includes(me.id)) result.project.creators = [me.id];
+        await writeProject(out, result, (i2, n) => {
+          progress.textContent = `Saving… ${Math.round(100 * i2 / n)}%`;
+        });
+        progress.textContent = "Opening the project…";
+        const data = await out.openProject();
+        busy = false;
+        lockWhileSaving(state2, false);
+        state2.clearDirty();
+        storage2.dirHandle = target.dir;
+        openProject(data);
+      } catch (e) {
+        busy = false;
+        lockWhileSaving(state2, false);
+        console.error("Writing the imported project failed:", e);
+        const where = target ? `the folder “${target.name}”` : "the folder you chose";
+        progress.textContent = "";
+        goBtn.disabled = false;
+        modal.querySelector("#refi-import-cancel").disabled = false;
+        alert(`Koali couldn’t finish saving the project (${e.message || e}). ${target ? `${where} may be incomplete; it won’t open as a project, so you can delete it and try again.` : ""}`);
+        return;
+      }
+      const written = Object.values(state2.get("codings") || {}).reduce((n, c) => n + (c.segments || []).length, 0);
+      const notices = [...result.report.notices];
+      if (written !== result.report.counts.segments || (state2.get("sources.manifest") || []).length !== result.report.counts.documents) {
+        notices.unshift({ level: "warn", message: "What Koali read back from the folder doesn’t match what it imported. Please check the project, and keep the .qdpx file." });
+      }
+      showImportReport(state2, result, target, notices);
+    });
+  }
+  function showImportReport(state2, result, target, notices) {
+    const where = target.created ? `It’s saved in a new folder, “${escapeHtml(target.name)}”, inside “${escapeHtml(target.parentName)}”.` : `It’s saved in the folder “${escapeHtml(target.name)}”.`;
+    const modal = showModal(state2, "refi-import-report", `
+    <div class="modal-header"><h2>Project imported</h2><button class="modal-close" id="refi-done-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p class="refi-report-headline">✓ Imported ${escapeHtml(countLine(result.report.counts))}.</p>
+      <p>${where} Your .qdpx file hasn’t been changed.</p>
+      ${noticeList(notices)}
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" id="refi-done-ok">Done</button></div>`);
+    const close = () => closeModal(state2);
+    modal.querySelector("#refi-done-close").addEventListener("click", close);
+    modal.querySelector("#refi-done-ok").addEventListener("click", close);
+  }
+  async function readCodebook(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isZip(bytes)) {
+      const { model } = fromQde(unpackQdpx(bytes).qde);
+      return { codes: model.codes, sets: model.sets };
+    }
+    const text = new TextDecoder().decode(bytes);
+    try {
+      return fromQdc(text).model;
+    } catch (e) {
+      if (!/not a REFI-QDA codebook/.test(e.message)) throw e;
+      try {
+        const { model } = fromQde(text);
+        return { codes: model.codes, sets: model.sets };
+      } catch {
+        throw e;
+      }
+    }
+  }
+  async function importCodebookFlow(state2) {
+    const file = await pickFile({ description: "REFI-QDA codebook", accept: { "application/xml": [".qdc", ".xml"], "application/zip": [".qdpx"] } });
+    if (!file) return;
+    let book;
+    try {
+      book = await readCodebook(file);
+    } catch (e) {
+      console.error("Codebook import failed:", e);
+      alert(`Koali couldn’t import “${file.name}”. ${e.message || e}`);
+      return;
+    }
+    const merged = mergeImportedCodebook(
+      { codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [] },
+      book,
+      { userId: state2.get("user.id") || null }
+    );
+    const changed = merged.added || merged.themesAdded || merged.themesUpdated;
+    if (changed) {
+      state2.pushUndo();
+      state2.set("codebook", { ...state2.get("codebook"), codes: merged.codes, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: state2.get("user.id") });
+      state2.set("themes", { ...state2.get("themes") || { version: 1 }, themes: merged.themes });
+      state2.logActivity?.("import-codebook", `Imported ${merged.added} codes from ${file.name}`);
+    }
+    const lines = [];
+    if (merged.added) lines.push(`${plural4(merged.added, "code was", "codes were")} added.`);
+    if (merged.matched) lines.push(`${plural4(merged.matched, "code was", "codes were")} already in your codebook, so ${merged.matched === 1 ? "it was" : "they were"} left as ${merged.matched === 1 ? "it is" : "they are"}.`);
+    if (merged.themesAdded) lines.push(`${plural4(merged.themesAdded, "theme was", "themes were")} added.`);
+    if (merged.themesUpdated) lines.push(`${plural4(merged.themesUpdated, "existing theme gained", "existing themes gained")} codes from the file.`);
+    if (!lines.length) lines.push("The file has no codes.");
+    const modal = showModal(state2, "refi-codebook-report", `
+    <div class="modal-header"><h2>${changed ? "Codebook imported" : "Nothing new to import"}</h2><button class="modal-close" id="refi-cb-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p class="refi-report-headline">${changed ? "✓ " : ""}From “${escapeHtml(file.name)}”:</p>
+      <ul class="refi-report-notes">${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>
+      ${noticeList(merged.notices)}
+      ${changed ? '<p class="refi-report-footnote">Changed your mind? Press Ctrl+Z (⌘Z on a Mac) to undo the import.</p>' : ""}
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" id="refi-cb-ok">Done</button></div>`);
+    const close = () => closeModal(state2);
+    modal.querySelector("#refi-cb-close").addEventListener("click", close);
+    modal.querySelector("#refi-cb-ok").addEventListener("click", close);
+  }
+
+  // app/js/components/project-home.js
+  function initProjectHome(state2, storage2) {
+    const btnCreate = document.getElementById("btn-create-project");
+    const btnOpen = document.getElementById("btn-open-project");
+    const btnImport = document.getElementById("btn-import-project");
+    const nameInput = document.getElementById("input-user-name");
+    const recentEl = document.getElementById("recent-projects");
+    const warningEl = document.getElementById("no-fs-warning");
+    if (!storage2.hasFileSystemAccess) {
+      warningEl.classList.remove("hidden");
+      btnCreate.disabled = true;
+      btnOpen.disabled = true;
+      if (btnImport) btnImport.disabled = true;
+      return;
+    }
+    const savedUser = localStorage.getItem("koali-user");
+    if (savedUser) {
+      const user = JSON.parse(savedUser);
+      state2.set("user", user, { trackDirty: false });
+      nameInput.value = user.displayName || "";
+    } else {
+      const user = { id: uuid(), displayName: "", color: "#2196F3" };
+      state2.set("user", user, { trackDirty: false });
+    }
+    nameInput.addEventListener("change", () => {
+      const user = state2.get("user");
+      user.displayName = nameInput.value.trim();
+      state2.set("user", user, { trackDirty: false });
+      localStorage.setItem("koali-user", JSON.stringify(user));
+    });
+    renderRecent();
+    btnCreate.addEventListener("click", async () => {
+      try {
+        ensureUser();
+        await storage2.pickFolder();
+        const manifest = createProject("Untitled Project", "", state2.get("user.id"));
+        const name = prompt("Project name:", "My Research Project");
+        if (name === null) return;
+        manifest.name = name || "Untitled Project";
+        await storage2.createProject(manifest);
+        state2.set("project", manifest);
+        state2.set("codebook", { version: 1, modified: manifest.created, modifiedBy: state2.get("user.id"), codes: [] });
+        state2.set("sources", { manifest: [], activeSourceId: null });
+        state2.set("codings", {});
+        state2.set("notes", { manifest: [], items: {} });
+        state2.set("themes", { version: 1, themes: [] });
+        state2.set("queries", { saved: [] });
+        state2.set("ui.view", "workspace", { trackDirty: false });
+        addRecent(manifest.name);
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          console.error("Create project failed:", e);
+          alert("Failed to create project: " + e.message);
+        }
+      }
+    });
+    function openLoadedProject(data) {
+      state2.set("project", data.project);
+      state2.set("codebook", data.codebook);
+      state2.set("sources", data.sources);
+      state2.set("codings", data.codings);
+      state2.set("notes", data.notes);
+      state2.set("themes", data.themes);
+      state2.set("queries", data.queries);
+      state2.set("conflicts", data.conflicts);
+      state2.set("ui.view", "workspace", { trackDirty: false });
+      addRecent(data.project.name);
+      if (data.conflicts.length > 0) {
+        state2.set("ui.modal", "conflicts", { trackDirty: false });
+      }
+    }
+    btnImport?.addEventListener("click", () => {
+      importProjectFlow(state2, storage2, { openProject: openLoadedProject, ensureUser }).catch((e) => {
+        console.error("Import failed:", e);
+        alert(`Import failed: ${e.message || e}`);
+      });
+    });
+    btnOpen.addEventListener("click", async () => {
+      try {
+        ensureUser();
+        await storage2.pickFolder();
+        const data = await storage2.openProject();
+        openLoadedProject(data);
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          console.error("Open project failed:", e);
+          alert("Failed to open project: " + e.message);
+        }
+      }
+    });
+    function ensureUser() {
+      const user = state2.get("user");
+      if (!user.displayName) {
+        const name = nameInput.value.trim() || prompt("Enter your name:");
+        if (!name) throw new Error("Name required");
+        user.displayName = name;
+        nameInput.value = name;
+        state2.set("user", user, { trackDirty: false });
+        localStorage.setItem("koali-user", JSON.stringify(user));
+      }
+    }
+    function addRecent(name) {
+      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
+      const filtered = recent.filter((r) => r.name !== name);
+      filtered.unshift({ name, lastOpened: (/* @__PURE__ */ new Date()).toISOString() });
+      localStorage.setItem("koali-recent", JSON.stringify(filtered.slice(0, 10)));
+      renderRecent();
+    }
+    function renderRecent() {
+      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
+      if (recent.length === 0) {
+        recentEl.innerHTML = "";
+        return;
+      }
+      recentEl.innerHTML = `<h3>Recent Projects</h3>` + recent.map((r) => `<div class="recent-item">${escapeHtml(r.name)}</div>`).join("");
+    }
+  }
+
+  // app/js/models/source.js
+  var TYPE_MAP = {
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".doc": "doc",
+    ".txt": "text",
+    ".vtt": "transcript-vtt",
+    ".srt": "transcript-srt",
+    ".json": "transcript-zoom-json"
+  };
+  var ICON_MAP = {
+    "pdf": "📄",
+    "docx": "📄",
+    "doc": "📄",
+    "text": "📝",
+    "transcript-vtt": "🎙",
+    "transcript-srt": "🎙",
+    "transcript-zoom-json": "🎙",
+    "transcript-teams-docx": "🎙",
+    "transcript-refi": "🎙"
+  };
+  function detectSourceType(filename) {
+    const ext = "." + filename.split(".").pop().toLowerCase();
+    return TYPE_MAP[ext] || "text";
+  }
+  function getSourceIcon(type) {
+    return ICON_MAP[type] || "📄";
+  }
+  function createSourceEntry(filename, originalName, type, userId, extra = {}) {
+    return {
+      id: uuid(),
+      filename,
+      originalName: originalName || filename,
+      title: originalName || filename,
+      type,
+      imported: (/* @__PURE__ */ new Date()).toISOString(),
+      importedBy: userId,
+      size: extra.size || 0,
+      pageCount: extra.pageCount || null,
+      duration: extra.duration || null,
+      speakers: extra.speakers || [],
+      attributes: extra.attributes || {}
+    };
+  }
+  function isTranscriptType(type) {
+    return type.startsWith("transcript-");
+  }
+
+  // app/js/utils/coders.js
+  function coderName(state2, id) {
+    if (!id) return "";
+    const me = state2.get("user");
+    if (me?.id === id) return me.displayName || "You";
+    const users = state2.get("project.users");
+    const known = Array.isArray(users) ? users.find((u) => u?.id === id) : null;
+    return known?.name || `Coder ${String(id).slice(0, 4)}`;
+  }
+
   // app/js/components/source-panel.js
   var parserMap = {
     "text": parseText,
@@ -1225,7 +6076,7 @@
       let html = `<div style="padding:4px 8px;"><input type="search" id="note-search-input" placeholder="Search notes..." class="search-input" value="${escapeHtml(noteSearchQuery)}" /></div>`;
       html += filtered.map((note) => {
         const date = note.modified ? new Date(note.modified).toLocaleDateString() : "";
-        const author = note.createdBy || "";
+        const author = coderName(state2, note.createdBy);
         const meta = [date, author].filter(Boolean).join(" · ");
         return `<div class="note-item" data-id="${escapeAttr(note.id)}">
         <div>📝 ${escapeHtml(note.title)}</div>
@@ -1424,241 +6275,180 @@
     renderNotes();
   }
 
-  // app/js/text/canonical.js
-  var TEXT_VERSION = 1;
-  var ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-  function replaceIllegalChars(text) {
-    return String(text ?? "").replace(ILLEGAL, "�").replace(/^\uFEFF/, "⁠");
+  // app/js/components/canonical-view.js
+  function renderCanonical(container, text, render) {
+    const body = document.createElement("div");
+    body.className = "doc-canonical";
+    let mode = "plain";
+    try {
+      if (render?.kind === "html" && typeof render.html === "string") {
+        body.classList.add("doc-html-content");
+        body.appendChild(inertFragment(sanitizeHtmlForDisplay(render.html)));
+        mode = "html";
+      } else if (render?.kind === "pdf" && Array.isArray(render.pages) && render.pages.length > 1) {
+        renderPages(body, text, render.pages);
+        mode = "pdf";
+      } else {
+        const cues = render?.kind === "transcript" ? render.cues : detectTranscript(text)?.cues;
+        if (Array.isArray(cues) && cues.length) {
+          renderTranscript(body, text, cues);
+          mode = "transcript";
+        }
+      }
+    } catch {
+      mode = "plain";
+    }
+    if (mode === "plain" || body.textContent !== text) {
+      body.className = "doc-canonical doc-plain-text";
+      body.textContent = text;
+      mode = "plain";
+    }
+    container.appendChild(body);
+    return mode;
   }
-  function normalizeNewlines(text) {
-    text = String(text ?? "");
-    if (!text.includes("\r")) return { text, mapOffset: (o) => o };
-    const removedBefore = [];
-    let out = "";
-    for (let i2 = 0; i2 < text.length; i2++) {
-      const ch = text[i2];
-      if (ch === "\r") {
-        if (text[i2 + 1] === "\n") {
-          removedBefore.push(i2);
+  var SAFE_TAGS = /* @__PURE__ */ new Set([
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "sub",
+    "sup",
+    "br",
+    "hr",
+    "a",
+    "img",
+    "span",
+    "div",
+    "blockquote",
+    "pre",
+    "code",
+    "dl",
+    "dt",
+    "dd"
+  ]);
+  var SAFE_ATTRS = { img: ["alt"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"] };
+  function inertFragment(html) {
+    const parsed = new DOMParser().parseFromString(`<!doctype html><body>${html}`, "text/html");
+    const frag = document.createDocumentFragment();
+    const copy = (from, to) => {
+      for (const child of from.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          to.appendChild(document.createTextNode(child.data));
           continue;
         }
-        out += "\n";
-      } else {
-        out += ch;
-      }
-    }
-    const mapOffset = (o) => o - countLessThan(removedBefore, o);
-    return { text: out, mapOffset };
-  }
-  function countLessThan(sorted, value) {
-    let lo = 0, hi = sorted.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (sorted[mid] < value) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  }
-  function sanitizeText(text) {
-    const nl = normalizeNewlines(text);
-    return { text: replaceIllegalChars(nl.text), mapOffset: nl.mapOffset };
-  }
-  function buildPlain(rawText) {
-    const { text, mapOffset } = sanitizeText(rawText);
-    return { text, render: { v: 1, kind: "plain", textVersion: TEXT_VERSION }, mapOffset };
-  }
-  function formatCueTime(t) {
-    const ms = typeof t === "number" ? t : parseTimestampMs(t);
-    if (ms == null) return "00:00:00";
-    const total = Math.floor(ms / 1e3);
-    const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
-  function parseTimestampMs(ts) {
-    if (typeof ts !== "string") return null;
-    const m = ts.trim().replace(",", ".").match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
-    if (!m) return null;
-    const [, h = "0", mi, s, frac = "0"] = m;
-    return ((+h * 60 + +mi) * 60 + +s) * 1e3 + +frac.padEnd(3, "0");
-  }
-  var SPEAKER_LABEL = /^([^:\n]{1,200}): /;
-  var NO_SPEAKER_MARK = "– ";
-  function buildTranscript(cues) {
-    const lines = [];
-    const renderCues = [];
-    let pos = 0;
-    for (const cue of cues || []) {
-      const time = `[${formatCueTime(cue.startTime)}] `;
-      const speakerName = cue.speaker ? replaceIllegalChars(String(cue.speaker).replace(/[\r\n]/g, " ").replace(/:/g, "∶")) : "";
-      const body = replaceIllegalChars(String(cue.text ?? "").replace(/[\r\n]/g, " "));
-      const speaker = speakerName ? `${speakerName}: ` : SPEAKER_LABEL.test(body) ? NO_SPEAKER_MARK : "";
-      const line = time + speaker + body;
-      if (lines.length) pos += 1;
-      renderCues.push({
-        start: pos,
-        // line start
-        speakerStart: pos + time.length,
-        // == textStart when no speaker
-        textStart: pos + time.length + speaker.length,
-        end: pos + line.length,
-        // line end (exclusive, before "\n")
-        startMs: parseTimestampMs(cue.startTime),
-        endMs: parseTimestampMs(cue.endTime),
-        speaker: speakerName || null
-      });
-      lines.push(line);
-      pos += line.length;
-    }
-    return {
-      text: lines.join("\n"),
-      render: { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues: renderCues }
-    };
-  }
-  function buildPdf(pages) {
-    const parts = [];
-    const renderPages = [];
-    let pos = 0;
-    for (const page of pages || []) {
-      const body = replaceIllegalChars(String(page.text ?? "").replace(/\r\n?/g, "\n"));
-      if (parts.length) pos += 2;
-      renderPages.push({ pageNum: page.pageNum, start: pos, end: pos + body.length });
-      parts.push(body);
-      pos += body.length;
-    }
-    return {
-      text: parts.join("\n\n"),
-      render: { v: 1, kind: "pdf", textVersion: TEXT_VERSION, pages: renderPages }
-    };
-  }
-  var BLOCK_CLOSE = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "blockquote", "div", "pre", "dt", "dd", "caption"]);
-  var BLOCK_OPEN = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "blockquote", "div", "pre", "dl", "dt", "dd"]);
-  var browserText = (s) => s.replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
-  var escapeAttrValue = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  function safeTag(t) {
-    if (t.closing) return `</${t.name}>`;
-    const attrs = {};
-    for (const m of t.raw.matchAll(/\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
-      attrs[m[1].toLowerCase()] = decodeEntities(m[3] ?? m[4] ?? m[5] ?? "");
-    }
-    let out = `<${t.name}`;
-    if (t.name === "img") {
-      if (/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(attrs.src || "")) out += ` src="${escapeAttrValue(attrs.src)}"`;
-      if (attrs.alt) out += ` alt="${escapeAttrValue(attrs.alt)}"`;
-    } else if (t.name === "td" || t.name === "th") {
-      for (const k of ["colspan", "rowspan"]) if (/^\d{1,3}$/.test(attrs[k] || "")) out += ` ${k}="${attrs[k]}"`;
-    }
-    return out + (/\/\s*>$/.test(t.raw) ? " />" : ">");
-  }
-  var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-  function decodeEntities(s) {
-    return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {
-      if (e[0] === "#") {
-        const cp = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-        try {
-          return String.fromCodePoint(cp);
-        } catch {
-          return m;
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const tag = child.localName;
+        const el2 = document.createElement(SAFE_TAGS.has(tag) ? tag : "span");
+        for (const name of SAFE_ATTRS[tag] || []) {
+          const v = child.getAttribute(name);
+          if (v != null) el2.setAttribute(name, v);
         }
+        if (tag === "img" && /^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(child.getAttribute("src") || "")) el2.setAttribute("src", child.getAttribute("src"));
+        if (child.hasAttribute("hidden")) el2.hidden = true;
+        copy(child, el2);
+        to.appendChild(el2);
       }
-      return NAMED_ENTITIES[e] ?? m;
+    };
+    copy(parsed.body, frag);
+    return frag;
+  }
+  function renderTranscript(body, text, cues) {
+    body.classList.add("doc-canonical-transcript");
+    let pos = 0;
+    cues.forEach((cue, i2) => {
+      if (cue.start > pos) body.appendChild(document.createTextNode(text.slice(pos, cue.start)));
+      const line = document.createElement("span");
+      line.className = "canonical-cue";
+      line.dataset.cueIndex = i2;
+      const time = document.createElement("span");
+      time.className = "cue-time";
+      time.textContent = text.slice(cue.start, cue.speakerStart);
+      line.appendChild(time);
+      if (cue.textStart > cue.speakerStart) {
+        const speaker = document.createElement("span");
+        speaker.className = "cue-speaker";
+        speaker.textContent = text.slice(cue.speakerStart, cue.textStart);
+        line.appendChild(speaker);
+      }
+      line.appendChild(document.createTextNode(text.slice(cue.textStart, cue.end)));
+      body.appendChild(line);
+      pos = cue.end;
     });
+    if (pos < text.length) body.appendChild(document.createTextNode(text.slice(pos)));
   }
-  function escapeText(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-  function tokenizeHtml(html) {
-    const tokens = [];
-    const re = /<!--[\s\S]*?-->|<\/?[a-zA-Z](?:[^>"']|"[^"]*"|'[^']*')*>/g;
-    let last = 0, m;
-    while (m = re.exec(html)) {
-      if (m.index > last) tokens.push({ type: "text", raw: html.slice(last, m.index) });
-      const raw = m[0];
-      if (raw.startsWith("<!--")) tokens.push({ type: "comment", raw });
-      else {
-        const tm = raw.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/);
-        tokens.push({ type: "tag", raw, closing: tm[1] === "/", name: tm[2].toLowerCase() });
-      }
-      last = re.lastIndex;
+  function renderPages(body, text, pages) {
+    let pos = 0;
+    for (const page of pages) {
+      if (page.start > pos) body.appendChild(document.createTextNode(text.slice(pos, page.start)));
+      const el2 = document.createElement("span");
+      el2.className = "canonical-page";
+      el2.dataset.page = page.pageNum;
+      el2.dataset.label = `Page ${page.pageNum}`;
+      el2.textContent = text.slice(page.start, page.end);
+      body.appendChild(el2);
+      pos = page.end;
     }
-    if (last < html.length) tokens.push({ type: "text", raw: html.slice(last) });
-    return tokens;
+    if (pos < text.length) body.appendChild(document.createTextNode(text.slice(pos)));
   }
-  var NEUTRALISE = /* @__PURE__ */ new Set(["script", "style", "iframe", "object", "embed", "frame", "frameset", "form", "input", "button", "textarea", "select", "link", "meta", "base", "svg", "math"]);
-  function sanitizeHtmlForDisplay(rawHtml) {
-    let out = "";
-    for (const t of tokenizeHtml(String(rawHtml ?? ""))) {
-      if (t.type === "text") out += t.raw;
-      else if (t.type === "comment") continue;
-      else if (NEUTRALISE.has(t.name)) out += t.closing ? "</span>" : "<span hidden>";
-      else out += safeTag(t);
+  function canonicalOffset(root, node, offset) {
+    if (!root.contains(node)) return -1;
+    const range = document.createRange();
+    range.setStart(root, 0);
+    try {
+      range.setEnd(node, offset);
+    } catch {
+      return -1;
     }
-    return out;
+    return range.toString().length;
   }
-  var DROPS_LEADING_NEWLINE = /* @__PURE__ */ new Set(["pre", "listing", "textarea"]);
-  function* textTokens(tokens) {
-    let dropNewline = false;
-    for (const t of tokens) {
-      if (t.type === "text") {
-        let raw = t.raw;
-        if (dropNewline) raw = raw.replace(/^(\r\n|\r|\n)/, "");
-        dropNewline = false;
-        yield { token: t, raw };
-      } else {
-        dropNewline = t.type === "tag" && !t.closing && DROPS_LEADING_NEWLINE.has(t.name);
-        yield { token: t, raw: null };
+  function canonicalRange(root, start, end) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let count = 0, startNode = null, startOff = 0, endNode = null, endOff = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const len = node.data.length;
+      if (!startNode && count + len > start) {
+        startNode = node;
+        startOff = start - count;
       }
+      if (startNode && count + len >= end) {
+        endNode = node;
+        endOff = end - count;
+        break;
+      }
+      count += len;
     }
+    if (!startNode || !endNode) return null;
+    const range = document.createRange();
+    range.setStart(startNode, startOff);
+    range.setEnd(endNode, endOff);
+    return range;
   }
-  function htmlTextContent(html) {
-    let text = "";
-    for (const { token, raw } of textTokens(tokenizeHtml(String(html ?? "")))) if (token.type === "text") text += browserText(decodeEntities(raw));
-    return text;
-  }
-  function buildDocx(rawHtml) {
-    let html = "";
-    let text = "";
-    let origPos = 0;
-    const insertions = [];
-    const insertNewline = () => {
-      html += "\n";
-      text += "\n";
-      insertions.push(origPos);
-    };
-    let skipping = null;
-    for (const { token: t, raw: textRaw } of textTokens(tokenizeHtml(String(rawHtml ?? "")))) {
-      if (skipping) {
-        if (t.type === "tag" && t.closing && t.name === skipping) skipping = null;
-        else if (t.type === "text") origPos += browserText(decodeEntities(textRaw)).length;
-        continue;
-      }
-      if (t.type === "tag" && !t.closing && (t.name === "script" || t.name === "style")) {
-        skipping = t.name;
-        continue;
-      }
-      if (t.type === "text") {
-        const decoded = browserText(decodeEntities(textRaw));
-        origPos += decoded.length;
-        const clean = replaceIllegalChars(decoded);
-        html += escapeText(clean);
-        text += clean;
-      } else if (t.type === "comment") {
-        continue;
-      } else if (t.closing && BLOCK_CLOSE.has(t.name)) {
-        if (text && !text.endsWith("\n")) insertNewline();
-        html += safeTag(t);
-      } else if (!t.closing && t.name === "br") {
-        html += safeTag(t);
-        insertNewline();
-      } else {
-        if (!t.closing && BLOCK_OPEN.has(t.name) && text && !text.endsWith("\n")) insertNewline();
-        html += safeTag(t);
-      }
-    }
-    return {
-      text,
-      render: { v: 1, kind: "html", textVersion: TEXT_VERSION, html },
-      insertions
-    };
+  function locateInRender(render, offset) {
+    const list = render?.kind === "transcript" ? render.cues : render?.kind === "pdf" ? render.pages : null;
+    if (!Array.isArray(list)) return -1;
+    for (let i2 = list.length - 1; i2 >= 0; i2--) if (list[i2].start <= offset) return offset <= list[i2].end ? i2 : -1;
+    return -1;
   }
 
   // app/js/components/document-viewer.js
@@ -1681,12 +6471,16 @@
     let currentParsed = null;
     let currentSourceId = null;
     let contentRoot = null;
+    let canonical = null;
+    viewer.addEventListener("mouseup", handleSelection);
     state2.subscribe("sources.activeSourceId", async (sourceId) => {
       if (!sourceId) {
         viewer.innerHTML = '<div class="empty-state">Select a document from the left panel to begin coding.</div>';
         toolbar.classList.add("hidden");
         currentParsed = null;
         currentSourceId = null;
+        canonical = null;
+        contentRoot = null;
         return;
       }
       const sources = state2.get("sources.manifest") || [];
@@ -1696,6 +6490,24 @@
       toolbar.classList.remove("hidden");
       titleEl.textContent = source.title;
       viewer.innerHTML = '<div class="empty-state">Loading...</div>';
+      contentRoot = null;
+      canonical = null;
+      const stillCurrent = () => currentSourceId === sourceId;
+      if (source.textModel === "canonical") {
+        try {
+          const loaded = await loadCanonical(source);
+          if (!stillCurrent()) return;
+          canonical = loaded;
+          currentParsed = null;
+          renderCanonicalDocument();
+        } catch (e) {
+          if (!stillCurrent()) return;
+          console.error("Failed to load document:", e);
+          const why = e?.name === "NotFoundError" ? "its text file is missing from the project folder" : e.message;
+          viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(why)}</div>`;
+        }
+        return;
+      }
       let parsed = await storage2.getCached(`parsed-${sourceId}`);
       if (!parsed) {
         try {
@@ -1708,14 +6520,38 @@
           parsed = await parser(file);
           await storage2.setCached(`parsed-${sourceId}`, parsed);
         } catch (e) {
+          if (!stillCurrent()) return;
           console.error("Failed to load document:", e);
           viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message)}</div>`;
           return;
         }
       }
+      if (!stillCurrent()) return;
       currentParsed = parsed;
       renderDocument(parsed, source);
     });
+    async function loadCanonical(source) {
+      const file = await storage2.readFile(`sources/${source.textFile}`);
+      const text = await file.text();
+      let render = null;
+      if (source.renderFile) {
+        try {
+          render = JSON.parse(await (await storage2.readFile(`sources/${source.renderFile}`)).text());
+        } catch {
+        }
+      }
+      return { text, render };
+    }
+    function renderCanonicalDocument() {
+      viewer.innerHTML = "";
+      const container = document.createElement("div");
+      container.className = "doc-content";
+      contentRoot = container;
+      renderCanonical(container, canonical.text, canonical.render);
+      viewer.appendChild(container);
+      setupSelectionHandler();
+      renderHighlights();
+    }
     state2.subscribe("codings", () => {
       if (currentSourceId && contentRoot) {
         renderHighlights();
@@ -1727,11 +6563,11 @@
       container.className = "doc-content";
       contentRoot = container;
       if (isTranscriptType(source.type) || parsed.cues) {
-        renderTranscript(container, parsed);
+        renderTranscript2(container, parsed);
       } else if (parsed.html) {
         renderHTML(container, parsed);
       } else if (parsed.pages && parsed.pages.length > 1) {
-        renderPages(container, parsed);
+        renderPages2(container, parsed);
       } else {
         renderPlainText(container, parsed);
       }
@@ -1739,7 +6575,7 @@
       setupSelectionHandler();
       renderHighlights();
     }
-    function renderTranscript(container, parsed) {
+    function renderTranscript2(container, parsed) {
       const cues = parsed.cues || [];
       for (const cue of cues) {
         const row = document.createElement("div");
@@ -1766,7 +6602,7 @@
       div.innerHTML = sanitizeHtmlForDisplay(parsed.html);
       container.appendChild(div);
     }
-    function renderPages(container, parsed) {
+    function renderPages2(container, parsed) {
       for (const page of parsed.pages) {
         const pageDiv = document.createElement("div");
         pageDiv.className = "doc-page";
@@ -1790,7 +6626,6 @@
       container.appendChild(pre);
     }
     function setupSelectionHandler() {
-      viewer.addEventListener("mouseup", handleSelection);
       contentRoot.addEventListener("click", (e) => {
         const mark = e.target.closest(".code-highlight");
         if (!mark) return;
@@ -1826,6 +6661,7 @@
         return;
       }
       const range = sel.getRangeAt(0);
+      if (canonical) return handleCanonicalSelection(range);
       const text = sel.toString().trim();
       if (!text) return;
       const startOffset = computeOffset(contentRoot, range.startContainer, range.startOffset);
@@ -1857,6 +6693,35 @@
         start: { offset: startOffset, ...pageInfo, ...cueInfo ? { cueIndex: cueInfo.startCueIndex } : {} },
         end: { offset: endOffset, ...cueInfo ? { cueIndex: cueInfo.endCueIndex } : {} },
         text,
+        speaker
+      }, { trackDirty: false });
+    }
+    function handleCanonicalSelection(range) {
+      const { text, render } = canonical;
+      let start = canonicalOffset(contentRoot, range.startContainer, range.startOffset);
+      let end = canonicalOffset(contentRoot, range.endContainer, range.endOffset);
+      if (start < 0 || end < 0) return;
+      while (start < end && /\s/.test(text[start])) start++;
+      while (end > start && /\s/.test(text[end - 1])) end--;
+      if (end <= start) return;
+      const startInfo = {}, endInfo = {};
+      let speaker = null;
+      if (render?.kind === "transcript") {
+        const i2 = locateInRender(render, start), j = locateInRender(render, end - 1);
+        if (i2 >= 0) {
+          startInfo.cueIndex = i2;
+          speaker = render.cues[i2].speaker || null;
+        }
+        if (j >= 0) endInfo.cueIndex = j;
+      } else if (render?.kind === "pdf") {
+        const p = locateInRender(render, start);
+        if (p >= 0) startInfo.page = render.pages[p].pageNum;
+      }
+      state2.set("ui.selectedText", {
+        sourceId: currentSourceId,
+        start: { offset: start, ...startInfo },
+        end: { offset: end, ...endInfo },
+        text: text.slice(start, end),
         speaker
       }, { trackDirty: false });
     }
@@ -1912,7 +6777,7 @@
         const code = codeMap[segment.codeId];
         if (!code) continue;
         try {
-          const range = offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
+          const range = canonical ? canonicalRange(contentRoot, segment.start.offset, segment.end.offset) : offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
           if (!range) continue;
           const mark = document.createElement("mark");
           mark.className = "code-highlight";
@@ -1926,7 +6791,8 @@
             if (domMark) {
               const noteTag = document.createElement("span");
               noteTag.className = "highlight-tag highlight-note-tag";
-              noteTag.textContent = "📝";
+              if (canonical) noteTag.classList.add("highlight-note-tag-css");
+              else noteTag.textContent = "📝";
               noteTag.dataset.noteId = segment.noteId;
               noteTag.addEventListener("click", (ev) => {
                 ev.stopPropagation();
@@ -2094,169 +6960,6 @@
     return `rgba(${r},${g},${b},${alpha})`;
   }
 
-  // app/js/models/codebook.js
-  var DEFAULT_COLORS = [
-    "#E63946",
-    "#457B9D",
-    "#2A9D8F",
-    "#E9C46A",
-    "#F4A261",
-    "#264653",
-    "#6A4C93",
-    "#1982C4",
-    "#8AC926",
-    "#FF595E",
-    "#FFCA3A",
-    "#6A0572",
-    "#AB83A1",
-    "#F15BB5",
-    "#00BBF9",
-    "#00F5D4",
-    "#9B5DE5",
-    "#FEE440",
-    "#F72585",
-    "#4CC9F0"
-  ];
-  var colorIndex = 0;
-  function nextColor() {
-    const color2 = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
-    colorIndex++;
-    return color2;
-  }
-  function createCode(name, description, color2, parentId, userId) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    return {
-      id: uuid(),
-      name: name || "New Code",
-      description: description || "",
-      color: color2 || nextColor(),
-      parentId: parentId || null,
-      created: now,
-      createdBy: userId,
-      modified: now,
-      modifiedBy: userId,
-      children: [],
-      deleted: false
-    };
-  }
-  function addCodeToList(codes, newCode) {
-    const updated = [...codes, newCode];
-    if (newCode.parentId) {
-      const parent = updated.find((c) => c.id === newCode.parentId);
-      if (parent && !parent.children.includes(newCode.id)) {
-        parent.children = [...parent.children, newCode.id];
-      }
-    }
-    return updated;
-  }
-  function updateCode(codes, codeId, changes, userId) {
-    return codes.map((c) => {
-      if (c.id === codeId) {
-        return { ...c, ...changes, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
-      }
-      return c;
-    });
-  }
-  function deleteCode(codes, codeId) {
-    let updated = codes.map((c) => {
-      if (c.id === codeId) return { ...c, deleted: true };
-      if (c.children.includes(codeId)) {
-        return { ...c, children: c.children.filter((id) => id !== codeId) };
-      }
-      return c;
-    });
-    const toDelete = [codeId];
-    let found = true;
-    while (found) {
-      found = false;
-      for (const c of updated) {
-        if (!c.deleted && toDelete.includes(c.parentId)) {
-          toDelete.push(c.id);
-          found = true;
-        }
-      }
-    }
-    return updated.map((c) => toDelete.includes(c.id) ? { ...c, deleted: true } : c);
-  }
-  function isSelfOrDescendant(codes, ancestorId, id) {
-    const byId = new Map(codes.map((c) => [c.id, c]));
-    const seen = /* @__PURE__ */ new Set();
-    for (let cur = id; cur != null && !seen.has(cur); cur = byId.get(cur)?.parentId) {
-      if (cur === ancestorId) return true;
-      seen.add(cur);
-    }
-    return false;
-  }
-  function withChildrenFromParents(codes) {
-    const kids = /* @__PURE__ */ new Map();
-    for (const c of codes) if (!c.deleted && c.parentId != null) {
-      if (!kids.has(c.parentId)) kids.set(c.parentId, []);
-      kids.get(c.parentId).push(c.id);
-    }
-    return codes.map((c) => {
-      const next = kids.get(c.id) || [];
-      const prev = c.children || [];
-      return prev.length === next.length && prev.every((id, i2) => id === next[i2]) ? c : { ...c, children: next };
-    });
-  }
-  function moveCode(codes, codeId, newParentId) {
-    if (newParentId != null && isSelfOrDescendant(codes, codeId, newParentId)) return codes;
-    return withChildrenFromParents(codes.map((c) => c.id === codeId ? { ...c, parentId: newParentId || null } : c));
-  }
-  function mergeCodes(codes, sourceCodeId, targetCodeId) {
-    const source = codes.find((c) => c.id === sourceCodeId);
-    const sourceParent = source ? source.parentId ?? null : null;
-    const updated = codes.map((c) => {
-      if (c.id === sourceCodeId) return { ...c, deleted: true };
-      if (c.parentId === sourceCodeId) {
-        const onPathToTarget = isSelfOrDescendant(codes, c.id, targetCodeId);
-        return { ...c, parentId: onPathToTarget ? sourceParent : targetCodeId };
-      }
-      return c;
-    });
-    return { codes: withChildrenFromParents(updated), remapping: { [sourceCodeId]: targetCodeId } };
-  }
-  function codesToTree(codes) {
-    const active = codes.filter((c) => !c.deleted);
-    const byId = new Map(active.map((c) => [c.id, c]));
-    const inLoop = (c) => {
-      const seen = /* @__PURE__ */ new Set();
-      for (let cur = byId.get(c.parentId); cur; cur = byId.get(cur.parentId)) {
-        if (cur.id === c.id) return true;
-        if (seen.has(cur.id)) return false;
-        seen.add(cur.id);
-      }
-      return false;
-    };
-    const effectiveParent = (c) => c.parentId != null && byId.has(c.parentId) && !inLoop(c) ? c.parentId : null;
-    const childrenOf = /* @__PURE__ */ new Map();
-    for (const c of active) {
-      const p = effectiveParent(c);
-      if (!childrenOf.has(p)) childrenOf.set(p, []);
-      childrenOf.get(p).push(c);
-    }
-    function buildNode(code) {
-      return { ...code, childNodes: (childrenOf.get(code.id) || []).map(buildNode) };
-    }
-    return (childrenOf.get(null) || []).map(buildNode);
-  }
-  function codesToCSV(codes, segmentCounts = {}) {
-    const header = "Code ID,Code Name,Parent,Description,Color,Created,Created By,Segment Count";
-    const rows = codes.filter((c) => !c.deleted).map((c) => {
-      const parent = c.parentId ? codes.find((p) => p.id === c.parentId)?.name || "" : "";
-      const count = segmentCounts[c.id] || 0;
-      return [c.id, csvEscape(c.name), csvEscape(parent), csvEscape(c.description), c.color, c.created, c.createdBy, count].join(",");
-    });
-    return [header, ...rows].join("\n");
-  }
-  function csvEscape(str2) {
-    if (!str2) return "";
-    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
-      return '"' + str2.replace(/"/g, '""') + '"';
-    }
-    return str2;
-  }
-
   // app/js/models/coding.js
   function createSegment(codeId, start, end, text, userId, speaker = null) {
     return {
@@ -2285,280 +6988,6 @@
       }
     }
     return counts;
-  }
-
-  // app/js/models/theme.js
-  var THEME_COLORS = [
-    "#8B5CF6",
-    "#EC4899",
-    "#14B8A6",
-    "#F59E0B",
-    "#6366F1",
-    "#EF4444",
-    "#10B981",
-    "#3B82F6",
-    "#F97316",
-    "#84CC16"
-  ];
-  var themeColorIndex = 0;
-  function nextThemeColor() {
-    const color2 = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
-    themeColorIndex++;
-    return color2;
-  }
-  function createTheme(name, description, color2, codeIds, userId) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    return {
-      id: uuid(),
-      name: name || "New Theme",
-      description: description || "",
-      color: color2 || nextThemeColor(),
-      codeIds: codeIds || [],
-      created: now,
-      createdBy: userId,
-      modified: now,
-      modifiedBy: userId,
-      noteId: null,
-      deleted: false
-    };
-  }
-  function updateTheme(themes, themeId, changes, userId) {
-    return themes.map((t) => {
-      if (t.id === themeId) {
-        return { ...t, ...changes, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
-      }
-      return t;
-    });
-  }
-  function deleteTheme(themes, themeId) {
-    return themes.map((t) => t.id === themeId ? { ...t, deleted: true } : t);
-  }
-  function addCodesToTheme(themes, themeId, codeIds, userId) {
-    return themes.map((t) => {
-      if (t.id === themeId) {
-        const merged = [.../* @__PURE__ */ new Set([...t.codeIds, ...codeIds])];
-        return { ...t, codeIds: merged, modified: (/* @__PURE__ */ new Date()).toISOString(), modifiedBy: userId };
-      }
-      return t;
-    });
-  }
-  function removeCodesFromTheme(themes, themeId, codeIds, userId) {
-    return themes.map((t) => {
-      if (t.id === themeId) {
-        return {
-          ...t,
-          codeIds: t.codeIds.filter((id) => !codeIds.includes(id)),
-          modified: (/* @__PURE__ */ new Date()).toISOString(),
-          modifiedBy: userId
-        };
-      }
-      return t;
-    });
-  }
-  function getThemeSegments(theme, codings, codes) {
-    const codeIdSet = new Set(theme.codeIds);
-    const segments = [];
-    for (const [sourceId, coding] of Object.entries(codings)) {
-      for (const seg of coding.segments || []) {
-        if (codeIdSet.has(seg.codeId)) {
-          segments.push({ ...seg, sourceId });
-        }
-      }
-    }
-    return segments;
-  }
-  function getThemesForCode(themes, codeId) {
-    return themes.filter((t) => !t.deleted && t.codeIds.includes(codeId));
-  }
-
-  // app/js/utils/export.js
-  function notesToCSV(notes) {
-    const header = "Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified";
-    const active = (notes || []).filter((n) => !n.deleted);
-    const rows = active.map((n) => [
-      n.id,
-      csvEscape2(n.title || ""),
-      csvEscape2(n.type || ""),
-      csvEscape2((n.tags || []).join("; ")),
-      csvEscape2(n.linkedTo?.type || ""),
-      csvEscape2(n.linkedTo?.id || ""),
-      csvEscape2(n.content || ""),
-      csvEscape2(n.createdBy || ""),
-      n.created || "",
-      csvEscape2(n.modifiedBy || ""),
-      n.modified || ""
-    ].join(","));
-    return [header, ...rows].join("\n");
-  }
-  function themesToCSV(themes, codes, codings) {
-    const codeMap = {};
-    for (const c of codes || []) codeMap[c.id] = c;
-    const segCounts = {};
-    for (const coding of Object.values(codings || {})) {
-      for (const seg of coding.segments || []) {
-        const cid = seg.codeId;
-        segCounts[cid] = (segCounts[cid] || 0) + 1;
-      }
-    }
-    const header = "Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified";
-    const active = (themes || []).filter((t) => !t.deleted);
-    const rows = active.map((t) => {
-      const codeNames = (t.codeIds || []).map((id) => codeMap[id]?.name || "").filter(Boolean);
-      const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
-      return [
-        t.id,
-        csvEscape2(t.name || ""),
-        csvEscape2(t.description || ""),
-        t.color || "",
-        (t.codeIds || []).length,
-        segCount,
-        csvEscape2(codeNames.join("; ")),
-        csvEscape2(t.createdBy || ""),
-        t.created || "",
-        csvEscape2(t.modifiedBy || ""),
-        t.modified || ""
-      ].join(",");
-    });
-    return [header, ...rows].join("\n");
-  }
-  function allCodedSegmentsToCSV(codings, sources, codes) {
-    const sourceMap = {};
-    for (const s of sources || []) sourceMap[s.id] = s;
-    const codeMap = {};
-    for (const c of codes || []) codeMap[c.id] = c;
-    const header = "Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At";
-    const rows = [];
-    for (const [sourceId, coding] of Object.entries(codings || {})) {
-      const src = sourceMap[sourceId];
-      const docName = src ? src.title : sourceId;
-      for (const seg of coding.segments || []) {
-        if (seg.deleted) continue;
-        const code = codeMap[seg.codeId];
-        const location = seg.start?.page ? `Page ${seg.start.page}` : seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` : `Offset ${seg.start?.offset || 0}`;
-        rows.push([
-          seg.id,
-          csvEscape2(docName),
-          csvEscape2(location),
-          csvEscape2(seg.speaker || ""),
-          csvEscape2(seg.text || ""),
-          csvEscape2(code?.name || ""),
-          code?.color || "",
-          csvEscape2(seg.createdBy || ""),
-          seg.created || ""
-        ].join(","));
-      }
-    }
-    return [header, ...rows].join("\n");
-  }
-  function queryResultsToCSV(results, query, sources) {
-    const sourceMap = {};
-    for (const s of sources || []) sourceMap[s.id] = s;
-    const header = "Segment ID,Document,Location,Speaker,Text,Code,Coded By,Coded At";
-    const rows = results.map((r) => {
-      const src = sourceMap[r.sourceId];
-      const docName = src ? src.title : r.sourceId;
-      const location = r.segment.start?.page ? `Page ${r.segment.start.page}` : r.segment.start?.cueIndex != null ? `Cue ${r.segment.start.cueIndex}` : `Offset ${r.segment.start?.offset || 0}`;
-      return [
-        r.segment.id,
-        csvEscape2(docName),
-        csvEscape2(location),
-        csvEscape2(r.segment.speaker || ""),
-        csvEscape2(r.segment.text),
-        csvEscape2(r.code?.name || ""),
-        r.segment.createdBy,
-        r.segment.created
-      ].join(",");
-    });
-    return [header, ...rows].join("\n");
-  }
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
-  function downloadCSV(csvString, filename) {
-    const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
-    downloadBlob(blob, filename);
-  }
-  function downloadDataURL(dataURL, filename) {
-    const a = document.createElement("a");
-    a.href = dataURL;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  }
-  function printCodebookPDF(codes, segmentCounts = {}) {
-    const active = codes.filter((c) => !c.deleted);
-    const codeMap = {};
-    for (const c of active) codeMap[c.id] = c;
-    function renderCodeRow(code, depth) {
-      const parent = code.parentId ? codeMap[code.parentId]?.name || "" : "";
-      const count = segmentCounts[code.id] || 0;
-      const indent = depth * 20;
-      return `
-      <tr>
-        <td style="padding-left:${indent + 8}px;">
-          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${safeColor(code.color)};margin-right:6px;vertical-align:middle;"></span>
-          <strong>${esc(code.name)}</strong>
-        </td>
-        <td>${esc(parent)}</td>
-        <td>${esc(code.description)}</td>
-        <td style="text-align:center;">${count}</td>
-      </tr>
-    `;
-    }
-    function buildTree(codes2) {
-      const roots = codes2.filter((c) => !c.parentId);
-      function children(parentId) {
-        return codes2.filter((c) => c.parentId === parentId);
-      }
-      function renderNode(code, depth) {
-        let html2 = renderCodeRow(code, depth);
-        for (const child of children(code.id)) {
-          html2 += renderNode(child, depth + 1);
-        }
-        return html2;
-      }
-      return roots.map((c) => renderNode(c, 0)).join("");
-    }
-    const html = `<!DOCTYPE html><html><head><title>Codebook</title>
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px; padding: 24px; }
-      h1 { font-size: 20px; margin-bottom: 16px; }
-      table { width: 100%; border-collapse: collapse; }
-      th { text-align: left; font-size: 11px; text-transform: uppercase; color: #666; padding: 6px 8px; border-bottom: 2px solid #ddd; }
-      td { padding: 6px 8px; border-bottom: 1px solid #eee; font-size: 13px; vertical-align: top; }
-      @media print { body { padding: 0; } }
-    </style></head><body>
-    <h1>Codebook</h1>
-    <p style="color:#666;margin-bottom:16px;">Generated ${(/* @__PURE__ */ new Date()).toLocaleDateString()} &mdash; ${active.length} codes</p>
-    <table>
-      <thead><tr><th>Code</th><th>Parent</th><th>Description</th><th>Segments</th></tr></thead>
-      <tbody>${buildTree(active)}</tbody>
-    </table>
-  </body></html>`;
-    const win = window.open("", "_blank");
-    win.document.write(html);
-    win.document.close();
-    win.print();
-  }
-  function esc(str2) {
-    if (!str2) return "";
-    return str2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-  function csvEscape2(str2) {
-    if (!str2) return "";
-    str2 = String(str2);
-    if (str2.includes(",") || str2.includes('"') || str2.includes("\n")) {
-      return '"' + str2.replace(/"/g, '""') + '"';
-    }
-    return str2;
   }
 
   // app/js/components/code-panel.js
@@ -2952,7 +7381,7 @@
       linkedNotes: []
     };
   }
-  var NOTE_TYPES = [
+  var NOTE_TYPES2 = [
     { value: "analytic", label: "Analytic" },
     { value: "reflexive", label: "Reflexive" },
     { value: "procedural", label: "Procedural" },
@@ -2985,7 +7414,7 @@
           <div class="form-group" style="flex:1">
             <label>Type</label>
             <select id="note-type">
-              ${NOTE_TYPES.map((t) => `<option value="${t.value}" ${existing?.type === t.value ? "selected" : ""}>${t.label}</option>`).join("")}
+              ${NOTE_TYPES2.map((t) => `<option value="${t.value}" ${existing?.type === t.value ? "selected" : ""}>${t.label}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
@@ -4038,13 +8467,13 @@
           <div class="form-group" style="flex:1">
             <label>Coder 1</label>
             <select id="irr-coder1">
-              ${coders.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join("")}
+              ${coders.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(coderName(state2, c))}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Coder 2</label>
             <select id="irr-coder2">
-              ${coders.map((c, i2) => `<option value="${escapeHtml(c)}" ${i2 === 1 ? "selected" : ""}>${escapeHtml(c === currentUser?.id ? currentUser.displayName || c : c)}</option>`).join("")}
+              ${coders.map((c, i2) => `<option value="${escapeHtml(c)}" ${i2 === 1 ? "selected" : ""}>${escapeHtml(coderName(state2, c))}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
@@ -4210,2165 +8639,6 @@
     render();
   }
 
-  // app/js/project/legacy-remap.js
-  var BADGE = "📝";
-  var MAX_BADGE_SHIFTS = 40;
-  var legacySelectionId = (segmentId) => uuidv5(`koali-legacy-selection:${segmentId}`);
-  var str = (v) => v == null ? "" : String(v);
-  function legacyKind(sourceType, parsed) {
-    if ((sourceType || "").startsWith("transcript-") || parsed.cues) return "transcript";
-    if (parsed.html) return "html";
-    if (parsed.pages && parsed.pages.length > 1) return "pages";
-    return "plain";
-  }
-  function buildLegacyMapping(sourceType, parsed) {
-    const kind = legacyKind(sourceType, parsed);
-    if (kind === "transcript") {
-      const cues = Array.isArray(parsed.cues) ? parsed.cues.filter(Boolean) : [];
-      const built2 = buildTranscript(cues);
-      const pieces = [];
-      let pos = 0, oldText = "";
-      cues.forEach((cue, i2) => {
-        const time = str(cue.startTime), speaker = str(cue.speaker), text = str(cue.text);
-        const nc = built2.render.cues[i2];
-        const newTimeLen = nc.speakerStart - nc.start - 3;
-        const newSpeakerLen = nc.textStart - nc.speakerStart - (cue.speaker ? 2 : 0);
-        pieces.push({
-          oldStart: pos,
-          oldSpeakerStart: pos + time.length,
-          oldTextStart: pos + time.length + speaker.length,
-          oldEnd: pos + time.length + speaker.length + text.length,
-          newLine: nc.start,
-          newTimeLen,
-          newSpeakerStart: nc.speakerStart,
-          newSpeakerLen,
-          newTextStart: nc.textStart,
-          newEnd: nc.end
-        });
-        oldText += time + speaker + text;
-        pos += time.length + speaker.length + text.length;
-      });
-      const map = (o, isEnd) => {
-        const p = findPiece(pieces, o, isEnd);
-        if (!p) return isEnd ? built2.text.length : 0;
-        if (isEnd ? o <= p.oldSpeakerStart : o < p.oldSpeakerStart) return p.newLine + 1 + Math.min(o - p.oldStart, p.newTimeLen);
-        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) {
-          if (!p.newSpeakerLen) return isEnd ? p.newLine + 1 + p.newTimeLen : p.newTextStart;
-          return p.newSpeakerStart + Math.min(o - p.oldSpeakerStart, p.newSpeakerLen);
-        }
-        return Math.min(p.newTextStart + (o - p.oldTextStart), p.newEnd);
-      };
-      return { kind, oldText, text: built2.text, render: built2.render, map };
-    }
-    if (kind === "pages") {
-      const pages = parsed.pages.filter(Boolean);
-      const built2 = buildPdf(pages);
-      const pieces = [];
-      let pos = 0, oldText = "";
-      pages.forEach((page, i2) => {
-        const label = `Page ${str(page.pageNum)}`, text = str(page.text);
-        const np = built2.render.pages[i2];
-        const prev = i2 > 0 ? built2.render.pages[i2 - 1].end : np.start;
-        pieces.push({
-          oldStart: pos,
-          oldTextStart: pos + label.length,
-          oldEnd: pos + label.length + text.length,
-          newStart: np.start,
-          newPrevEnd: prev,
-          newEnd: np.end,
-          nl: normalizeNewlines(text).mapOffset
-        });
-        oldText += label + text;
-        pos += label.length + text.length;
-      });
-      const map = (o, isEnd) => {
-        const p = findPiece(pieces, o, isEnd);
-        if (!p) return isEnd ? built2.text.length : 0;
-        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) return isEnd ? p.newPrevEnd : p.newStart;
-        return Math.min(p.newStart + p.nl(o - p.oldTextStart), p.newEnd);
-      };
-      return { kind, oldText, text: built2.text, render: built2.render, map };
-    }
-    if (kind === "html") {
-      const built2 = buildDocx(parsed.html);
-      const ins = built2.insertions;
-      const map = (o, isEnd) => Math.min(o + (isEnd ? countLess(ins, o) : countLessOrEqual(ins, o)), built2.text.length);
-      return { kind, oldText: htmlTextContent(parsed.html), text: built2.text, render: built2.render, map };
-    }
-    const raw = str(parsed.text ?? parsed.pages?.[0]?.text);
-    if (sourceType === "pdf") {
-      const pages = Array.isArray(parsed.pages) && parsed.pages.length ? parsed.pages : [{ pageNum: 1, text: raw }];
-      const built2 = buildPdf(pages);
-      const { mapOffset } = normalizeNewlines(raw);
-      return { kind, oldText: raw, text: built2.text, render: built2.render, map: (o) => Math.min(mapOffset(o), built2.text.length) };
-    }
-    const built = buildPlain(raw);
-    return { kind, oldText: raw, text: built.text, render: built.render, map: (o) => Math.min(built.mapOffset(o), built.text.length) };
-  }
-  function findPiece(pieces, o, isEnd) {
-    let lo = 0, hi = pieces.length - 1;
-    while (lo <= hi) {
-      const mid = lo + hi >> 1, p = pieces[mid];
-      if (isEnd ? o <= p.oldStart : o < p.oldStart) hi = mid - 1;
-      else if (isEnd ? o > p.oldEnd : o >= p.oldEnd) lo = mid + 1;
-      else return p;
-    }
-    if (!pieces.length) return null;
-    return o <= 0 ? pieces[0] : pieces[pieces.length - 1];
-  }
-  function countLess(sorted, v) {
-    let lo = 0, hi = sorted.length;
-    while (lo < hi) {
-      const m = lo + hi >> 1;
-      if (sorted[m] < v) lo = m + 1;
-      else hi = m;
-    }
-    return lo;
-  }
-  function countLessOrEqual(sorted, v) {
-    let lo = 0, hi = sorted.length;
-    while (lo < hi) {
-      const m = lo + hi >> 1;
-      if (sorted[m] <= v) lo = m + 1;
-      else hi = m;
-    }
-    return lo;
-  }
-  var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-  var squash = (s) => str(s).split(BADGE).join("").replace(LONE_SURROGATE, "").replace(/\s+/g, "");
-  var upper = (s) => s.toUpperCase();
-  function squashWithIndex(text, toUpper = false) {
-    let out = "";
-    const idx = [];
-    for (let i2 = 0; i2 < text.length; i2++) {
-      if (text.startsWith(BADGE, i2)) {
-        i2 += BADGE.length - 1;
-        continue;
-      }
-      const code = text.charCodeAt(i2);
-      let ch = text[i2];
-      if (code >= 55296 && code <= 56319 && i2 + 1 < text.length) {
-        const next = text.charCodeAt(i2 + 1);
-        if (next >= 56320 && next <= 57343) {
-          ch = text.slice(i2, i2 + 2);
-        }
-      }
-      if (ch.length === 1 && (/\s/.test(ch) || code >= 55296 && code <= 57343)) continue;
-      const piece = toUpper ? ch.toUpperCase() : ch;
-      for (let k = 0; k < piece.length; k++) idx.push(i2);
-      out += piece;
-      i2 += ch.length - 1;
-    }
-    idx.push(text.length);
-    return { out, idx };
-  }
-  function keptPrefix(text, toUpper = false) {
-    const keep = new Uint32Array(text.length + 1);
-    let n = 0;
-    for (let i2 = 0; i2 < text.length; i2++) {
-      keep[i2] = n;
-      if (text.startsWith(BADGE, i2)) {
-        keep[i2 + 1] = n;
-        i2 += 1;
-        continue;
-      }
-      const code = text.charCodeAt(i2);
-      const lone = code >= 55296 && code <= 56319 && !(text.charCodeAt(i2 + 1) >= 56320 && text.charCodeAt(i2 + 1) <= 57343) || code >= 56320 && code <= 57343 && !(text.charCodeAt(i2 - 1) >= 55296 && text.charCodeAt(i2 - 1) <= 56319);
-      if (!/\s/.test(text[i2]) && !lone) {
-        if (!toUpper) n++;
-        else {
-          const isPair = code >= 55296 && code <= 56319;
-          const ch = isPair ? text.slice(i2, i2 + 2) : text[i2];
-          n += ch.toUpperCase().length;
-          if (isPair) {
-            keep[i2 + 1] = n;
-            i2++;
-          }
-        }
-      }
-    }
-    keep[text.length] = n;
-    return keep;
-  }
-  function trimRange(text, start, end) {
-    while (start < end && /\s/.test(text[start])) start++;
-    while (end > start && /\s/.test(text[end - 1])) end--;
-    return { start, end };
-  }
-  function remapSegments(mapping, segments, opts = {}) {
-    const { oldText, text, map } = mapping;
-    const noteCreated = opts.noteCreated || /* @__PURE__ */ new Map();
-    const list = (Array.isArray(segments) ? segments : []).filter((s) => s && typeof s === "object");
-    const noted = list.filter((s) => s.noteId);
-    const K = Math.min(noted.length, MAX_BADGE_SHIFTS);
-    const keep = keptPrefix(oldText);
-    let keepUpper = null;
-    let index = null, indexUpper = null;
-    const counts = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
-    const placed = [];
-    const unplaced = [];
-    const expectedBadges = (seg) => {
-      const when = seg.created ? Date.parse(seg.created) : NaN;
-      let n = 0;
-      for (const other of noted) {
-        if (other === seg || !(other.end?.offset <= seg.start?.offset)) continue;
-        const nc = noteCreated.get(other.noteId);
-        if (nc && !Number.isNaN(when) && Date.parse(nc) > when) continue;
-        n++;
-      }
-      return Math.min(n, K);
-    };
-    const unplace = (seg) => {
-      counts.unplaced++;
-      unplaced.push({ ...seg, legacyText: seg.text, status: "unplaced" });
-    };
-    for (const seg of list) {
-      const target = squash(seg.text);
-      const targetUpper = upper(target);
-      const oS = seg.start?.offset, oE = seg.end?.offset;
-      const hasOffsets = Number.isInteger(oS) && Number.isInteger(oE);
-      let found = null, status = null;
-      if (!target) {
-        if (hasOffsets && oS >= 0 && oE <= oldText.length && oS < oE) {
-          found = [oS, oE];
-          status = "exact";
-        }
-      } else if (hasOffsets) {
-        const matchesExact = (s, e) => s >= 0 && e <= oldText.length && s < e && keep[e] - keep[s] === target.length && squash(oldText.slice(s, e)) === target;
-        const matchesUpper = (s, e) => {
-          if (!(s >= 0 && e <= oldText.length && s < e)) return false;
-          keepUpper ||= keptPrefix(oldText, true);
-          return keepUpper[e] - keepUpper[s] === targetUpper.length && upper(squash(oldText.slice(s, e))) === targetUpper;
-        };
-        for (const matches of [matchesExact, matchesUpper]) {
-          const cands = [];
-          for (let a = 0; a <= K; a++) {
-            for (let b = a; b <= K; b++) {
-              const s = oS - 2 * a, e = oE - 2 * b;
-              if (matches(s, e) && !cands.some((c) => c.s === s && c.e === e)) cands.push({ s, e, a });
-            }
-          }
-          if (!cands.length) continue;
-          if (cands.length === 1) {
-            found = [cands[0].s, cands[0].e];
-            status = cands[0].a === 0 && cands[0].e === oE ? "exact" : "shifted";
-          } else {
-            const want = expectedBadges(seg);
-            const pick = cands.reduce((x2, y) => Math.abs(y.a - want) < Math.abs(x2.a - want) ? y : x2);
-            found = [pick.s, pick.e];
-            status = "ambiguous";
-          }
-          break;
-        }
-      }
-      if (!found && target) {
-        const hint = hasOffsets ? Math.max(0, oS - 2 * expectedBadges(seg)) : 0;
-        for (const [useUpper, needle] of [[false, target], [true, targetUpper]]) {
-          const ix = useUpper ? indexUpper ||= squashWithIndex(oldText, true) : index ||= squashWithIndex(oldText);
-          const hits = [];
-          for (let i2 = ix.out.indexOf(needle); i2 !== -1; i2 = ix.out.indexOf(needle, i2 + 1)) hits.push(i2);
-          if (!hits.length) continue;
-          const best = hits.reduce((b, i2) => Math.abs(ix.idx[i2] - hint) < Math.abs(ix.idx[b] - hint) ? i2 : b, hits[0]);
-          const s = ix.idx[best];
-          const last = ix.idx[best + needle.length - 1];
-          const e = last + (oldText.codePointAt(last) > 65535 ? 2 : 1);
-          found = [s, e];
-          status = hits.length === 1 ? "relocated" : "ambiguous";
-          break;
-        }
-      }
-      if (!found) {
-        unplace(seg);
-        continue;
-      }
-      let ns = map(found[0], false), ne = map(found[1], true);
-      if (ne < ns) ne = ns;
-      ({ start: ns, end: ne } = trimRange(text, ns, ne));
-      if (ne <= ns) {
-        unplace(seg);
-        continue;
-      }
-      const newText = text.slice(ns, ne);
-      counts[status]++;
-      const out = {
-        ...seg,
-        start: { ...seg.start || {}, offset: ns },
-        end: { ...seg.end || {}, offset: ne },
-        text: newText,
-        selectionId: legacySelectionId(seg.id),
-        status
-      };
-      if (status !== "exact" || squash(newText) !== target) out.legacyText = seg.text;
-      placed.push(out);
-    }
-    return { segments: placed, unplaced, counts };
-  }
-
-  // app/js/text/positions.js
-  var END_EXCLUSIVE = true;
-  function hasAstral(text) {
-    return /[\uD800-\uDBFF]/.test(text);
-  }
-  function positionMapper(text) {
-    if (!hasAstral(text)) {
-      return {
-        toCodePoint: (u) => clamp(u, 0, text.length),
-        toUtf16: (cp2) => clamp(cp2, 0, text.length),
-        codePointLength: text.length
-      };
-    }
-    const cpAtUnit = new Uint32Array(text.length + 1);
-    const unitAtCp = [];
-    let cp = 0;
-    for (let i2 = 0; i2 < text.length; i2++) {
-      cpAtUnit[i2] = cp;
-      const code = text.charCodeAt(i2);
-      const isHighSurrogate = code >= 55296 && code <= 56319;
-      const next = text.charCodeAt(i2 + 1);
-      const isPair = isHighSurrogate && next >= 56320 && next <= 57343;
-      unitAtCp.push(i2);
-      if (isPair) {
-        cpAtUnit[i2 + 1] = cp;
-        i2++;
-      }
-      cp++;
-    }
-    cpAtUnit[text.length] = cp;
-    unitAtCp.push(text.length);
-    return {
-      toCodePoint: (u) => cpAtUnit[clamp(u, 0, text.length)],
-      toUtf16: (c) => unitAtCp[clamp(c, 0, cp)],
-      codePointLength: cp
-    };
-  }
-  function toRefiRange(mapper, start, end) {
-    const a = mapper.toCodePoint(start), b = mapper.toCodePoint(end);
-    const s = Math.min(a, b), e = Math.max(a, b);
-    return { startPosition: s, endPosition: END_EXCLUSIVE ? e : Math.max(s, e - 1) };
-  }
-  function clamp(n, lo, hi) {
-    n = Number(n);
-    if (Number.isNaN(n)) return lo;
-    n = Math.trunc(n);
-    return n < lo ? lo : n > hi ? hi : n;
-  }
-
-  // app/js/refi/koali-mapping.js
-  var EXTRAS_PATH = "koali/extras.json";
-  var renderPath = (sourceGuid) => `koali/render/${sourceGuid}.json`;
-  var arr = (v) => Array.isArray(v) ? v : [];
-  var MAX_CODE_DEPTH = 100;
-  var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  var quote = (s) => `“${s}”`;
-  function guidRegistry() {
-    const taken = /* @__PURE__ */ new Set();
-    let clashes = 0;
-    return {
-      claim(preferred, seed) {
-        let g = normalizeGuid(preferred) || uuidv5(`generated:${seed}`);
-        if (taken.has(g)) {
-          clashes++;
-          g = uuidv5(`dedup:${seed}:${g}`);
-        }
-        while (taken.has(g)) g = uuidv5(`dedup:${g}`);
-        taken.add(g);
-        return g;
-      },
-      get clashes() {
-        return clashes;
-      }
-    };
-  }
-  function dedupeById(items, prefer = () => false) {
-    const byId = /* @__PURE__ */ new Map();
-    let dropped = 0;
-    for (const item of arr(items)) {
-      if (!item || item.id == null) {
-        dropped++;
-        continue;
-      }
-      const existing = byId.get(item.id);
-      if (!existing) byId.set(item.id, item);
-      else {
-        dropped++;
-        if (!prefer(existing) && prefer(item)) byId.set(item.id, item);
-      }
-    }
-    return [[...byId.values()], dropped];
-  }
-  function koaliToRefi(input, opts = {}) {
-    const { origin = "Koali", pdfAsText = true, includeDocx = true, crlf = false } = opts;
-    const htmlToText = opts.htmlToText || ((h) => String(h ?? "").replace(/<[^>]*>/g, ""));
-    const report = [];
-    const warn = (message) => report.push({ level: "warn", message });
-    const info = (message) => report.push({ level: "info", message });
-    const projectId = input.project?.projectId || "koali-project";
-    const files = [];
-    const guids = guidRegistry();
-    const users = /* @__PURE__ */ new Map();
-    for (const u of arr(input.users)) {
-      const g = normalizeGuid(u?.id);
-      if (g && !users.has(g)) users.set(g, { guid: guids.claim(g, `user:${u.id}`), name: u.name || "Coder" });
-    }
-    const userRef = (id) => {
-      const g = normalizeGuid(id);
-      if (!g) return void 0;
-      if (!users.has(g)) users.set(g, { guid: guids.claim(g, `user:${id}`), name: `Coder ${g.slice(0, 4)}` });
-      return users.get(g).guid;
-    };
-    const isLiveFlag = (c) => !c.deleted && !c.mergedInto;
-    const [codesIn, dupCodes] = dedupeById(input.codes, isLiveFlag);
-    const codeById = new Map(codesIn.map((c) => [c.id, c]));
-    const liveCache = /* @__PURE__ */ new Map();
-    function isLive(c) {
-      if (liveCache.has(c)) return liveCache.get(c);
-      const chain = [];
-      const seen = /* @__PURE__ */ new Set();
-      let cur = c, live = true;
-      while (cur && !seen.has(cur)) {
-        if (liveCache.has(cur)) {
-          live = liveCache.get(cur);
-          break;
-        }
-        seen.add(cur);
-        chain.push(cur);
-        if (!isLiveFlag(cur)) {
-          live = false;
-          break;
-        }
-        cur = cur.parentId != null ? codeById.get(cur.parentId) : null;
-      }
-      for (const x2 of chain) liveCache.set(x2, live);
-      return live;
-    }
-    const resolveCode = (id) => {
-      const seen = /* @__PURE__ */ new Set();
-      let c = codeById.get(id);
-      while (c && c.mergedInto && !seen.has(c)) {
-        seen.add(c);
-        c = codeById.get(c.mergedInto);
-      }
-      return c && isLive(c) ? c : null;
-    };
-    const liveCodes = codesIn.filter(isLive);
-    const liveIds = new Set(liveCodes.map((c) => c.id));
-    const codeGuid = new Map(liveCodes.map((c) => [c.id, guids.claim(c.id, `code:${c.id}`)]));
-    const [notesIn] = dedupeById(input.notes, (n) => !n.deleted);
-    const liveNotes = notesIn.filter((n) => !n.deleted);
-    const noteGuid = new Map(liveNotes.map((n) => [n.id, guids.claim(n.id, `note:${n.id}`)]));
-    const notesByTarget = /* @__PURE__ */ new Map();
-    for (const n of liveNotes) {
-      const t = n.linkedTo;
-      if (!t || t.id == null) continue;
-      const key = `${t.type}:${t.id}`;
-      if (!notesByTarget.has(key)) notesByTarget.set(key, []);
-      notesByTarget.get(key).push(noteGuid.get(n.id));
-    }
-    const notesFor = (type, id) => notesByTarget.get(`${type}:${id}`) || [];
-    const childrenOf = /* @__PURE__ */ new Map();
-    for (const c of liveCodes) {
-      const parent = c.parentId != null && liveIds.has(c.parentId) && !createsCycle(c, codeById) ? c.parentId : null;
-      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
-      childrenOf.get(parent).push(c);
-    }
-    const codeNode = (c) => ({
-      guid: codeGuid.get(c.id),
-      name: c.name || "Unnamed code",
-      isCodable: true,
-      color: safeColor(c.color, null) || void 0,
-      description: c.description || void 0,
-      noteGuids: notesFor("code", c.id),
-      children: []
-    });
-    const codes = [];
-    let flattened = 0;
-    const stack = [...childrenOf.get(null) || []].reverse().map((c) => ({ c, parent: null, depth: 1 }));
-    while (stack.length) {
-      const { c, parent, depth } = stack.pop();
-      const node = codeNode(c);
-      (parent ? parent.children : codes).push(node);
-      const kids = [...childrenOf.get(c.id) || []].reverse();
-      for (const k of kids) {
-        if (depth >= MAX_CODE_DEPTH) {
-          flattened++;
-          stack.push({ c: k, parent, depth });
-        } else stack.push({ c: k, parent: node, depth: depth + 1 });
-      }
-    }
-    if (flattened) warn(`${plural(flattened, "code was", "codes were")} nested more than ${MAX_CODE_DEPTH} levels deep, so ${flattened === 1 ? "it was" : "they were"} placed at level ${MAX_CODE_DEPTH} in the export.`);
-    const variables = /* @__PURE__ */ new Map();
-    const variableFor = (name) => {
-      if (!variables.has(name)) variables.set(name, { guid: guids.claim(uuidv5(`variable:${projectId}:${name}`), `variable:${name}`), name, type: "Text" });
-      return variables.get(name).guid;
-    };
-    const attrValue = (v) => v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-    const sources = [];
-    const extrasSources = {};
-    const sourceGuid = /* @__PURE__ */ new Map();
-    const exportedSegmentIds = /* @__PURE__ */ new Set();
-    const deletedCodeSegmentIds = /* @__PURE__ */ new Set();
-    const unplacedSegmentIds = /* @__PURE__ */ new Set();
-    const seenSegmentIds = /* @__PURE__ */ new Set();
-    const allSegmentIds = /* @__PURE__ */ new Set();
-    let duplicateSegments = 0;
-    const [sourcesIn, dupSources] = dedupeById(input.sources, (s) => !s.deleted);
-    for (const src of sourcesIn) {
-      if (src.deleted) continue;
-      const segs = arr(input.codings?.[src.id]?.segments);
-      for (const seg of segs) if (seg && seg.id != null) allSegmentIds.add(seg.id);
-      if (typeof src.text !== "string") {
-        for (const seg of segs) if (seg && !seg.deleted && seg.id != null && !resolveCode(seg.codeId)) deletedCodeSegmentIds.add(seg.id);
-        if (!src.textMissingReported) warn(`${quote(src.title)} wasn’t exported because Koali couldn’t read its text.`);
-        continue;
-      }
-      const guid = guids.claim(src.id, `source:${src.id}`);
-      sourceGuid.set(src.id, guid);
-      const text = src.text.replace(/^\uFEFF/, "⁠");
-      const mapper = positionMapper(text);
-      const selections = /* @__PURE__ */ new Map();
-      let badPositions = 0;
-      for (const seg of segs) {
-        if (!seg || seg.deleted) continue;
-        if (seg.id == null || seenSegmentIds.has(seg.id)) {
-          duplicateSegments++;
-          continue;
-        }
-        seenSegmentIds.add(seg.id);
-        const code = resolveCode(seg.codeId);
-        if (!code) {
-          deletedCodeSegmentIds.add(seg.id);
-          continue;
-        }
-        if (seg.unplaced) {
-          unplacedSegmentIds.add(seg.id);
-          continue;
-        }
-        const s = seg.start?.offset, e = seg.end?.offset;
-        if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > text.length || s >= e) {
-          badPositions++;
-          continue;
-        }
-        const key = String(seg.selectionId ?? `segment:${seg.id}`);
-        let sel = selections.get(key);
-        if (sel && (sel.uStart !== s || sel.uEnd !== e)) sel = selections.get(`segment:${seg.id}`);
-        if (!sel) {
-          const selKey = selections.has(key) ? `segment:${seg.id}` : key;
-          const r = toRefiRange(mapper, s, e);
-          sel = {
-            guid: guids.claim(seg.selectionId ?? uuidv5(`selection:${seg.id}`), `selection:${seg.id}`),
-            uStart: s,
-            uEnd: e,
-            start: r.startPosition,
-            end: r.endPosition,
-            creatingUser: userRef(seg.createdBy),
-            creationDateTime: seg.created,
-            codings: [],
-            noteGuids: []
-          };
-          selections.set(selKey, sel);
-        }
-        sel.codings.push({ guid: guids.claim(seg.id, `coding:${seg.id}`), codeGuid: codeGuid.get(code.id), creatingUser: userRef(seg.createdBy), creationDateTime: seg.created });
-        for (const ng of notesFor("segment", seg.id)) if (!sel.noteGuids.includes(ng)) sel.noteGuids.push(ng);
-        exportedSegmentIds.add(seg.id);
-      }
-      if (badPositions) warn(`${plural(badPositions, "coded segment", "coded segments")} in ${quote(src.title)} couldn’t be exported because ${badPositions === 1 ? "its position in the document isn’t valid" : "their positions in the document aren’t valid"}.`);
-      const selectionList = [...selections.values()].sort((a, b) => a.uStart - b.uStart || a.uEnd - b.uEnd).map(({ uStart, uEnd, ...rest }) => rest);
-      const attrs = /* @__PURE__ */ new Map();
-      for (const [k, v] of Object.entries(src.attributes && typeof src.attributes === "object" ? src.attributes : {})) {
-        const name = String(k).trim();
-        if (name) attrs.set(name, attrValue(v));
-      }
-      const variableValues = [...attrs].map(([k, v]) => ({ variableGuid: variableFor(k), type: "Text", value: v }));
-      const common = {
-        name: src.title || src.originalName || "Untitled source",
-        description: src.description || void 0,
-        creatingUser: userRef(src.importedBy),
-        creationDateTime: src.imported,
-        modifyingUser: userRef(src.modifiedBy),
-        modifiedDateTime: src.modified,
-        noteGuids: notesFor("source", src.id),
-        variableValues
-      };
-      const txtData = crlf ? text.replace(/\n/g, "\r\n") : text;
-      if (src.type === "pdf" && !pdfAsText && src.originalBytes) {
-        const repGuid = guids.claim(uuidv5(`representation:${src.id}`), `representation:${src.id}`);
-        const pdfGuid = uuidv5(`pdf:${src.id}`);
-        files.push({ path: `sources/${pdfGuid}.pdf`, data: src.originalBytes });
-        files.push({ path: `sources/${repGuid}.txt`, data: txtData });
-        sources.push({
-          type: "pdf",
-          guid,
-          ...common,
-          path: `internal://${pdfGuid}.pdf`,
-          representation: { type: "text", guid: repGuid, plainTextPath: `internal://${repGuid}.txt`, textLength: mapper.codePointLength, selections: selectionList }
-        });
-      } else {
-        if (src.type === "pdf" && !pdfAsText) info(`${quote(src.title)} was exported as text because its PDF file isn’t available.`);
-        const textSource = { type: "text", guid, ...common, plainTextPath: `internal://${guid}.txt`, textLength: mapper.codePointLength, selections: selectionList };
-        if (src.type === "docx" && includeDocx && src.originalBytes) {
-          const docxGuid = uuidv5(`richtext:${src.id}`);
-          files.push({ path: `sources/${docxGuid}.docx`, data: src.originalBytes });
-          textSource.richTextPath = `internal://${docxGuid}.docx`;
-        }
-        files.push({ path: `sources/${guid}.txt`, data: txtData });
-        sources.push(textSource);
-      }
-      if (src.render) files.push({ path: renderPath(guid), data: JSON.stringify(src.render) });
-      extrasSources[guid] = { type: src.type, speakers: arr(src.speakers), originalName: src.originalName || null };
-    }
-    if (deletedCodeSegmentIds.size) {
-      const n = deletedCodeSegmentIds.size;
-      info(`${plural(n, "coded segment uses a code", "coded segments use codes")} you’ve deleted, so ${n === 1 ? "it wasn’t" : "they weren’t"} exported.`);
-    }
-    const exportedSourceIds = new Set(sourceGuid.keys());
-    const notes = liveNotes.map((n) => ({
-      guid: noteGuid.get(n.id),
-      name: n.title || "Untitled note",
-      plainTextContent: htmlToText(n.content || ""),
-      creatingUser: userRef(n.createdBy),
-      creationDateTime: n.created,
-      modifyingUser: userRef(n.modifiedBy),
-      modifiedDateTime: n.modified
-    }));
-    for (const n of liveNotes) {
-      const t = n.linkedTo;
-      if (!t || t.id == null) continue;
-      if (t.type === "segment" && !exportedSegmentIds.has(t.id)) {
-        info(allSegmentIds.has(t.id) ? `The note ${quote(n.title)} is about a coded segment that wasn’t exported, so it’s exported as a general note.` : `The note ${quote(n.title)} was attached to something you’ve since deleted, so it’s exported as a general note.`);
-      } else if (t.type === "code" && !liveIds.has(t.id) || t.type === "source" && !exportedSourceIds.has(t.id)) {
-        info(`The note ${quote(n.title)} was attached to something that wasn’t exported, so it’s exported as a general note.`);
-      }
-    }
-    const links = [];
-    const linked = /* @__PURE__ */ new Set();
-    for (const n of liveNotes) {
-      for (const target of arr(n.linkedNotes)) {
-        if (!noteGuid.has(target) || target === n.id || linked.has(`${n.id}\0${target}`)) continue;
-        linked.add(`${n.id}\0${target}`);
-        links.push({ guid: guids.claim(uuidv5(`link:${n.id}:${target}`), `link:${n.id}:${target}`), direction: "OneWay", originGUID: noteGuid.get(n.id), targetGUID: noteGuid.get(target) });
-      }
-    }
-    const sets = [];
-    const extrasSets = {};
-    const [themesIn] = dedupeById(input.themes, (t) => !t.deleted);
-    for (const t of themesIn) {
-      if (t.deleted) continue;
-      const members = [...new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map((c) => codeGuid.get(c.id)))];
-      const guid = guids.claim(t.id, `theme:${t.id}`);
-      sets.push({ guid, name: t.name || "Theme", description: t.description || void 0, memberCodes: members });
-      extrasSets[guid] = { kind: "theme", color: safeColor(t.color, null) };
-    }
-    const [groupsIn] = dedupeById(input.groups, (g) => !g.deleted);
-    for (const g of groupsIn) {
-      if (g.deleted) continue;
-      const guid = guids.claim(g.id, `group:${g.id}`);
-      const members = [...new Set(arr(g.sourceIds).filter((id) => sourceGuid.has(id)).map((id) => sourceGuid.get(id)))];
-      sets.push({ guid, name: g.name || "Group", memberSources: members });
-      extrasSets[guid] = { kind: "group" };
-    }
-    const duplicates = dupCodes + dupSources + duplicateSegments + guids.clashes;
-    if (duplicates) warn(`Koali found ${plural(duplicates, "item", "items")} sharing an ID with something else in this project and exported the first of each. This can happen after merging or copying project files.`);
-    const p = input.project || {};
-    const model = {
-      name: p.name || "Untitled Project",
-      origin,
-      description: p.description || void 0,
-      creatingUserGUID: userRef(arr(p.creators)[0]),
-      creationDateTime: p.created,
-      modifiedDateTime: p.modified,
-      users: [...users.values()],
-      codes,
-      variables: [...variables.values()],
-      sources,
-      notes,
-      links,
-      sets
-    };
-    const extras = {
-      format: "koali-extras",
-      version: 1,
-      project: { projectId, settings: p.settings || {}, members: arr(p.members), independentCoding: !!p.independentCoding },
-      users: Object.fromEntries(arr(input.users).filter((u) => u?.id && users.has(normalizeGuid(u.id))).map((u) => [users.get(normalizeGuid(u.id)).guid, { color: safeColor(u.color, null) }])),
-      sources: extrasSources,
-      sets: extrasSets,
-      notes: Object.fromEntries(liveNotes.map((n) => [noteGuid.get(n.id), { type: n.type || null, tags: arr(n.tags), html: n.content || "" }])),
-      queries: arr(input.queries)
-    };
-    files.push({ path: EXTRAS_PATH, data: JSON.stringify(extras, null, 2) });
-    return { model, files, extras, report, exportedSegmentIds, deletedCodeSegmentIds, unplacedSegmentIds };
-  }
-  function createsCycle(code, byId) {
-    const seen = /* @__PURE__ */ new Set([code.id]);
-    let p = code.parentId;
-    while (p != null) {
-      if (seen.has(p)) return true;
-      seen.add(p);
-      p = byId.get(p)?.parentId;
-    }
-    return false;
-  }
-  function koaliToQdcModel({ codes, themes }, { origin = "Koali" } = {}) {
-    const { model } = koaliToRefi({ codes, themes, sources: [], notes: [] }, { origin });
-    const stack = [...model.codes];
-    while (stack.length) {
-      const c = stack.pop();
-      c.noteGuids = [];
-      stack.push(...c.children);
-    }
-    return { origin, codes: model.codes, sets: model.sets.filter((s) => (s.memberCodes || []).length) };
-  }
-
-  // app/js/refi/xml-writer.js
-  function el(name, attrs = {}, children = []) {
-    return { name, attrs, children: children.filter(Boolean) };
-  }
-  function textEl(name, text, attrs = {}, { allowEmpty = false } = {}) {
-    if (text == null || text === "" && !allowEmpty) return null;
-    return { name, attrs, children: [], text: String(text) };
-  }
-  var escapeLineSeparators = (s) => s.replace(/\u0085/g, "&#x85;").replace(/\u2028/g, "&#x2028;").replace(/\u2029/g, "&#x2029;");
-  function escapeXmlText(s) {
-    return escapeLineSeparators(replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#13;"));
-  }
-  function escapeXmlAttr(s) {
-    return replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;").replace(/[\u0085\u2028\u2029]/g, (c) => `&#x${c.charCodeAt(0).toString(16)};`);
-  }
-  function attrsToString(attrs) {
-    let out = "";
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v === void 0 || v === null || v === "") continue;
-      out += ` ${k}="${escapeXmlAttr(typeof v === "boolean" ? String(v) : v)}"`;
-    }
-    return out;
-  }
-  function serializeElement(root, baseIndent = "") {
-    const out = [];
-    const stack = [{ node: root, indent: baseIndent, i: -1 }];
-    while (stack.length) {
-      const f = stack[stack.length - 1];
-      const { node, indent } = f;
-      if (f.i === -1) {
-        const open = `<${node.name}${attrsToString(node.attrs)}`;
-        if (node.text != null) {
-          out.push(`${indent}${open}>${escapeXmlText(node.text)}</${node.name}>`);
-          stack.pop();
-          continue;
-        }
-        if (!node.children.length) {
-          out.push(`${indent}${open}/>`);
-          stack.pop();
-          continue;
-        }
-        out.push(`${indent}${open}>`);
-        f.i = 0;
-      }
-      if (f.i < node.children.length) {
-        stack.push({ node: node.children[f.i++], indent: indent.length < 80 ? `${indent}  ` : indent, i: -1 });
-      } else {
-        out.push(`${indent}</${node.name}>`);
-        stack.pop();
-      }
-    }
-    return out.join("\n");
-  }
-  function serializeDocument(root) {
-    return `<?xml version="1.0" encoding="utf-8"?>
-${serializeElement(root)}
-`;
-  }
-  function xmlDateTime(value) {
-    if (value == null || value === "") return void 0;
-    let d;
-    if (value instanceof Date) d = value;
-    else if (typeof value === "string") {
-      const s = value.trim();
-      d = new Date(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s}Z` : s);
-    } else return void 0;
-    if (Number.isNaN(d.getTime())) return void 0;
-    const year = d.getUTCFullYear();
-    if (year < 1 || year > 9999) return void 0;
-    return d.toISOString().replace(/\.\d{3}Z$/, "Z");
-  }
-
-  // app/js/refi/serialize.js
-  var PROJECT_NS = "urn:QDA-XML:project:1.0";
-  var CODEBOOK_NS = "urn:QDA-XML:codebook:1.0";
-  var GUID_RE = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})$/;
-  var RGB_RE = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
-  var DIRECTIONS = /* @__PURE__ */ new Set(["Associative", "OneWay", "Bidirectional"]);
-  var VALUE_ELEMENT = {
-    Text: "TextValue",
-    Boolean: "BooleanValue",
-    Integer: "IntegerValue",
-    Float: "FloatValue",
-    Date: "DateValue",
-    DateTime: "DateTimeValue"
-  };
-  var VALUE_FORMS = {
-    Boolean: /^(true|false|1|0)$/,
-    Integer: /^[+-]?\d+$/,
-    Float: /^[+-]?(\d+(\.\d*)?|\.\d+)$/,
-    Date: /^\d{4}-\d{2}-\d{2}(Z|[+-]\d{2}:\d{2})?$/
-  };
-  var guidKey = (g) => String(g ?? "").replace(/^\{|\}$/g, "").toLowerCase();
-  var color = (c) => typeof c === "string" && RGB_RE.test(c.trim()) ? c.trim() : void 0;
-  var nameOr = (n, fallback) => n != null && String(n).trim() !== "" ? String(n) : fallback;
-  function makeContext(model) {
-    const users = new Set((model.users || []).map((u) => guidKey(u.guid)));
-    return { user: (g) => g && users.has(guidKey(g)) ? g : void 0 };
-  }
-  var noteRefs = (guids) => (guids || []).map((g) => el("NoteRef", { targetGUID: g }));
-  function codingEl(c, ctx) {
-    return el("Coding", { guid: c.guid, creatingUser: ctx.user(c.creatingUser), creationDateTime: xmlDateTime(c.creationDateTime) }, [
-      el("CodeRef", { targetGUID: c.codeGuid }),
-      ...noteRefs(c.noteGuids)
-    ]);
-  }
-  function selectionEl(s, ctx) {
-    return el("PlainTextSelection", {
-      guid: s.guid,
-      name: s.name,
-      startPosition: s.start,
-      endPosition: s.end,
-      creatingUser: ctx.user(s.creatingUser),
-      creationDateTime: xmlDateTime(s.creationDateTime),
-      modifyingUser: ctx.user(s.modifyingUser),
-      modifiedDateTime: xmlDateTime(s.modifiedDateTime)
-    }, [
-      textEl("Description", s.description),
-      ...(s.codings || []).map((c) => codingEl(c, ctx)),
-      ...noteRefs(s.noteGuids)
-    ]);
-  }
-  function variableValueEl(v) {
-    const type = VALUE_ELEMENT[v.type] ? v.type : "Text";
-    let value = v.value == null ? "" : String(v.value);
-    if (type === "DateTime") value = xmlDateTime(value) || "";
-    else if (VALUE_FORMS[type]) value = value.trim();
-    if (type !== "Text" && !(type === "DateTime" ? value : VALUE_FORMS[type].test(value))) return null;
-    return el("VariableValue", {}, [
-      el("VariableRef", { targetGUID: v.variableGuid }),
-      textEl(VALUE_ELEMENT[type], value, {}, { allowEmpty: true })
-    ]);
-  }
-  var sourceDateAttrs = (s, ctx) => ({
-    creatingUser: ctx.user(s.creatingUser),
-    creationDateTime: xmlDateTime(s.creationDateTime),
-    modifyingUser: ctx.user(s.modifyingUser),
-    modifiedDateTime: xmlDateTime(s.modifiedDateTime)
-  });
-  function textSourceEl(tag, s, ctx) {
-    const hasPath = !!s.plainTextPath;
-    return el(tag, {
-      guid: s.guid,
-      name: s.name,
-      richTextPath: s.richTextPath,
-      plainTextPath: s.plainTextPath,
-      ...sourceDateAttrs(s, ctx)
-    }, [
-      textEl("Description", s.description),
-      hasPath ? null : textEl("PlainTextContent", s.plainTextContent ?? "", {}, { allowEmpty: true }),
-      ...(s.selections || []).map((sel) => selectionEl(sel, ctx)),
-      ...(s.codings || []).map((c) => codingEl(c, ctx)),
-      ...noteRefs(s.noteGuids),
-      ...(s.variableValues || []).map(variableValueEl)
-    ]);
-  }
-  function sourceEl(s, ctx) {
-    if (s.type === "pdf") {
-      return el("PDFSource", { guid: s.guid, name: s.name, path: s.path, currentPath: s.currentPath, ...sourceDateAttrs(s, ctx) }, [
-        textEl("Description", s.description),
-        s.representation ? textSourceEl("Representation", s.representation, ctx) : null,
-        ...(s.codings || []).map((c) => codingEl(c, ctx)),
-        ...noteRefs(s.noteGuids),
-        ...(s.variableValues || []).map(variableValueEl)
-      ]);
-    }
-    return textSourceEl("TextSource", s, ctx);
-  }
-  function codeEls(codes, { withNotes }) {
-    const roots = [];
-    const stack = [...codes || []].reverse().map((c) => ({ c, parent: null }));
-    while (stack.length) {
-      const { c, parent } = stack.pop();
-      const e = el("Code", { guid: c.guid, name: nameOr(c.name, "Unnamed code"), isCodable: c.isCodable !== false, color: color(c.color) }, [
-        textEl("Description", c.description),
-        ...withNotes ? noteRefs(c.noteGuids) : []
-      ]);
-      (parent ? parent.children : roots).push(e);
-      for (const ch of [...c.children || []].reverse()) stack.push({ c: ch, parent: e });
-    }
-    return roots;
-  }
-  var nonEmpty = (name, items) => items && items.length ? el(name, {}, items) : null;
-  function failIfProblems(problems, what) {
-    if (!problems.length) return;
-    const err2 = new Error(`${what} failed its integrity check:
-- ${problems.slice(0, 20).join("\n- ")}`);
-    err2.problems = problems;
-    throw err2;
-  }
-  function toQde(model) {
-    failIfProblems(checkIntegrity(model), "REFI-QDA project");
-    const ctx = makeContext(model);
-    const root = el("Project", {
-      xmlns: PROJECT_NS,
-      name: nameOr(model.name, "Untitled Project"),
-      origin: model.origin,
-      creatingUserGUID: ctx.user(model.creatingUserGUID),
-      creationDateTime: xmlDateTime(model.creationDateTime),
-      modifyingUserGUID: ctx.user(model.modifyingUserGUID),
-      modifiedDateTime: xmlDateTime(model.modifiedDateTime)
-    }, [
-      nonEmpty("Users", (model.users || []).map((u) => el("User", { guid: u.guid, name: u.name }))),
-      model.codes && model.codes.length ? el("CodeBook", {}, [el("Codes", {}, codeEls(model.codes, { withNotes: true }))]) : null,
-      nonEmpty("Variables", (model.variables || []).map((v) => el("Variable", { guid: v.guid, name: nameOr(v.name, "Variable"), typeOfVariable: VALUE_ELEMENT[v.type] ? v.type : "Text" }, [textEl("Description", v.description)]))),
-      nonEmpty("Sources", (model.sources || []).map((s) => sourceEl(s, ctx))),
-      nonEmpty("Notes", (model.notes || []).map((n) => textSourceEl("Note", n, ctx))),
-      nonEmpty("Links", (model.links || []).map((l) => el("Link", {
-        guid: l.guid,
-        name: l.name,
-        direction: DIRECTIONS.has(l.direction) ? l.direction : void 0,
-        color: color(l.color),
-        originGUID: l.originGUID,
-        targetGUID: l.targetGUID
-      }, noteRefs(l.noteGuids)))),
-      nonEmpty("Sets", (model.sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
-        textEl("Description", s.description),
-        ...(s.memberCodes || []).map((g) => el("MemberCode", { targetGUID: g })),
-        ...(s.memberSources || []).map((g) => el("MemberSource", { targetGUID: g })),
-        ...(s.memberNotes || []).map((g) => el("MemberNote", { targetGUID: g }))
-      ]))),
-      textEl("Description", model.description),
-      ...noteRefs(model.projectNoteGuids)
-    ]);
-    return serializeDocument(root);
-  }
-  function toQdc({ origin, codes, sets }) {
-    const problems = [];
-    const seen = /* @__PURE__ */ new Set();
-    walkCodes(codes, (c) => checkGuid(c.guid, `code "${c.name}"`, problems, seen));
-    const codeGuids = /* @__PURE__ */ new Set();
-    walkCodes(codes, (c) => codeGuids.add(guidKey(c.guid)));
-    for (const s of sets || []) {
-      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
-      for (const g of s.memberCodes || []) if (!codeGuids.has(guidKey(g))) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
-    }
-    if (!codes || !codes.length) problems.push("there are no codes to export");
-    failIfProblems(problems, "REFI-QDA codebook");
-    const root = el("CodeBook", { xmlns: CODEBOOK_NS, origin }, [
-      el("Codes", {}, codeEls(codes, { withNotes: false })),
-      nonEmpty("Sets", (sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
-        textEl("Description", s.description),
-        ...(s.memberCodes || []).map((g) => el("MemberCode", { guid: g }))
-      ])))
-    ]);
-    return serializeDocument(root);
-  }
-  function walkCodes(codes, fn) {
-    const stack = [...codes || []].reverse();
-    while (stack.length) {
-      const c = stack.pop();
-      fn(c);
-      for (const ch of [...c.children || []].reverse()) stack.push(ch);
-    }
-  }
-  function checkGuid(guid, what, problems, seen) {
-    if (!guid || !GUID_RE.test(guid)) problems.push(`${what} has an invalid GUID: ${guid}`);
-    else if (seen.has(guidKey(guid))) problems.push(`duplicate GUID ${guid} (${what})`);
-    else seen.add(guidKey(guid));
-  }
-  var validPosition = (n) => Number.isSafeInteger(n) && n >= 0;
-  function checkIntegrity(model) {
-    const problems = [];
-    const seen = /* @__PURE__ */ new Set();
-    const codes = /* @__PURE__ */ new Set(), notes = /* @__PURE__ */ new Set(), sources = /* @__PURE__ */ new Set(), variables = /* @__PURE__ */ new Set();
-    const has = (set, g) => set.has(guidKey(g));
-    for (const u of model.users || []) checkGuid(u.guid, `user "${u.name}"`, problems, seen);
-    walkCodes(model.codes, (c) => {
-      checkGuid(c.guid, `code "${c.name}"`, problems, seen);
-      codes.add(guidKey(c.guid));
-    });
-    for (const v of model.variables || []) {
-      checkGuid(v.guid, `variable "${v.name}"`, problems, seen);
-      variables.add(guidKey(v.guid));
-    }
-    for (const n of model.notes || []) {
-      checkGuid(n.guid, `note "${n.name}"`, problems, seen);
-      notes.add(guidKey(n.guid));
-    }
-    const checkNotes = (guids, what) => {
-      for (const g of guids || []) if (!has(notes, g)) problems.push(`${what} refers to a note that doesn't exist (${g})`);
-    };
-    walkCodes(model.codes, (c) => checkNotes(c.noteGuids, `code "${c.name}"`));
-    const checkCoding = (c, what) => {
-      checkGuid(c.guid, `coding in ${what}`, problems, seen);
-      if (!has(codes, c.codeGuid)) problems.push(`a coding in ${what} refers to a code that doesn't exist (${c.codeGuid})`);
-      checkNotes(c.noteGuids, `coding ${c.guid}`);
-    };
-    const checkTextSource = (s, what) => {
-      for (const sel of s.selections || []) {
-        checkGuid(sel.guid, `selection in ${what}`, problems, seen);
-        if (!(validPosition(sel.start) && validPosition(sel.end) && sel.start <= sel.end)) {
-          problems.push(`a selection in ${what} has invalid positions ${sel.start}–${sel.end}`);
-        } else if (Number.isInteger(s.textLength) && sel.end > s.textLength) {
-          problems.push(`a selection in ${what} ends at ${sel.end}, beyond the text length ${s.textLength}`);
-        }
-        for (const c of sel.codings || []) checkCoding(c, what);
-        checkNotes(sel.noteGuids, `selection ${sel.guid}`);
-      }
-      for (const c of s.codings || []) checkCoding(c, what);
-      checkNotes(s.noteGuids, what);
-      for (const vv of s.variableValues || []) if (!has(variables, vv.variableGuid)) problems.push(`${what} refers to a variable that doesn't exist (${vv.variableGuid})`);
-    };
-    for (const s of model.sources || []) {
-      const what = `source "${s.name}"`;
-      checkGuid(s.guid, what, problems, seen);
-      sources.add(guidKey(s.guid));
-      if (s.type === "pdf") {
-        if (!s.path) problems.push(`${what} has no file path`);
-        if (s.representation) {
-          checkGuid(s.representation.guid, `text of ${what}`, problems, seen);
-          checkTextSource(s.representation, `text of ${what}`);
-        }
-        for (const c of s.codings || []) checkCoding(c, what);
-        checkNotes(s.noteGuids, what);
-      } else {
-        checkTextSource(s, what);
-      }
-    }
-    const all = new Set(seen);
-    for (const l of model.links || []) {
-      checkGuid(l.guid, `link ${l.guid}`, problems, seen);
-      for (const g of [l.originGUID, l.targetGUID]) if (!all.has(guidKey(g))) problems.push(`link ${l.guid} refers to something that doesn't exist (${g})`);
-      checkNotes(l.noteGuids, `link ${l.guid}`);
-    }
-    for (const s of model.sets || []) {
-      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
-      for (const g of s.memberCodes || []) if (!has(codes, g)) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
-      for (const g of s.memberSources || []) if (!has(sources, g)) problems.push(`set "${s.name}" refers to a document that doesn't exist (${g})`);
-      for (const g of s.memberNotes || []) if (!has(notes, g)) problems.push(`set "${s.name}" refers to a note that doesn't exist (${g})`);
-    }
-    checkNotes(model.projectNoteGuids, "the project");
-    return problems;
-  }
-
-  // node_modules/fflate/esm/browser.js
-  var u8 = Uint8Array;
-  var u16 = Uint16Array;
-  var i32 = Int32Array;
-  var fleb = new u8([
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    1,
-    1,
-    1,
-    1,
-    2,
-    2,
-    2,
-    2,
-    3,
-    3,
-    3,
-    3,
-    4,
-    4,
-    4,
-    4,
-    5,
-    5,
-    5,
-    5,
-    0,
-    /* unused */
-    0,
-    0,
-    /* impossible */
-    0
-  ]);
-  var fdeb = new u8([
-    0,
-    0,
-    0,
-    0,
-    1,
-    1,
-    2,
-    2,
-    3,
-    3,
-    4,
-    4,
-    5,
-    5,
-    6,
-    6,
-    7,
-    7,
-    8,
-    8,
-    9,
-    9,
-    10,
-    10,
-    11,
-    11,
-    12,
-    12,
-    13,
-    13,
-    /* unused */
-    0,
-    0
-  ]);
-  var clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
-  var freb = function(eb, start) {
-    var b = new u16(31);
-    for (var i2 = 0; i2 < 31; ++i2) {
-      b[i2] = start += 1 << eb[i2 - 1];
-    }
-    var r = new i32(b[30]);
-    for (var i2 = 1; i2 < 30; ++i2) {
-      for (var j = b[i2]; j < b[i2 + 1]; ++j) {
-        r[j] = j - b[i2] << 5 | i2;
-      }
-    }
-    return { b, r };
-  };
-  var _a = freb(fleb, 2);
-  var fl = _a.b;
-  var revfl = _a.r;
-  fl[28] = 258, revfl[258] = 28;
-  var _b = freb(fdeb, 0);
-  var fd = _b.b;
-  var revfd = _b.r;
-  var rev = new u16(32768);
-  for (i = 0; i < 32768; ++i) {
-    x = (i & 43690) >> 1 | (i & 21845) << 1;
-    x = (x & 52428) >> 2 | (x & 13107) << 2;
-    x = (x & 61680) >> 4 | (x & 3855) << 4;
-    rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
-  }
-  var x;
-  var i;
-  var hMap = (function(cd, mb, r) {
-    var s = cd.length;
-    var i2 = 0;
-    var l = new u16(mb);
-    for (; i2 < s; ++i2) {
-      if (cd[i2])
-        ++l[cd[i2] - 1];
-    }
-    var le = new u16(mb);
-    for (i2 = 1; i2 < mb; ++i2) {
-      le[i2] = le[i2 - 1] + l[i2 - 1] << 1;
-    }
-    var co;
-    if (r) {
-      co = new u16(1 << mb);
-      var rvb = 15 - mb;
-      for (i2 = 0; i2 < s; ++i2) {
-        if (cd[i2]) {
-          var sv = i2 << 4 | cd[i2];
-          var r_1 = mb - cd[i2];
-          var v = le[cd[i2] - 1]++ << r_1;
-          for (var m = v | (1 << r_1) - 1; v <= m; ++v) {
-            co[rev[v] >> rvb] = sv;
-          }
-        }
-      }
-    } else {
-      co = new u16(s);
-      for (i2 = 0; i2 < s; ++i2) {
-        if (cd[i2]) {
-          co[i2] = rev[le[cd[i2] - 1]++] >> 15 - cd[i2];
-        }
-      }
-    }
-    return co;
-  });
-  var flt = new u8(288);
-  for (i = 0; i < 144; ++i)
-    flt[i] = 8;
-  var i;
-  for (i = 144; i < 256; ++i)
-    flt[i] = 9;
-  var i;
-  for (i = 256; i < 280; ++i)
-    flt[i] = 7;
-  var i;
-  for (i = 280; i < 288; ++i)
-    flt[i] = 8;
-  var i;
-  var fdt = new u8(32);
-  for (i = 0; i < 32; ++i)
-    fdt[i] = 5;
-  var i;
-  var flm = /* @__PURE__ */ hMap(flt, 9, 0);
-  var fdm = /* @__PURE__ */ hMap(fdt, 5, 0);
-  var shft = function(p) {
-    return (p + 7) / 8 | 0;
-  };
-  var slc = function(v, s, e) {
-    if (s == null || s < 0)
-      s = 0;
-    if (e == null || e > v.length)
-      e = v.length;
-    return new u8(v.subarray(s, e));
-  };
-  var ec = [
-    "unexpected EOF",
-    "invalid block type",
-    "invalid length/literal",
-    "invalid distance",
-    "stream finished",
-    "no stream handler",
-    ,
-    // determined by compression function
-    "no callback",
-    "invalid UTF-8 data",
-    "extra field too long",
-    "date not in range 1980-2099",
-    "filename too long",
-    "stream finishing",
-    "invalid zip data"
-    // determined by unknown compression method
-  ];
-  var err = function(ind, msg, nt) {
-    var e = new Error(msg || ec[ind]);
-    e.code = ind;
-    if (Error.captureStackTrace)
-      Error.captureStackTrace(e, err);
-    if (!nt)
-      throw e;
-    return e;
-  };
-  var wbits = function(d, p, v) {
-    v <<= p & 7;
-    var o = p / 8 | 0;
-    d[o] |= v;
-    d[o + 1] |= v >> 8;
-  };
-  var wbits16 = function(d, p, v) {
-    v <<= p & 7;
-    var o = p / 8 | 0;
-    d[o] |= v;
-    d[o + 1] |= v >> 8;
-    d[o + 2] |= v >> 16;
-  };
-  var hTree = function(d, mb) {
-    var t = [];
-    for (var i2 = 0; i2 < d.length; ++i2) {
-      if (d[i2])
-        t.push({ s: i2, f: d[i2] });
-    }
-    var s = t.length;
-    var t2 = t.slice();
-    if (!s)
-      return { t: et, l: 0 };
-    if (s == 1) {
-      var v = new u8(t[0].s + 1);
-      v[t[0].s] = 1;
-      return { t: v, l: 1 };
-    }
-    t.sort(function(a, b) {
-      return a.f - b.f;
-    });
-    t.push({ s: -1, f: 25001 });
-    var l = t[0], r = t[1], i0 = 0, i1 = 1, i22 = 2;
-    t[0] = { s: -1, f: l.f + r.f, l, r };
-    while (i1 != s - 1) {
-      l = t[t[i0].f < t[i22].f ? i0++ : i22++];
-      r = t[i0 != i1 && t[i0].f < t[i22].f ? i0++ : i22++];
-      t[i1++] = { s: -1, f: l.f + r.f, l, r };
-    }
-    var maxSym = t2[0].s;
-    for (var i2 = 1; i2 < s; ++i2) {
-      if (t2[i2].s > maxSym)
-        maxSym = t2[i2].s;
-    }
-    var tr = new u16(maxSym + 1);
-    var mbt = ln(t[i1 - 1], tr, 0);
-    if (mbt > mb) {
-      var i2 = 0, dt = 0;
-      var lft = mbt - mb, cst = 1 << lft;
-      t2.sort(function(a, b) {
-        return tr[b.s] - tr[a.s] || a.f - b.f;
-      });
-      for (; i2 < s; ++i2) {
-        var i2_1 = t2[i2].s;
-        if (tr[i2_1] > mb) {
-          dt += cst - (1 << mbt - tr[i2_1]);
-          tr[i2_1] = mb;
-        } else
-          break;
-      }
-      dt >>= lft;
-      while (dt > 0) {
-        var i2_2 = t2[i2].s;
-        if (tr[i2_2] < mb)
-          dt -= 1 << mb - tr[i2_2]++ - 1;
-        else
-          ++i2;
-      }
-      for (; i2 >= 0 && dt; --i2) {
-        var i2_3 = t2[i2].s;
-        if (tr[i2_3] == mb) {
-          --tr[i2_3];
-          ++dt;
-        }
-      }
-      mbt = mb;
-    }
-    return { t: new u8(tr), l: mbt };
-  };
-  var ln = function(n, l, d) {
-    return n.s == -1 ? Math.max(ln(n.l, l, d + 1), ln(n.r, l, d + 1)) : l[n.s] = d;
-  };
-  var lc = function(c) {
-    var s = c.length;
-    while (s && !c[--s])
-      ;
-    var cl = new u16(++s);
-    var cli = 0, cln = c[0], cls = 1;
-    var w = function(v) {
-      cl[cli++] = v;
-    };
-    for (var i2 = 1; i2 <= s; ++i2) {
-      if (c[i2] == cln && i2 != s)
-        ++cls;
-      else {
-        if (!cln && cls > 2) {
-          for (; cls > 138; cls -= 138)
-            w(32754);
-          if (cls > 2) {
-            w(cls > 10 ? cls - 11 << 5 | 28690 : cls - 3 << 5 | 12305);
-            cls = 0;
-          }
-        } else if (cls > 3) {
-          w(cln), --cls;
-          for (; cls > 6; cls -= 6)
-            w(8304);
-          if (cls > 2)
-            w(cls - 3 << 5 | 8208), cls = 0;
-        }
-        while (cls--)
-          w(cln);
-        cls = 1;
-        cln = c[i2];
-      }
-    }
-    return { c: cl.subarray(0, cli), n: s };
-  };
-  var clen = function(cf, cl) {
-    var l = 0;
-    for (var i2 = 0; i2 < cl.length; ++i2)
-      l += cf[i2] * cl[i2];
-    return l;
-  };
-  var wfblk = function(out, pos, dat) {
-    var s = dat.length;
-    var o = shft(pos + 2);
-    out[o] = s & 255;
-    out[o + 1] = s >> 8;
-    out[o + 2] = out[o] ^ 255;
-    out[o + 3] = out[o + 1] ^ 255;
-    for (var i2 = 0; i2 < s; ++i2)
-      out[o + i2 + 4] = dat[i2];
-    return (o + 4 + s) * 8;
-  };
-  var wblk = function(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
-    wbits(out, p++, final);
-    ++lf[256];
-    var _a2 = hTree(lf, 15), dlt = _a2.t, mlb = _a2.l;
-    var _b2 = hTree(df, 15), ddt = _b2.t, mdb = _b2.l;
-    var _c = lc(dlt), lclt = _c.c, nlc = _c.n;
-    var _d = lc(ddt), lcdt = _d.c, ndc = _d.n;
-    var lcfreq = new u16(19);
-    for (var i2 = 0; i2 < lclt.length; ++i2)
-      ++lcfreq[lclt[i2] & 31];
-    for (var i2 = 0; i2 < lcdt.length; ++i2)
-      ++lcfreq[lcdt[i2] & 31];
-    var _e = hTree(lcfreq, 7), lct = _e.t, mlcb = _e.l;
-    var nlcc = 19;
-    for (; nlcc > 4 && !lct[clim[nlcc - 1]]; --nlcc)
-      ;
-    var flen = bl + 5 << 3;
-    var ftlen = clen(lf, flt) + clen(df, fdt) + eb;
-    var dtlen = clen(lf, dlt) + clen(df, ddt) + eb + 14 + 3 * nlcc + clen(lcfreq, lct) + 2 * lcfreq[16] + 3 * lcfreq[17] + 7 * lcfreq[18];
-    if (bs >= 0 && flen <= ftlen && flen <= dtlen)
-      return wfblk(out, p, dat.subarray(bs, bs + bl));
-    var lm, ll, dm, dl;
-    wbits(out, p, 1 + (dtlen < ftlen)), p += 2;
-    if (dtlen < ftlen) {
-      lm = hMap(dlt, mlb, 0), ll = dlt, dm = hMap(ddt, mdb, 0), dl = ddt;
-      var llm = hMap(lct, mlcb, 0);
-      wbits(out, p, nlc - 257);
-      wbits(out, p + 5, ndc - 1);
-      wbits(out, p + 10, nlcc - 4);
-      p += 14;
-      for (var i2 = 0; i2 < nlcc; ++i2)
-        wbits(out, p + 3 * i2, lct[clim[i2]]);
-      p += 3 * nlcc;
-      var lcts = [lclt, lcdt];
-      for (var it = 0; it < 2; ++it) {
-        var clct = lcts[it];
-        for (var i2 = 0; i2 < clct.length; ++i2) {
-          var len = clct[i2] & 31;
-          wbits(out, p, llm[len]), p += lct[len];
-          if (len > 15)
-            wbits(out, p, clct[i2] >> 5 & 127), p += clct[i2] >> 12;
-        }
-      }
-    } else {
-      lm = flm, ll = flt, dm = fdm, dl = fdt;
-    }
-    for (var i2 = 0; i2 < li; ++i2) {
-      var sym = syms[i2];
-      if (sym > 255) {
-        var len = sym >> 18 & 31;
-        wbits16(out, p, lm[len + 257]), p += ll[len + 257];
-        if (len > 7)
-          wbits(out, p, sym >> 23 & 31), p += fleb[len];
-        var dst = sym & 31;
-        wbits16(out, p, dm[dst]), p += dl[dst];
-        if (dst > 3)
-          wbits16(out, p, sym >> 5 & 8191), p += fdeb[dst];
-      } else {
-        wbits16(out, p, lm[sym]), p += ll[sym];
-      }
-    }
-    wbits16(out, p, lm[256]);
-    return p + ll[256];
-  };
-  var deo = /* @__PURE__ */ new i32([65540, 131080, 131088, 131104, 262176, 1048704, 1048832, 2114560, 2117632]);
-  var et = /* @__PURE__ */ new u8(0);
-  var dflt = function(dat, lvl, plvl, pre, post, st) {
-    var s = st.z || dat.length;
-    var o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7e3)) + post);
-    var w = o.subarray(pre, o.length - post);
-    var lst = st.l;
-    var pos = (st.r || 0) & 7;
-    if (lvl) {
-      if (pos)
-        w[0] = st.r >> 3;
-      var opt = deo[lvl - 1];
-      var n = opt >> 13, c = opt & 8191;
-      var msk_1 = (1 << plvl) - 1;
-      var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
-      var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
-      var hsh = function(i3) {
-        return (dat[i3] ^ dat[i3 + 1] << bs1_1 ^ dat[i3 + 2] << bs2_1) & msk_1;
-      };
-      var syms = new i32(25e3);
-      var lf = new u16(288), df = new u16(32);
-      var lc_1 = 0, eb = 0, i2 = st.i || 0, li = 0, wi = st.w || 0, bs = 0;
-      for (; i2 + 2 < s; ++i2) {
-        var hv = hsh(i2);
-        var imod = i2 & 32767, pimod = head[hv];
-        prev[imod] = pimod;
-        head[hv] = imod;
-        if (wi <= i2) {
-          var rem = s - i2;
-          if ((lc_1 > 7e3 || li > 24576) && (rem > 423 || !lst)) {
-            pos = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i2 - bs, pos);
-            li = lc_1 = eb = 0, bs = i2;
-            for (var j = 0; j < 286; ++j)
-              lf[j] = 0;
-            for (var j = 0; j < 30; ++j)
-              df[j] = 0;
-          }
-          var l = 2, d = 0, ch_1 = c, dif = imod - pimod & 32767;
-          if (rem > 2 && hv == hsh(i2 - dif)) {
-            var maxn = Math.min(n, rem) - 1;
-            var maxd = Math.min(32767, i2);
-            var ml = Math.min(258, rem);
-            while (dif <= maxd && --ch_1 && imod != pimod) {
-              if (dat[i2 + l] == dat[i2 + l - dif]) {
-                var nl = 0;
-                for (; nl < ml && dat[i2 + nl] == dat[i2 + nl - dif]; ++nl)
-                  ;
-                if (nl > l) {
-                  l = nl, d = dif;
-                  if (nl > maxn)
-                    break;
-                  var mmd = Math.min(dif, nl - 2);
-                  var md = 0;
-                  for (var j = 0; j < mmd; ++j) {
-                    var ti = i2 - dif + j & 32767;
-                    var pti = prev[ti];
-                    var cd = ti - pti & 32767;
-                    if (cd > md)
-                      md = cd, pimod = ti;
-                  }
-                }
-              }
-              imod = pimod, pimod = prev[imod];
-              dif += imod - pimod & 32767;
-            }
-          }
-          if (d) {
-            syms[li++] = 268435456 | revfl[l] << 18 | revfd[d];
-            var lin = revfl[l] & 31, din = revfd[d] & 31;
-            eb += fleb[lin] + fdeb[din];
-            ++lf[257 + lin];
-            ++df[din];
-            wi = i2 + l;
-            ++lc_1;
-          } else {
-            syms[li++] = dat[i2];
-            ++lf[dat[i2]];
-          }
-        }
-      }
-      for (i2 = Math.max(i2, wi); i2 < s; ++i2) {
-        syms[li++] = dat[i2];
-        ++lf[dat[i2]];
-      }
-      pos = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i2 - bs, pos);
-      if (!lst) {
-        st.r = pos & 7 | w[pos / 8 | 0] << 3;
-        pos -= 7;
-        st.h = head, st.p = prev, st.i = i2, st.w = wi;
-      }
-    } else {
-      for (var i2 = st.w || 0; i2 < s + lst; i2 += 65535) {
-        var e = i2 + 65535;
-        if (e >= s) {
-          w[pos / 8 | 0] = lst;
-          e = s;
-        }
-        pos = wfblk(w, pos + 1, dat.subarray(i2, e));
-      }
-      st.i = s;
-    }
-    return slc(o, 0, pre + shft(pos) + post);
-  };
-  var crct = /* @__PURE__ */ (function() {
-    var t = new Int32Array(256);
-    for (var i2 = 0; i2 < 256; ++i2) {
-      var c = i2, k = 9;
-      while (--k)
-        c = (c & 1 && -306674912) ^ c >>> 1;
-      t[i2] = c;
-    }
-    return t;
-  })();
-  var crc = function() {
-    var c = -1;
-    return {
-      p: function(d) {
-        var cr = c;
-        for (var i2 = 0; i2 < d.length; ++i2)
-          cr = crct[cr & 255 ^ d[i2]] ^ cr >>> 8;
-        c = cr;
-      },
-      d: function() {
-        return ~c;
-      }
-    };
-  };
-  var dopt = function(dat, opt, pre, post, st) {
-    if (!st) {
-      st = { l: 1 };
-      if (opt.dictionary) {
-        var dict = opt.dictionary.subarray(-32768);
-        var newDat = new u8(dict.length + dat.length);
-        newDat.set(dict);
-        newDat.set(dat, dict.length);
-        dat = newDat;
-        st.w = dict.length;
-      }
-    }
-    return dflt(dat, opt.level == null ? 6 : opt.level, opt.mem == null ? st.l ? Math.ceil(Math.max(8, Math.min(13, Math.log(dat.length))) * 1.5) : 20 : 12 + opt.mem, pre, post, st);
-  };
-  var mrg = function(a, b) {
-    var o = {};
-    for (var k in a)
-      o[k] = a[k];
-    for (var k in b)
-      o[k] = b[k];
-    return o;
-  };
-  var wbytes = function(d, b, v) {
-    for (; v; ++b)
-      d[b] = v, v >>>= 8;
-  };
-  function deflateSync(data, opts) {
-    return dopt(data, opts || {}, 0, 0);
-  }
-  var fltn = function(d, p, t, o) {
-    for (var k in d) {
-      var val = d[k], n = p + k, op = o;
-      if (Array.isArray(val))
-        op = mrg(o, val[1]), val = val[0];
-      if (ArrayBuffer.isView(val))
-        t[n] = [val, op];
-      else {
-        t[n += "/"] = [new u8(0), op];
-        fltn(val, n, t, o);
-      }
-    }
-  };
-  var te = typeof TextEncoder != "undefined" && /* @__PURE__ */ new TextEncoder();
-  var td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder();
-  var tds = 0;
-  try {
-    td.decode(et, { stream: true });
-    tds = 1;
-  } catch (e) {
-  }
-  function strToU8(str2, latin1) {
-    if (latin1) {
-      var ar_1 = new u8(str2.length);
-      for (var i2 = 0; i2 < str2.length; ++i2)
-        ar_1[i2] = str2.charCodeAt(i2);
-      return ar_1;
-    }
-    if (te)
-      return te.encode(str2);
-    var l = str2.length;
-    var ar = new u8(str2.length + (str2.length >> 1));
-    var ai = 0;
-    var w = function(v) {
-      ar[ai++] = v;
-    };
-    for (var i2 = 0; i2 < l; ++i2) {
-      if (ai + 5 > ar.length) {
-        var n = new u8(ai + 8 + (l - i2 << 1));
-        n.set(ar);
-        ar = n;
-      }
-      var c = str2.charCodeAt(i2);
-      if (c < 128 || latin1)
-        w(c);
-      else if (c < 2048)
-        w(192 | c >> 6), w(128 | c & 63);
-      else if (c > 55295 && c < 57344)
-        c = 65536 + (c & 1023 << 10) | str2.charCodeAt(++i2) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
-      else
-        w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
-    }
-    return slc(ar, 0, ai);
-  }
-  var exfl = function(ex) {
-    var le = 0;
-    if (ex) {
-      for (var k in ex) {
-        var l = ex[k].length;
-        if (l > 65535)
-          err(9);
-        le += l + 4;
-      }
-    }
-    return le;
-  };
-  var wzh = function(d, b, f, fn, u, c, ce, co) {
-    var fl2 = fn.length, ex = f.extra, col = co && co.length;
-    var exl = exfl(ex);
-    wbytes(d, b, ce != null ? 33639248 : 67324752), b += 4;
-    if (ce != null)
-      d[b++] = 20, d[b++] = f.os;
-    d[b] = 20, b += 2;
-    d[b++] = f.flag << 1 | (c < 0 && 8), d[b++] = u && 8;
-    d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
-    var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
-    if (y < 0 || y > 119)
-      err(10);
-    wbytes(d, b, y << 25 | dt.getMonth() + 1 << 21 | dt.getDate() << 16 | dt.getHours() << 11 | dt.getMinutes() << 5 | dt.getSeconds() >> 1), b += 4;
-    if (c != -1) {
-      wbytes(d, b, f.crc);
-      wbytes(d, b + 4, c < 0 ? -c - 2 : c);
-      wbytes(d, b + 8, f.size);
-    }
-    wbytes(d, b + 12, fl2);
-    wbytes(d, b + 14, exl), b += 16;
-    if (ce != null) {
-      wbytes(d, b, col);
-      wbytes(d, b + 6, f.attrs);
-      wbytes(d, b + 10, ce), b += 14;
-    }
-    d.set(fn, b);
-    b += fl2;
-    if (exl) {
-      for (var k in ex) {
-        var exf = ex[k], l = exf.length;
-        wbytes(d, b, +k);
-        wbytes(d, b + 2, l);
-        d.set(exf, b + 4), b += 4 + l;
-      }
-    }
-    if (col)
-      d.set(co, b), b += col;
-    return b;
-  };
-  var wzf = function(o, b, c, d, e) {
-    wbytes(o, b, 101010256);
-    wbytes(o, b + 8, c);
-    wbytes(o, b + 10, c);
-    wbytes(o, b + 12, d);
-    wbytes(o, b + 16, e);
-  };
-  function zipSync(data, opts) {
-    if (!opts)
-      opts = {};
-    var r = {};
-    var files = [];
-    fltn(data, "", r, opts);
-    var o = 0;
-    var tot = 0;
-    for (var fn in r) {
-      var _a2 = r[fn], file = _a2[0], p = _a2[1];
-      var compression = p.level == 0 ? 0 : 8;
-      var f = strToU8(fn), s = f.length;
-      var com = p.comment, m = com && strToU8(com), ms = m && m.length;
-      var exl = exfl(p.extra);
-      if (s > 65535)
-        err(11);
-      var d = compression ? deflateSync(file, p) : file, l = d.length;
-      var c = crc();
-      c.p(file);
-      files.push(mrg(p, {
-        size: file.length,
-        crc: c.d(),
-        c: d,
-        f,
-        m,
-        u: s != fn.length || m && com.length != ms,
-        o,
-        compression
-      }));
-      o += 30 + s + exl + l;
-      tot += 76 + 2 * (s + exl) + (ms || 0) + l;
-    }
-    var out = new u8(tot + 22), oe = o, cdl = tot - o;
-    for (var i2 = 0; i2 < files.length; ++i2) {
-      var f = files[i2];
-      wzh(out, f.o, f, f.f, f.u, f.c.length);
-      var badd = 30 + f.f.length + exfl(f.extra);
-      out.set(f.c, f.o + badd);
-      wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m), o += 16 + badd + (f.m ? f.m.length : 0);
-    }
-    wzf(out, o, files.length, cdl, oe);
-    return out;
-  }
-
-  // app/js/refi/qdpx.js
-  var STORE_EXT = /\.(pdf|docx|xlsx|pptx|odt|jpe?g|png|gif|webp|mp3|m4a|aac|ogg|wav|mp4|mov|m4v|webm|zip)$/i;
-  var DEFAULT_LIMITS = {
-    // Generous for documents (media is skipped by default) but safe for a browser tab's memory.
-    maxTotalBytes: 512 * 1024 * 1024,
-    // all extracted entries together
-    maxEntryBytes: 256 * 1024 * 1024,
-    // any single entry
-    // Real documents compress roughly 1–10:1. A large entry that claims a far higher
-    // ratio is the signature of a zip bomb.
-    maxRatio: 200,
-    ratioCheckAbove: 16 * 1024 * 1024
-  };
-  var encoder = new TextEncoder();
-  function toBytes(data, path) {
-    if (typeof data === "string") return encoder.encode(data);
-    if (data instanceof Uint8Array) return data;
-    if (data instanceof ArrayBuffer) return new Uint8Array(data);
-    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    throw new TypeError(`Package file ${path} must be text or bytes, got ${Object.prototype.toString.call(data)}`);
-  }
-  function packQdpx({ qde, files = [] }) {
-    const entries = /* @__PURE__ */ Object.create(null);
-    entries["project.qde"] = [encoder.encode(qde), { level: 6 }];
-    for (const f of files) {
-      const path = f.path.replace(/^\/+/, "");
-      if (path.split("/").includes("__proto__")) throw new Error(`Invalid file name in package: ${path}`);
-      if (entries[path]) throw new Error(`Duplicate file in package: ${path}`);
-      entries[path] = [toBytes(f.data, path), { level: STORE_EXT.test(path) ? 0 : 6 }];
-    }
-    return zipSync(entries, { mtime: /* @__PURE__ */ new Date() });
-  }
-
-  // app/js/version.js
-  var KOALI_VERSION = "0.2.0";
-  var KOALI_ORIGIN = `Koali ${KOALI_VERSION}`;
-
-  // app/js/components/refi-export.js
-  var PARSERS = {
-    "text": parseText,
-    "transcript-vtt": parseVTT,
-    "transcript-srt": parseSRT,
-    "transcript-zoom-json": parseZoomJSON,
-    "docx": parseDOCX,
-    "transcript-teams-docx": parseDOCX,
-    "pdf": parsePDF
-  };
-  var STATUS_LABELS = {
-    exact: "Exported",
-    shifted: "Exported",
-    relocated: "Exported",
-    ambiguous: "Exported — check it’s the right passage",
-    unplaced: "Not exported — text not found in the document",
-    "missing-document": "Not exported — document couldn’t be read",
-    "deleted-code": "Not exported — its code was deleted"
-  };
-  var CACHE_TIMEOUT_MS = 4e3;
-  var plural2 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  var quote2 = (s) => `“${s}”`;
-  var tick = () => new Promise((r) => setTimeout(r, 0));
-  function withTimeout(promise, ms) {
-    return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
-  }
-  function plausibleParse(type, parsed) {
-    if (!parsed || typeof parsed !== "object") return false;
-    if (type.startsWith("transcript-")) return Array.isArray(parsed.cues);
-    if (type === "docx") return typeof parsed.html === "string" || Array.isArray(parsed.cues);
-    if (type === "pdf") return Array.isArray(parsed.pages) && parsed.pages.every((p) => p && typeof p.text === "string");
-    return typeof parsed.text === "string";
-  }
-  async function loadLegacyDocument(source, storage2, { needBytes = false } = {}) {
-    const type = source.type || "";
-    let parsed = null;
-    try {
-      const cached = await withTimeout(storage2.getCached(`parsed-${source.id}`), CACHE_TIMEOUT_MS);
-      if (plausibleParse(type, cached)) parsed = cached;
-    } catch {
-    }
-    let file = null, problem = null;
-    if (!parsed || needBytes) {
-      try {
-        file = await storage2.readFile(`sources/${source.filename}`);
-      } catch (e) {
-        problem = e?.name === "NotFoundError" || e?.name === "TypeMismatchError" ? "missing" : "unreadable";
-      }
-      if (file && source.size && file.size !== source.size) {
-        file = null;
-        problem = "replaced";
-      }
-    }
-    if (!parsed) {
-      const parser = PARSERS[type];
-      if (!parser) problem = problem || "unsupported";
-      else if (file) {
-        try {
-          parsed = await parser(file);
-        } catch {
-          parsed = null;
-        }
-        if (!plausibleParse(type, parsed) && !plausibleParse(parsed?.type || "", parsed)) {
-          parsed = null;
-          problem = "corrupt";
-        }
-      }
-    }
-    let bytes = null;
-    if (parsed && needBytes && file) {
-      try {
-        bytes = new Uint8Array(await file.arrayBuffer());
-      } catch {
-      }
-    }
-    return { parsed, bytes, problem: parsed ? null : problem || "missing" };
-  }
-  function documentProblemMessage(title, problem, lostCount) {
-    const lost = lostCount ? ` ${lostCount === 1 ? "Its coded segment wasn’t" : `Its ${lostCount} coded segments weren’t`} exported either.` : "";
-    const why = {
-      missing: "its file is missing from your project folder",
-      replaced: "the copy in your project folder has been replaced by a different file with the same name",
-      unreadable: "Koali couldn’t open its file (it may still be downloading from your cloud storage)",
-      corrupt: "its file couldn’t be read (it may be damaged)",
-      unsupported: "Koali can’t read this type of file"
-    }[problem] || "its file couldn’t be read";
-    return `${quote2(title)} wasn’t exported because ${why}.${lost}`;
-  }
-  async function convertLegacyProject(state2, storage2, onProgress = () => {
-  }, opts = {}) {
-    const { pdfAsText = true, includeDocx = true } = opts;
-    const manifest = Array.isArray(state2.get("sources.manifest")) ? state2.get("sources.manifest") : [];
-    const codings = state2.get("codings") || {};
-    const rows = [];
-    const totals = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
-    const missingDocs = [];
-    const sources = [];
-    const newCodings = {};
-    const noteCreated = new Map(Object.values(state2.get("notes.items") || {}).filter((n) => n?.id && n.created).map((n) => [n.id, n.created]));
-    const giveUp = (src, segments, problem) => {
-      missingDocs.push({ title: src.title, problem, segmentIds: segments.map((s) => s.id) });
-      sources.push({ ...src, text: null, textMissingReported: true });
-      newCodings[src.id] = { segments };
-      for (const seg of segments) rows.push({ source: src.title, seg, status: "missing-document", newText: "" });
-    };
-    for (let i2 = 0; i2 < manifest.length; i2++) {
-      const src = manifest[i2];
-      if (!src || !src.id) continue;
-      onProgress(`Preparing ${src.title} (${i2 + 1} of ${manifest.length})…`);
-      await tick();
-      const segments = (Array.isArray(codings[src.id]?.segments) ? codings[src.id].segments : []).filter(Boolean);
-      const needBytes = src.type === "docx" && includeDocx || src.type === "pdf" && !pdfAsText;
-      const doc = await loadLegacyDocument(src, storage2, { needBytes });
-      if (!doc.parsed) {
-        giveUp(src, segments, doc.problem);
-        continue;
-      }
-      let mapping, result;
-      try {
-        mapping = buildLegacyMapping(src.type, doc.parsed);
-        result = remapSegments(mapping, segments, { noteCreated });
-      } catch {
-        giveUp(src, segments, "corrupt");
-        continue;
-      }
-      for (const [k, v] of Object.entries(result.counts)) totals[k] += v;
-      for (const seg of result.segments) rows.push({ source: src.title, seg, status: seg.status, newText: seg.text });
-      for (const seg of result.unplaced) rows.push({ source: src.title, seg, status: "unplaced", newText: "" });
-      newCodings[src.id] = { segments: [...result.segments, ...result.unplaced.map((s) => ({ ...s, unplaced: true }))] };
-      sources.push({ ...src, text: mapping.text, render: mapping.render, originalBytes: doc.bytes });
-    }
-    const me = state2.get("user") || {};
-    const users = me.id ? [{ id: me.id, name: me.displayName || "Me", color: me.color }] : [];
-    const noteItems = state2.get("notes.items") || {};
-    const noteRefs2 = Array.isArray(state2.get("notes.manifest")) ? state2.get("notes.manifest") : [];
-    const notes = noteRefs2.map((r) => noteItems[r?.id]).filter(Boolean);
-    return {
-      input: {
-        project: state2.get("project") || {},
-        users,
-        codes: state2.get("codebook.codes") || [],
-        sources,
-        codings: newCodings,
-        notes,
-        themes: state2.get("themes.themes") || [],
-        groups: state2.get("sources.groups") || [],
-        queries: state2.get("queries.saved") || []
-      },
-      totals,
-      rows,
-      missingDocs,
-      /** Plain-language problems (for callers that only need "anything wrong?"). */
-      get issues() {
-        return missingDocs.map((d) => documentProblemMessage(d.title, d.problem, d.segmentIds.length));
-      }
-    };
-  }
-  function safeName(s, fallback = "koali-project") {
-    let n = String(s ?? "").replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
-    if (n.length > 100) n = n.slice(0, 100).trim();
-    return n || fallback;
-  }
-  async function chooseSaveTarget(suggestedName, description, mime, ext) {
-    if (typeof window.showSaveFilePicker !== "function") return { download: true, name: suggestedName };
-    try {
-      const handle = await window.showSaveFilePicker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
-      return { handle, name: handle.name || suggestedName };
-    } catch (e) {
-      if (e?.name === "AbortError") return null;
-      return { download: true, name: suggestedName, fallbackReason: e?.message || "picker unavailable" };
-    }
-  }
-  async function writeTarget(target, bytes, mime) {
-    const blob = new Blob([bytes], { type: mime });
-    if (target.handle) {
-      let writable = null;
-      try {
-        writable = await target.handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-        return { savedAs: target.name, downloaded: false };
-      } catch (e) {
-        try {
-          await writable?.abort();
-        } catch {
-        }
-        downloadBlob(blob, target.name);
-        return { savedAs: target.name, downloaded: true, writeError: e?.message || String(e) };
-      }
-    }
-    downloadBlob(blob, target.name);
-    return { savedAs: target.name, downloaded: true, fallbackReason: target.fallbackReason };
-  }
-  var exporting = false;
-  function whenDialogFree(state2, fn) {
-    const modal = state2.get("ui.modal");
-    if (modal == null || modal === "settings") {
-      fn();
-      return;
-    }
-    const unsubscribe = state2.subscribe("ui.modal", (m) => {
-      if (m == null) {
-        unsubscribe();
-        fn();
-      }
-    });
-  }
-  async function saveWhenReady(state2, { bytes, name, description, mime, ext }) {
-    const save = async () => {
-      const target = await chooseSaveTarget(name, description, mime, ext);
-      if (!target) return null;
-      return writeTarget(target, bytes, mime);
-    };
-    const activationAlive = typeof navigator !== "undefined" && navigator.userActivation ? navigator.userActivation.isActive : true;
-    if (activationAlive || typeof window.showSaveFilePicker !== "function") return save();
-    return new Promise((resolve) => {
-      whenDialogFree(state2, () => {
-        const modal = document.getElementById("modal-content");
-        modal.innerHTML = `
-        <div class="modal-header"><h2>Your export is ready</h2><button class="modal-close" id="refi-ready-close">&times;</button></div>
-        <div class="modal-body"><p>Choose where to save <strong>${escapeHtml(name)}</strong>.</p></div>
-        <div class="modal-footer">
-          <button class="btn" id="refi-ready-cancel">Cancel</button>
-          <button class="btn btn-primary" id="refi-ready-save">Save…</button>
-        </div>`;
-        state2.set("ui.modal", "refi-ready", { trackDirty: false });
-        let done = false;
-        const finish = (result) => {
-          if (done) return;
-          done = true;
-          resolve(result);
-        };
-        const cancel = () => {
-          state2.set("ui.modal", null, { trackDirty: false });
-          finish(null);
-        };
-        modal.querySelector("#refi-ready-close").addEventListener("click", cancel);
-        modal.querySelector("#refi-ready-cancel").addEventListener("click", cancel);
-        modal.querySelector("#refi-ready-save").addEventListener("click", async () => {
-          const result = await save();
-          if (!result) return;
-          state2.set("ui.modal", null, { trackDirty: false });
-          finish(result);
-        });
-      });
-    });
-  }
-  async function exportProjectQdpx(state2, storage2, { pdfAsText = true, crlf = false } = {}) {
-    if (exporting) return;
-    exporting = true;
-    const setStatus = (s) => state2.set("ui.status", s, { trackDirty: false });
-    try {
-      const conversion = await convertLegacyProject(state2, storage2, setStatus, { pdfAsText, includeDocx: true });
-      setStatus("Building the REFI-QDA project…");
-      await tick();
-      const result = koaliToRefi(conversion.input, { origin: KOALI_ORIGIN, pdfAsText, crlf, htmlToText: htmlToPlainText });
-      const zip = packQdpx({ qde: toQde(result.model), files: result.files });
-      setStatus("Export ready");
-      const saved = await saveWhenReady(state2, {
-        bytes: zip,
-        name: `${safeName(state2.get("project.name"))}.qdpx`,
-        description: "REFI-QDA Project",
-        mime: "application/zip",
-        ext: ".qdpx"
-      });
-      if (!saved) {
-        setStatus("Export cancelled");
-        return;
-      }
-      const notices = [];
-      if (saved.writeError) notices.push(`Koali couldn’t save to the file you chose (${saved.writeError}), so it was downloaded to your Downloads folder instead.`);
-      else if (saved.fallbackReason) notices.push("Your browser didn’t let Koali ask where to save, so the file was downloaded to your Downloads folder.");
-      for (const d of conversion.missingDocs) {
-        const lost = d.segmentIds.filter((id) => !result.deletedCodeSegmentIds.has(id)).length;
-        notices.push(documentProblemMessage(d.title, d.problem, lost));
-      }
-      notices.push(...result.report.map((r) => r.message));
-      const summary = summarize(conversion, result.deletedCodeSegmentIds);
-      setStatus(`Exported ${saved.savedAs}: ${summary.headline}`);
-      whenDialogFree(state2, () => showExportReport(state2, conversion, notices, saved, result.deletedCodeSegmentIds));
-    } finally {
-      exporting = false;
-    }
-  }
-  async function exportCodebookQdc(state2) {
-    const codes = (state2.get("codebook.codes") || []).filter((c) => c && !c.deleted && !c.mergedInto);
-    if (!codes.length) {
-      alert("There are no codes to export yet.");
-      return;
-    }
-    const qdc = toQdc(koaliToQdcModel({ codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [] }, { origin: KOALI_ORIGIN }));
-    const saved = await saveWhenReady(state2, {
-      bytes: new TextEncoder().encode(qdc),
-      name: `${safeName(state2.get("project.name"))}.qdc`,
-      description: "REFI-QDA Codebook",
-      mime: "application/xml",
-      ext: ".qdc"
-    });
-    if (!saved) {
-      state2.set("ui.status", "Export cancelled", { trackDirty: false });
-      return;
-    }
-    state2.set("ui.status", saved.downloaded ? `Codebook downloaded as ${saved.savedAs}` : `Codebook exported to ${saved.savedAs}`, { trackDirty: false });
-  }
-  function summarize(conversion, deletedCodeSegmentIds) {
-    const rows = conversion.rows.filter((r) => !deletedCodeSegmentIds.has(r.seg.id));
-    const total = rows.length;
-    const check = rows.filter((r) => r.status === "ambiguous");
-    const missingPassages = rows.filter((r) => r.status === "unplaced");
-    const notExported = rows.filter((r) => r.status === "unplaced" || r.status === "missing-document").length;
-    let headline;
-    if (total === 0) headline = deletedCodeSegmentIds.size ? "No coded segments were exported." : "This project doesn’t have any coded segments yet.";
-    else if (notExported === 0) headline = total === 1 ? "Your coded segment was exported." : `All ${total} coded segments were exported.`;
-    else headline = `${total - notExported} of ${plural2(total, "coded segment was", "coded segments were")} exported.`;
-    return { total, check, missingPassages, notExported, headline };
-  }
-  var csvCell = (v) => {
-    let s = String(v ?? "");
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-    return `"${s.replace(/"/g, '""')}"`;
-  };
-  function reportCsv(conversion, deletedCodeSegmentIds = /* @__PURE__ */ new Set(), codes = []) {
-    const codeName = new Map((codes || []).map((c) => [c.id, c.name]));
-    const lines = ["Document,Code,Coded text,Result,Text as exported"];
-    for (const r of conversion.rows) {
-      const status = deletedCodeSegmentIds.has(r.seg.id) ? "deleted-code" : r.status;
-      lines.push([r.source, codeName.get(r.seg.codeId) || "", r.seg.legacyText ?? r.seg.text, STATUS_LABELS[status] || status, r.newText].map(csvCell).join(","));
-    }
-    return "\uFEFF" + lines.join("\r\n");
-  }
-  function passageList(rows) {
-    const text = (r) => r.seg.legacyText ?? r.seg.text ?? "";
-    return `<ul class="refi-report-list">${rows.slice(0, 100).map((r) => `
-    <li><span class="refi-report-doc">${escapeHtml(r.source)}</span>
-    “${escapeHtml(text(r).slice(0, 140))}${text(r).length > 140 ? "…" : ""}”</li>`).join("")}
-    ${rows.length > 100 ? `<li>…and ${rows.length - 100} more (see the downloaded list)</li>` : ""}</ul>`;
-  }
-  function showExportReport(state2, conversion, notices, saved, deletedCodeSegmentIds = /* @__PURE__ */ new Set()) {
-    const modal = document.getElementById("modal-content");
-    const { total, check, missingPassages, notExported, headline } = summarize(conversion, deletedCodeSegmentIds);
-    const tools = "NVivo, ATLAS.ti, MAXQDA, QualCoder or any other tool that supports REFI-QDA";
-    const where = saved.downloaded ? `<strong>${escapeHtml(saved.savedAs)}</strong> was saved to your Downloads folder. It’s ready to open in ${tools}.` : `<strong>${escapeHtml(saved.savedAs)}</strong> is ready to open in ${tools}.`;
-    modal.innerHTML = `
-    <div class="modal-header"><h2>Project exported</h2><button class="modal-close" id="refi-report-close">&times;</button></div>
-    <div class="modal-body refi-report">
-      <p>${where}</p>
-      <p class="refi-report-headline">${total && !notExported ? "✓ " : ""}${escapeHtml(headline)}</p>
-      ${check.length ? `
-        <h4>Worth a quick check (${check.length})</h4>
-        <p>${check.length === 1 ? "This passage appears" : "These passages appear"} more than once in ${check.length === 1 ? "its document" : "their documents"}, so Koali used the closest match. Open the exported project and make sure the right passage is coded.</p>
-        ${passageList(check)}` : ""}
-      ${missingPassages.length ? `
-        <h4>Not exported (${missingPassages.length})</h4>
-        <p>Koali couldn’t find ${missingPassages.length === 1 ? "this passage" : "these passages"} in the document${missingPassages.length === 1 ? "" : "s"} any more, so ${missingPassages.length === 1 ? "it was" : "they were"} left out. ${missingPassages.length === 1 ? "It’s" : "They’re"} still in your Koali project.</p>
-        ${passageList(missingPassages)}` : ""}
-      ${notices.length ? `<h4>Also good to know</h4><ul class="refi-report-notes">${notices.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>` : ""}
-      <p class="refi-report-footnote">Your Koali project hasn’t been changed.</p>
-    </div>
-    <div class="modal-footer">
-      ${conversion.rows.length ? '<button class="btn" id="refi-report-csv">Download list of coded segments</button>' : ""}
-      <button class="btn btn-primary" id="refi-report-ok">Done</button>
-    </div>`;
-    state2.set("ui.modal", "refi-report", { trackDirty: false });
-    const close = () => state2.set("ui.modal", null, { trackDirty: false });
-    modal.querySelector("#refi-report-close").addEventListener("click", close);
-    modal.querySelector("#refi-report-ok").addEventListener("click", close);
-    modal.querySelector("#refi-report-csv")?.addEventListener("click", () => {
-      const csv = reportCsv(conversion, deletedCodeSegmentIds, state2.get?.("codebook.codes"));
-      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), "exported-coded-segments.csv");
-    });
-  }
-
   // app/js/components/settings.js
   function initSettings(state2, storage2) {
     const origSubscribe = state2.subscribe("ui.modal", (modal) => {
@@ -6450,6 +8720,7 @@ ${serializeElement(root)}
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-small" id="settings-export-qdpx">Export REFI-QDA Project (.qdpx)</button>
           <button class="btn btn-small" id="settings-export-qdc">Export REFI-QDA Codebook (.qdc)</button>
+          <button class="btn btn-small" id="settings-import-qdc">Import Codebook (.qdc)…</button>
         </div>
         <div style="margin-top:6px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px;">
           <label><input type="checkbox" id="settings-qdpx-pdf-source" /> Export PDFs as PDF documents (default exports their text, which every tool can read)</label>
@@ -6530,8 +8801,8 @@ ${serializeElement(root)}
         });
         downloadCSV([header, ...rows].join("\n"), "codebook.csv");
       });
-      const refiButtons = ["settings-export-qdpx", "settings-export-qdc"].map((id) => document.getElementById(id));
-      async function runExport(button, busyLabel, task) {
+      const refiButtons = ["settings-export-qdpx", "settings-export-qdc", "settings-import-qdc"].map((id) => document.getElementById(id));
+      async function runExport(button, busyLabel, task, failure = { status: "Export failed", message: "Koali couldn’t export this project." }) {
         const label = button.textContent;
         refiButtons.forEach((b) => {
           b.disabled = true;
@@ -6540,9 +8811,9 @@ ${serializeElement(root)}
         try {
           await task();
         } catch (e) {
-          console.error("REFI-QDA export failed:", e);
-          state2.set("ui.status", "Export failed", { trackDirty: false });
-          alert(`Koali couldn’t export this project. ${e.message || e}`);
+          console.error(`REFI-QDA: ${failure.status}`, e);
+          state2.set("ui.status", failure.status, { trackDirty: false });
+          alert(`${failure.message} ${e.message || e}`);
         } finally {
           refiButtons.forEach((b) => {
             if (b.isConnected) b.disabled = false;
@@ -6557,6 +8828,9 @@ ${serializeElement(root)}
       });
       document.getElementById("settings-export-qdc").addEventListener("click", (ev) => {
         runExport(ev.currentTarget, "Exporting…", () => exportCodebookQdc(state2));
+      });
+      document.getElementById("settings-import-qdc").addEventListener("click", (ev) => {
+        runExport(ev.currentTarget, "Importing…", () => importCodebookFlow(state2), { status: "Import failed", message: "Koali couldn’t import the codebook." });
       });
       document.getElementById("settings-export-segments").addEventListener("click", () => {
         const codings = state2.get("codings") || {};
@@ -7326,7 +9600,7 @@ ${serializeElement(root)}
     }
   });
   document.getElementById("modal-overlay").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) {
+    if (e.target === e.currentTarget && !state.get("ui.modalLocked")) {
       state.set("ui.modal", null, { trackDirty: false });
     }
   });

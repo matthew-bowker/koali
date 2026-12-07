@@ -130,6 +130,19 @@ input:focus, textarea:focus, select:focus { border-color: var(--primary); box-sh
 .home-actions .btn-secondary:hover {
   background: rgba(58,90,64,0.07);
 }
+.home-import {
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.home-import:hover { color: #2c3e2d; }
+.home-import:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }
 .user-setup { margin-top: 20px; text-align: left; }
 .user-setup label { display: block; font-size: 13px; color: #6b7f6c; font-weight: 500; }
 .user-setup input {
@@ -413,6 +426,23 @@ mark.code-highlight {
   line-height: 1;
   cursor: pointer;
   z-index: 1;
+}
+/* In imported documents the badge is drawn by CSS so it adds no characters to the text. */
+.highlight-note-tag-css::before { content: '\1F4DD'; }
+.highlight-note-tag-css { user-select: none; }
+
+/* Imported documents: what's on the page is exactly the document's text file. */
+.doc-canonical { white-space: pre-wrap; font-size: 14px; overflow-wrap: anywhere; }
+.doc-canonical.doc-html-content { white-space: normal; }
+.doc-canonical-transcript { line-height: 1.9; }
+.doc-canonical .cue-time { display: inline; width: auto; }
+.doc-canonical .cue-speaker { display: inline; width: auto; font-size: 14px; }
+.canonical-page::before {
+  content: attr(data-label);
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 4px 0 6px;
 }
 
 /* Note tooltip on hover */

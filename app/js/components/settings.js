@@ -1,5 +1,6 @@
 import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../utils/export.js';
 import { exportProjectQdpx, exportCodebookQdc } from './refi-export.js';
+import { importCodebookFlow } from './refi-import.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initSettings(state, storage) {
@@ -86,6 +87,7 @@ export function initSettings(state, storage) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-small" id="settings-export-qdpx">Export REFI-QDA Project (.qdpx)</button>
           <button class="btn btn-small" id="settings-export-qdc">Export REFI-QDA Codebook (.qdc)</button>
+          <button class="btn btn-small" id="settings-import-qdc">Import Codebook (.qdc)\u2026</button>
         </div>
         <div style="margin-top:6px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px;">
           <label><input type="checkbox" id="settings-qdpx-pdf-source" /> Export PDFs as PDF documents (default exports their text, which every tool can read)</label>
@@ -177,17 +179,17 @@ export function initSettings(state, storage) {
     });
 
     // Both REFI buttons are disabled while either export runs, so a second click can't start another.
-    const refiButtons = ['settings-export-qdpx', 'settings-export-qdc'].map(id => document.getElementById(id));
-    async function runExport(button, busyLabel, task) {
+    const refiButtons = ['settings-export-qdpx', 'settings-export-qdc', 'settings-import-qdc'].map(id => document.getElementById(id));
+    async function runExport(button, busyLabel, task, failure = { status: 'Export failed', message: 'Koali couldn\u2019t export this project.' }) {
       const label = button.textContent;
       refiButtons.forEach(b => { b.disabled = true; });
       button.textContent = busyLabel;
       try {
         await task();
       } catch (e) {
-        console.error('REFI-QDA export failed:', e);
-        state.set('ui.status', 'Export failed', { trackDirty: false });
-        alert(`Koali couldn\u2019t export this project. ${e.message || e}`);
+        console.error(`REFI-QDA: ${failure.status}`, e);
+        state.set('ui.status', failure.status, { trackDirty: false });
+        alert(`${failure.message} ${e.message || e}`);
       } finally {
         refiButtons.forEach(b => { if (b.isConnected) b.disabled = false; });
         if (button.isConnected) button.textContent = label;
@@ -202,6 +204,9 @@ export function initSettings(state, storage) {
 
     document.getElementById('settings-export-qdc').addEventListener('click', (ev) => {
       runExport(ev.currentTarget, 'Exporting\u2026', () => exportCodebookQdc(state));
+    });
+    document.getElementById('settings-import-qdc').addEventListener('click', (ev) => {
+      runExport(ev.currentTarget, 'Importing\u2026', () => importCodebookFlow(state), { status: 'Import failed', message: 'Koali couldn\u2019t import the codebook.' });
     });
 
     document.getElementById('settings-export-segments').addEventListener('click', () => {
