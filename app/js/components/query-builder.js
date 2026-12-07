@@ -1,5 +1,6 @@
 import { executeQuery } from '../models/query.js';
 import { ops } from '../project/active.js';
+import { coderName } from '../utils/coders.js';
 import { queryResultsToCSV, downloadCSV } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
@@ -209,7 +210,7 @@ export function initQueryBuilder(state, storage) {
   function exportResults() {
     if (!lastResults || lastResults.length === 0) return;
     const sources = state.get('sources.manifest') || [];
-    const csv = queryResultsToCSV(lastResults, lastQuery, sources);
+    const csv = queryResultsToCSV(lastResults, lastQuery, sources, (id) => coderName(state, id));
     downloadCSV(csv, 'query-results.csv');
   }
 

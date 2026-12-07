@@ -146,3 +146,69 @@ Everything dropped is counted in the report.
 - NVivo 14/20 (Mac and Windows), MAXQDA 2020, ATLAS.ti 22, Quirkos 2.5, Koali.
 - Both NVivo for Windows projects count CRLF as two characters; the detection handles this, leaving 0 of about 26,000 passage ends inside a word.
 - NVivo for Mac drifts by a few characters around bullet lists in some documents, and Quirkos data often splits words. No global correction helps either, so they are imported as written. The report flags documents where more than 20% of passage ends fall inside words.
+
+## Working together (December 2026)
+
+A project folder can be shared through a cloud app (OneDrive, Dropbox, Google Drive) or a network drive. Several people can work in it at the same time or in turns. There is no server.
+
+**One writer per file.**
+- Every change goes through `sync/ops.js`.
+- An op writes fields `[value, hlc, baseHlc]` into this device's journal, `koali/coders/<device>/head.json`. When the head grows past about 512 KB it becomes an immutable `sealed-n.json`.
+- No device ever writes another device's file.
+- Every parseable journal under `coders/` is merged, including cloud "conflicted copies". Merging only moves fields forward, so extra copies are harmless.
+
+**Clocks.** An HLC is `ms:counter:device` and is compared as a string. A write gets a clock above the device's last write and above the value it replaces, so your edit always beats what you can see, even if a teammate's clock is fast. Baselines use `0000000000000:0000:baseline`.
+
+**Merge** (`sync/store.js`).
+- For each field, the highest clock wins.
+- For `_i` (creation data), the lowest `_ic` wins.
+- A loser that was concurrent (the winner's `baseHlc` is older than it) is kept as an alt; "Recent changes" offers it.
+
+**Projection** (`sync/projection.js`).
+- It produces the old state shapes.
+- Codes: a code is hidden through a deleted ancestor; `mergedInto` retires a code and its passages show under the target; parent and merge cycles are broken by ignoring the newest edge.
+- A passage's note badge is derived from `note.linkedTo` (the first note by creation clock).
+- `seg.text` is sliced from the `.txt`, not stored.
+- Identities joined with `sameAs` are shown as one coder.
+- Views on top: independent coding (non-leads see their own passages and the notes on them) and "Show coding from".
+
+**Undo** (`sync/undo.js`).
+- Undo writes the before-values with fresh clocks.
+- It skips any field whose clock changed since (a teammate edited it).
+- It refuses to undo the creation of a code or document that others have used.
+
+**Session** (`sync/session.js`).
+- Your ops apply at once.
+- Teammates' changes, polled every 3 s visible and 15 s hidden, wait while you have a selection, drag, menu or dialog open.
+- Flushing:
+  - happens every 5 s, on Ctrl+S and when the tab is hidden; `beforeunload` asks first;
+  - before writing, the head is re-read: another session's `writer` nonce means two machines share this device id, and this session forks to a new id;
+  - the head is mirrored to IndexedDB with the folder handle. If the folder's copy is missing or older, Koali asks before putting it back (a version-history restore may be deliberate).
+- Web Lock `koali:<projectId>:<device>`: a second tab is read-only and reloads from the folder when it gets the lock.
+- Presence heartbeat: every 30 s.
+
+**Folder.**
+- `koali/format.json` is the commit marker and is written last. It lists the baseline and texts (size and sha); a missing or short file shows "Still syncing".
+- Documents: `sources/<id>.txt` (with sha recorded in `_i.textSha`), `.render.json`, `.original.<ext>`.
+
+**Updating version-1 projects** (`project/convert.js`) runs in this order:
+1. read the old files as bytes;
+2. dry run (`convertLegacyProject`) with a report;
+3. a claim in `koali/converting/<device>.json` (5 s, then the earliest claim wins);
+4. a byte-exact zip in `legacy-backup/` (read back and checked);
+5. texts plus `koali/baseline/conversion.json` (verified against the dry run);
+6. stop if the old files changed meanwhile;
+7. `migrated.json`, then `format.json`, then the old files are deleted (`koali.json` first).
+
+Old files that reappear later are deleted if identical to the backup, otherwise zipped as `-late`.
+
+**Identity.**
+- `koali-device` and `koali-identity:<projectId>` live in localStorage (namespaced in tests through the iframe name).
+- A browser new to a project with coders asks "Which of these is you?".
+
+**Tests.**
+- `tests/sync.test.js`: unit tests.
+- `tests/sync-cloud.test.js`: three replicas with late, reordered, half-written and conflicted-copy delivery must converge (stress-checked over 40 seeds).
+- `tests/convert.test.js`.
+- `tests/browser/together.html`: two app instances on one folder, 31 checks.
+- `tests/browser/convert.html`.

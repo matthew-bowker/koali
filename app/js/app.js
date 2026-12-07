@@ -12,6 +12,7 @@ import { initIRRDashboard } from './components/irr-dashboard.js';
 import { initSettings } from './components/settings.js';
 import { initExplorer } from './components/explorer.js';
 import { initThemePanel } from './components/theme-panel.js';
+import { initCollab } from './components/collab.js';
 
 const state = new KoaliState();
 const storage = new KoaliStorage(state);
@@ -80,7 +81,7 @@ state.subscribe('ui.sync', (sync) => {
 state.subscribe('project', (project) => {
   if (project) {
     document.getElementById('project-name').textContent = project.name;
-    document.title = `${project.name} — Koali`;
+    document.title = `${project.name} \u2014 Koali`;
   }
 });
 
@@ -131,6 +132,7 @@ function initWorkspace() {
   initThemePanel(state, storage);
   initSettings(state, storage);
   initExplorer(state);
+  initCollab(state);
   initResizers();
   initKeyboardShortcuts();
 }
@@ -176,6 +178,7 @@ function showHistoryResult(r, verb) {
   if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? 'one change was' : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? 'it' : 'them'} since`);
   if (r.refused.length) notes.push(`${r.refused.length === 1 ? 'something you created was' : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? 'it' : 'them'}`);
   state.set('ui.status', `${verb}: ${r.label}${notes.length ? ` \u2014 ${notes.join('; ')}` : ''}`, { trackDirty: false });
+  if (notes.length) state.set('ui.historyNotes', [`${verb} \u201C${r.label}\u201D: ${notes.join('; ')}`, ...(state.get('ui.historyNotes') || [])].slice(0, 20), { trackDirty: false });
 }
 
 function initKeyboardShortcuts() {

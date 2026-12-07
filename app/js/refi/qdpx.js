@@ -58,7 +58,7 @@ export function packQdpx({ qde, files = [] }) {
  */
 function repairName(name) {
   let n = name.replace(/\\/g, '/');
-  if (/[\u0080-ÿ]/.test(n) && !/[^\u0000-ÿ]/.test(n)) {
+  if (/[\u0080-\u00FF]/.test(n) && !/[^\u0000-\u00FF]/.test(n)) {
     try {
       const bytes = Uint8Array.from(n, ch => ch.charCodeAt(0));
       n = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

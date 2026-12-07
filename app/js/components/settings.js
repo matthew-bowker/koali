@@ -2,6 +2,9 @@ import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../
 import { exportProjectQdpx, exportCodebookQdc } from './refi-export.js';
 import { importCodebookFlow } from './refi-import.js';
 import { ops, active } from '../project/active.js';
+import { renderCodersPanel } from './coders-panel.js';
+import { coderName } from '../utils/coders.js';
+import { storeSet } from '../sync/identity.js';
 import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initSettings(state, storage) {
@@ -90,6 +93,7 @@ export function initSettings(state, storage) {
     `;
 
     document.getElementById('modal-overlay').classList.remove('hidden');
+    renderCodersPanel(state, document.getElementById('coders-panel-slot'));
 
     let selectedColor = user.color;
 
@@ -112,7 +116,7 @@ export function initSettings(state, storage) {
       const name = document.getElementById('settings-name').value.trim();
       const newUser = { ...user, displayName: name, color: selectedColor };
       state.set('user', newUser, { trackDirty: false });
-      localStorage.setItem('koali-user', JSON.stringify(newUser));
+      storeSet('koali-user', JSON.stringify(newUser));
       // Your name in this project, as your teammates see it.
       if (name && name !== user.displayName && active.session) ops().setUserName(active.session.engine.user, name);
 
@@ -176,20 +180,20 @@ export function initSettings(state, storage) {
       const codings = state.get('codings') || {};
       const sources = state.get('sources.manifest') || [];
       const codes = state.get('codebook.codes') || [];
-      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), 'coded-segments.csv');
+      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state, id)), 'coded-segments.csv');
     });
 
     document.getElementById('settings-export-notes').addEventListener('click', () => {
       const items = state.get('notes.items') || {};
       const notes = Object.values(items);
-      downloadCSV(notesToCSV(notes), 'notes.csv');
+      downloadCSV(notesToCSV(notes, (id) => coderName(state, id)), 'notes.csv');
     });
 
     document.getElementById('settings-export-themes').addEventListener('click', () => {
       const themes = state.get('themes.themes') || [];
       const codes = state.get('codebook.codes') || [];
       const codings = state.get('codings') || {};
-      downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
+      downloadCSV(themesToCSV(themes, codes, codings, (id) => coderName(state, id)), 'themes.csv');
     });
   }
 }

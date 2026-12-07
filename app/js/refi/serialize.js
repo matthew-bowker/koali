@@ -257,7 +257,7 @@ export function checkIntegrity(model) {
     for (const sel of s.selections || []) {
       checkGuid(sel.guid, `selection in ${what}`, problems, seen);
       if (!(validPosition(sel.start) && validPosition(sel.end) && sel.start <= sel.end)) {
-        problems.push(`a selection in ${what} has invalid positions ${sel.start}–${sel.end}`);
+        problems.push(`a selection in ${what} has invalid positions ${sel.start}\u2013${sel.end}`);
       } else if (Number.isInteger(s.textLength) && sel.end > s.textLength) {
         problems.push(`a selection in ${what} ends at ${sel.end}, beyond the text length ${s.textLength}`);
       }

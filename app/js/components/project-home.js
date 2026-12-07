@@ -6,6 +6,8 @@ import { openSession } from '../sync/session.js';
 import { active } from '../project/active.js';
 import { convertFlow, showConversionReport } from './convert-dialog.js';
 import { tidyLeftovers } from '../project/convert.js';
+import { pickIdentity } from './coders-panel.js';
+import { hasChosenIdentity, rememberIdentity, storeGet, storeSet } from '../sync/identity.js';
 
 export function initProjectHome(state) {
   const btnCreate = document.getElementById('btn-create-project');
@@ -25,7 +27,7 @@ export function initProjectHome(state) {
   }
 
   // Load user from localStorage
-  const savedUser = localStorage.getItem('koali-user');
+  const savedUser = storeGet('koali-user');
   if (savedUser) {
     const user = JSON.parse(savedUser);
     state.set('user', user, { trackDirty: false });
@@ -38,7 +40,7 @@ export function initProjectHome(state) {
   nameInput.addEventListener('change', () => {
     const user = { ...state.get('user'), displayName: nameInput.value.trim() };
     state.set('user', user, { trackDirty: false });
-    localStorage.setItem('koali-user', JSON.stringify(user));
+    storeSet('koali-user', JSON.stringify(user));
   });
 
   // Render recent projects
@@ -58,7 +60,7 @@ export function initProjectHome(state) {
       if (opened) showConversionReport(state, done);
       return opened;
     }
-    if (found.kind !== 'v2') throw new Error('This folder doesn’t contain a Koali project.');
+    if (found.kind !== 'v2') throw new Error('This folder doesn\u2019t contain a Koali project.');
     const missing = await missingFiles(root, found.format);
     if (missing.length) { showStillSyncing(root, missing.length); return false; }
     // Old-format files left behind (an interrupted update, or an old Koali tab still saving).
@@ -68,12 +70,29 @@ export function initProjectHome(state) {
     state.set('sources.activeSourceId', null, { trackDirty: false });
     active.session = await openSession({
       root, state, format: found.format, user: state.get('user'),
-      confirmRestore: async ({ savedAt }) => confirm(`This computer has changes to this project that aren’t in the project folder (last saved ${new Date(savedAt).toLocaleString()}). This can happen if your cloud storage lost them, or if the folder was restored to an earlier version.\n\nPut your changes back?`),
+      confirmRestore: async ({ savedAt }) => confirm(`This computer has changes to this project that aren\u2019t in the project folder (last saved ${new Date(savedAt).toLocaleString()}). This can happen if your cloud storage lost them, or if the folder was restored to an earlier version.\n\nPut your changes back?`),
       onEvent: (e) => {
-        if (e.type === 'forked') state.set('ui.status', 'Another computer was using this browser’s identity, so Koali gave this one its own.', { trackDirty: false });
-        if (e.type === 'clock-skew') state.set('ui.status', `A teammate’s computer clock is ${Math.round(e.aheadMs / 3600000)} hours ahead; their changes may look out of order.`, { trackDirty: false });
+        if (e.type === 'forked') state.set('ui.status', 'Another computer was using this browser\u2019s identity, so Koali gave this one its own.', { trackDirty: false });
+        if (e.type === 'clock-skew') state.set('ui.status', `A teammate\u2019s computer clock is ${Math.round(e.aheadMs / 3600000)} hours ahead; their changes may look out of order.`, { trackDirty: false });
       },
     });
+    // A browser new to a project that already has coders: which one are you?
+    const s = active.session;
+    if (!hasChosenIdentity(s.projectId)) {
+      const me = state.get('user');
+      const coders = (state.get('coders') || []).filter(c => c.id !== s.engine.user);
+      const known = (state.get('coders') || []).some(c => c.id === s.engine.user && (c.segments || c.name));
+      if (coders.length && !known) {
+        const chosen = await pickIdentity(state, coders, me);
+        if (chosen) {
+          // If you were the lead under your new-to-this-project identity (you created or imported it), stay the lead.
+          const wasLead = state.get('project.lead') === s.engine.user;
+          s.setIdentity(chosen);
+          if (wasLead) { s.ops.takeLead(); s.history.clear(); }
+        } else rememberIdentity(s.projectId, s.engine.user);
+      } else rememberIdentity(s.projectId, s.engine.user);
+    }
+    s.ensureMyName(state.get('user')?.displayName);
     state.set('ui.view', 'workspace', { trackDirty: false });
     addRecent(state.get('project.name'));
     if (late) state.set('ui.status', 'Changes made in an older version of Koali after this project was updated weren\u2019t merged; they\u2019re kept in the legacy-backup folder.', { trackDirty: false });
@@ -85,7 +104,7 @@ export function initProjectHome(state) {
     modal.innerHTML = `
       <div class="modal-header"><h2>Still syncing</h2><button class="modal-close" id="sync-wait-close">&times;</button></div>
       <div class="modal-body refi-report">
-        <p>${count === 1 ? 'One file of this project hasn’t' : `${count} files of this project haven’t`} arrived on this computer yet. Your cloud storage app (OneDrive, Dropbox, Google Drive…) is probably still downloading ${count === 1 ? 'it' : 'them'}.</p>
+        <p>${count === 1 ? 'One file of this project hasn\u2019t' : `${count} files of this project haven\u2019t`} arrived on this computer yet. Your cloud storage app (OneDrive, Dropbox, Google Drive\u2026) is probably still downloading ${count === 1 ? 'it' : 'them'}.</p>
         <p>Keep the cloud app running, then check again.</p>
       </div>
       <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;
@@ -150,23 +169,23 @@ export function initProjectHome(state) {
       const updated = { ...user, displayName: name };
       nameInput.value = name;
       state.set('user', updated, { trackDirty: false });
-      localStorage.setItem('koali-user', JSON.stringify(updated));
-    } else if (!localStorage.getItem('koali-user')) {
-      localStorage.setItem('koali-user', JSON.stringify(user));
+      storeSet('koali-user', JSON.stringify(updated));
+    } else if (!storeGet('koali-user')) {
+      storeSet('koali-user', JSON.stringify(user));
     }
   }
 
   function addRecent(name) {
     if (!name) return;
-    const recent = JSON.parse(localStorage.getItem('koali-recent') || '[]');
+    const recent = JSON.parse(storeGet('koali-recent') || '[]');
     const filtered = recent.filter(r => r.name !== name);
     filtered.unshift({ name, lastOpened: new Date().toISOString() });
-    localStorage.setItem('koali-recent', JSON.stringify(filtered.slice(0, 10)));
+    storeSet('koali-recent', JSON.stringify(filtered.slice(0, 10)));
     renderRecent();
   }
 
   function renderRecent() {
-    const recent = JSON.parse(localStorage.getItem('koali-recent') || '[]');
+    const recent = JSON.parse(storeGet('koali-recent') || '[]');
     if (recent.length === 0) {
       recentEl.innerHTML = '';
       return;

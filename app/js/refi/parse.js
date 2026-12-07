@@ -20,7 +20,7 @@ function parseXml(xml, DP) {
   // REFI-QDA files never need a DOCTYPE. Refusing it rules out entity
   // expansion and external-entity tricks, and keeps browser and Node parsing identical.
   if (/<!DOCTYPE/i.test(text.slice(0, 4096)) || /<!ENTITY/i.test(text)) {
-    throw new Error('This file contains a DOCTYPE or entity declaration, which REFI-QDA files don’t use, so it wasn’t opened.');
+    throw new Error('This file contains a DOCTYPE or entity declaration, which REFI-QDA files don\u2019t use, so it wasn\u2019t opened.');
   }
   let doc;
   try {

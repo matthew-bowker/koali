@@ -1082,3 +1082,32 @@ th { font-weight: 600; color: var(--text-secondary); font-size: 12px; text-trans
 .refi-report-list li, .refi-report-notes li { margin-bottom: 6px; }
 .refi-report-doc { display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); }
 .refi-report-footnote { margin-top: 14px; font-size: 12px; color: var(--text-muted); }
+
+/* ── Working together ── */
+.presence { display: inline-flex; gap: 4px; margin-right: 6px; }
+.presence-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--primary); color: #fff; font-size: 10px; font-weight: 600;
+}
+.coder-filter { width: auto; font-size: 12px; padding: 3px 6px; margin-right: 4px; }
+.changes-btn { position: relative; font-size: 15px; }
+.changes-btn[data-count]:not([data-count=""])::after {
+  content: attr(data-count); position: absolute; top: 0; right: 0;
+  background: var(--danger); color: #fff; border-radius: 8px; font-size: 9px; padding: 0 4px; line-height: 14px;
+}
+.rc-item { border-top: 1px solid var(--border); padding: 8px 0; font-size: 13px; }
+.rc-version { margin-top: 4px; }
+.rc-who { color: var(--text-secondary); font-size: 12px; }
+.coders-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.coder-row { display: flex; align-items: center; gap: 8px; }
+.coder-row .coder-name { flex: 1; max-width: 220px; }
+.coder-row .coder-same { width: auto; font-size: 12px; }
+.coder-meta { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.coders-lead { font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; gap: 10px; }
+.coders-independent { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.coders-independent input { width: auto; margin-top: 3px; }
+.coders-independent.disabled { opacity: 0.7; }
+.identity-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.identity-option { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.identity-option input { width: auto; }

@@ -49,7 +49,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         f('code', id, 'parentId', parentId),
         f('code', id, 'order', typeof order === 'number' ? order : nextOrder()),
       ];
-      write(changes, `Create code “${name}”`);
+      write(changes, `Create code \u201C${name}\u201D`);
       return id;
     },
     updateCode(id, changes) {
@@ -77,7 +77,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const onPath = isSelfOrDescendant(child.id, targetId);
         changes.push(f('code', child.id, 'parentId', onPath ? src.parentId || null : targetId));
       }
-      return write(changes, `Merge “${src.name}” into “${tgt.name}”`);
+      return write(changes, `Merge \u201C${src.name}\u201D into \u201C${tgt.name}\u201D`);
     },
 
     // ── Coded passages ──
@@ -103,7 +103,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         ...[...new Set(tags)].map(t => f('note', id, `t.${t}`, true)),
         ...[...new Set(linkedNotes)].filter(n => n !== id).map(n => f('note', id, `l.${n}`, true)),
       ];
-      write(changes, `Create note “${title}”`);
+      write(changes, `Create note \u201C${title}\u201D`);
       return id;
     },
     /** Only the fields given are written, so a teammate's edit to another field survives. */
@@ -137,7 +137,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         f('theme', id, 'description', description),
         f('theme', id, 'color', color),
         ...[...new Set(valid)].map(c => f('theme', id, `m.${c}`, true)),
-      ], `Create theme “${name}”`);
+      ], `Create theme \u201C${name}\u201D`);
       return id;
     },
     updateTheme(id, changes) {
@@ -169,7 +169,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         f('source', id, 'title', title),
         f('source', id, 'description', description),
         ...Object.entries(attributes).map(([k, v]) => f('source', id, `a.${k}`, v == null ? null : String(v))),
-      ], `Add document “${title}”`);
+      ], `Add document \u201C${title}\u201D`);
       return id;
     },
     updateSource(id, { title, description, attributes } = {}) {
@@ -188,7 +188,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     restoreSource(id) { return write([f('source', id, 'deleted', false)], 'Restore document'); },
     createGroup({ name, sourceIds = [] }) {
       const id = uuid();
-      write([{ key: keyOf('group', id), create: { created: nowIso(), createdBy: me() } }, f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group “${name}”`);
+      write([{ key: keyOf('group', id), create: { created: nowIso(), createdBy: me() } }, f('group', id, 'name', name || 'Group'), ...sourceIds.map(s => f('group', id, `m.${s}`, true))], `Create group \u201C${name}\u201D`);
       return id;
     },
     renameGroup(id, name) { return write([f('group', id, 'name', name)], 'Rename group'); },
@@ -199,7 +199,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     // ── Saved queries ──
     saveQuery({ name, query }) {
       const id = uuid();
-      write([{ key: keyOf('query', id), create: { created: nowIso(), createdBy: me() } }, f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query “${name}”`);
+      write([{ key: keyOf('query', id), create: { created: nowIso(), createdBy: me() } }, f('query', id, 'name', name || 'Query'), f('query', id, 'def', query || {})], `Save query \u201C${name}\u201D`);
       return id;
     },
     renameQuery(id, name) { return write([f('query', id, 'name', name)], 'Rename query'); },
@@ -226,6 +226,12 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       return write([f('project', 'project', 'independentCoding', !!on)], on ? 'Turn on independent coding' : 'Turn off independent coding');
     },
 
+    /** "Use this version" / "Restore" in Recent changes: set one of a short list of fields back. */
+    useVersion(key, field, value) {
+      const ALLOWED = new Set(['title', 'content', 'name', 'description', 'color', 'deleted']);
+      if (!ALLOWED.has(field)) return null;
+      return write([{ key, field, value }], field === 'deleted' ? 'Restore' : 'Use another version');
+    },
     /** Codebook import: the merge result's new codes and themes, and new theme members, as one change. */
     importCodebook(merged) {
       const curCodes = new Set(liveCodes().map(c => c.id));

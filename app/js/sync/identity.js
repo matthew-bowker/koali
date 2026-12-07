@@ -15,6 +15,10 @@ function overrides() {
 
 export const namespace = () => overrides().ns || '';
 
+/** localStorage, kept apart per test "computer" (no difference in normal use). */
+export const storeGet = (key) => ls(key);
+export const storeSet = (key, value) => { ls(key, value); };
+
 function ls(key, value) {
   try {
     if (value === undefined) return localStorage.getItem(namespace() + key);

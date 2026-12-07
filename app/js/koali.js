@@ -1574,7 +1574,7 @@
   }
   function repairName(name) {
     let n = name.replace(/\\/g, "/");
-    if (/[\u0080-ÿ]/.test(n) && !/[^\u0000-ÿ]/.test(n)) {
+    if (/[\u0080-\u00FF]/.test(n) && !/[^\u0000-\u00FF]/.test(n)) {
       try {
         const bytes = Uint8Array.from(n, (ch) => ch.charCodeAt(0));
         n = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -4631,7 +4631,7 @@ ${serializeElement(root)}
   }
 
   // app/js/utils/export.js
-  function notesToCSV(notes) {
+  function notesToCSV(notes, nameOf = (id) => id) {
     const header = "Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified";
     const active2 = (notes || []).filter((n) => !n.deleted);
     const rows = active2.map((n) => [
@@ -4642,14 +4642,14 @@ ${serializeElement(root)}
       csvEscape2(n.linkedTo?.type || ""),
       csvEscape2(n.linkedTo?.id || ""),
       csvEscape2(n.content || ""),
-      csvEscape2(n.createdBy || ""),
+      csvEscape2(nameOf(n.createdBy) || ""),
       n.created || "",
-      csvEscape2(n.modifiedBy || ""),
+      csvEscape2(nameOf(n.modifiedBy) || ""),
       n.modified || ""
     ].join(","));
     return [header, ...rows].join("\n");
   }
-  function themesToCSV(themes, codes, codings) {
+  function themesToCSV(themes, codes, codings, nameOf = (id) => id) {
     const codeMap = {};
     for (const c of codes || []) codeMap[c.id] = c;
     const segCounts = {};
@@ -4672,15 +4672,15 @@ ${serializeElement(root)}
         (t.codeIds || []).length,
         segCount,
         csvEscape2(codeNames.join("; ")),
-        csvEscape2(t.createdBy || ""),
+        csvEscape2(nameOf(t.createdBy) || ""),
         t.created || "",
-        csvEscape2(t.modifiedBy || ""),
+        csvEscape2(nameOf(t.modifiedBy) || ""),
         t.modified || ""
       ].join(",");
     });
     return [header, ...rows].join("\n");
   }
-  function allCodedSegmentsToCSV(codings, sources, codes) {
+  function allCodedSegmentsToCSV(codings, sources, codes, nameOf = (id) => id) {
     const sourceMap = {};
     for (const s of sources || []) sourceMap[s.id] = s;
     const codeMap = {};
@@ -4702,14 +4702,14 @@ ${serializeElement(root)}
           csvEscape2(seg.text || ""),
           csvEscape2(code?.name || ""),
           code?.color || "",
-          csvEscape2(seg.createdBy || ""),
+          csvEscape2(nameOf(seg.createdBy) || ""),
           seg.created || ""
         ].join(","));
       }
     }
     return [header, ...rows].join("\n");
   }
-  function queryResultsToCSV(results, query, sources) {
+  function queryResultsToCSV(results, query, sources, nameOf = (id) => id) {
     const sourceMap = {};
     for (const s of sources || []) sourceMap[s.id] = s;
     const header = "Segment ID,Document,Location,Speaker,Text,Code,Coded By,Coded At";
@@ -4724,7 +4724,7 @@ ${serializeElement(root)}
         csvEscape2(r.segment.speaker || ""),
         csvEscape2(r.segment.text),
         csvEscape2(r.code?.name || ""),
-        r.segment.createdBy,
+        csvEscape2(nameOf(r.segment.createdBy) || ""),
         r.segment.created
       ].join(",");
     });
@@ -7083,6 +7083,12 @@ ${serializeElement(root)}
         if (!isLead()) return null;
         return write([f("project", "project", "independentCoding", !!on)], on ? "Turn on independent coding" : "Turn off independent coding");
       },
+      /** "Use this version" / "Restore" in Recent changes: set one of a short list of fields back. */
+      useVersion(key, field, value) {
+        const ALLOWED = /* @__PURE__ */ new Set(["title", "content", "name", "description", "color", "deleted"]);
+        if (!ALLOWED.has(field)) return null;
+        return write([{ key, field, value }], field === "deleted" ? "Restore" : "Use another version");
+      },
       /** Codebook import: the merge result's new codes and themes, and new theme members, as one change. */
       importCodebook(merged) {
         const curCodes = new Set(liveCodes().map((c) => c.id));
@@ -7205,6 +7211,10 @@ ${serializeElement(root)}
     return {};
   }
   var namespace = () => overrides().ns || "";
+  var storeGet = (key) => ls(key);
+  var storeSet = (key, value) => {
+    ls(key, value);
+  };
   function ls(key, value) {
     try {
       if (value === void 0) return localStorage.getItem(namespace() + key);
@@ -7229,6 +7239,12 @@ ${serializeElement(root)}
     const o = overrides();
     if (o.user) return o.user;
     return ls(`koali-identity:${projectId}`) || globalUser?.id || null;
+  }
+  function rememberIdentity(projectId, userId) {
+    ls(`koali-identity:${projectId}`, userId);
+  }
+  function hasChosenIdentity(projectId) {
+    return !!overrides().user || !!ls(`koali-identity:${projectId}`);
   }
 
   // app/js/sync/mirror.js
@@ -7549,9 +7565,6 @@ ${serializeElement(root)}
     }
     schedulePoll();
     project();
-    if (!engine.readOnly && user?.displayName && !view.project.users.some((u) => u.id === engine.user && u.name)) {
-      engine.write([{ key: `user:${engine.user}`, field: "name", value: user.displayName }], { label: "Your name" });
-    }
     applyToState();
     await loadMissingTexts();
     project();
@@ -7576,6 +7589,60 @@ ${serializeElement(root)}
       },
       text: (sourceId) => texts.get(sourceId),
       textProblem: (sourceId) => textProblems.get(sourceId) || null,
+      /** Use this coder identity in this project on this browser (the "Which of these is you?" choice). */
+      setIdentity(userId) {
+        rememberIdentity(projectId, userId);
+        engine.setUser(userId);
+        history.clear();
+        project();
+        applyToState();
+        setStatus();
+      },
+      /** Give yourself a name in this project if you don't have one yet (never overwrites a name). */
+      ensureMyName(name) {
+        const v = view || project();
+        if (engine.readOnly || !name || v.project.users.some((u) => u.id === engine.user && u.name)) return;
+        engine.write([{ key: `user:${engine.user}`, field: "name", value: name }], { label: "Your name" });
+      },
+      /**
+       * Values that lost to a teammate's edit made at the same time (they hadn't
+       * seen yours, or you theirs), for "Recent changes". Newest first.
+       */
+      otherVersions() {
+        const v = view || project();
+        const FIELDS = { note: ["title", "content"], code: ["name", "description", "color"], source: ["title", "description"], theme: ["name", "description"], group: ["name"], query: ["name"], project: ["name", "description"] };
+        const out = [];
+        for (const [kind, fields] of Object.entries(FIELDS)) {
+          const keys = kind === "project" ? ["project"] : [...engine.store.keys(kind)];
+          for (const key of keys) {
+            const e = engine.store.get(key);
+            if (!e || e.fields.get("deleted")?.v === true) continue;
+            for (const field of fields) {
+              const rec = e.fields.get(field);
+              if (!rec?.alts?.length) continue;
+              out.push({ key, kind, id: splitKey(key).id, field, label: labelOf(v, kind, splitKey(key).id, e), current: { v: rec.v, u: v.canon(rec.u), h: rec.h }, others: rec.alts.map((a) => ({ v: a.v, u: v.canon(a.u), h: a.h })) });
+            }
+          }
+        }
+        return out.sort((a, b) => a.current.h < b.current.h ? 1 : -1);
+      },
+      /** Things deleted in the last `days` days, newest first, so they can be restored. */
+      recentlyDeleted({ days = 30 } = {}) {
+        const v = view || project();
+        const since = Date.now() - days * 864e5;
+        const out = [];
+        for (const kind of ["code", "note", "source", "theme", "group", "query"]) {
+          for (const key of engine.store.keys(kind)) {
+            const e = engine.store.get(key);
+            const d = e.fields.get("deleted");
+            if (d?.v !== true) continue;
+            const ms = Number(String(d.h).slice(0, 13));
+            if (!(ms >= since)) continue;
+            out.push({ key, kind, id: splitKey(key).id, label: labelOf(v, kind, splitKey(key).id, e), by: v.canon(d.u), at: new Date(ms).toISOString() });
+          }
+        }
+        return out.sort((a, b) => b.at.localeCompare(a.at));
+      },
       /** Forget a document's text and read it again (after it was repaired). */
       async reloadText(sourceId) {
         texts.delete(sourceId);
@@ -7623,6 +7690,17 @@ ${serializeElement(root)}
         releaseLock?.();
       }
     };
+  }
+  function labelOf(v, kind, id, e) {
+    const f = (name) => e.fields.get(name)?.v;
+    if (kind === "project") return "the project";
+    if (kind === "note") return `the note “${f("title") || "Untitled"}”`;
+    if (kind === "code") return `the code “${f("name") || "Unnamed"}”`;
+    if (kind === "source") return `the document “${f("title") || e.i?.originalName || "Untitled"}”`;
+    if (kind === "theme") return `the theme “${f("name") || "Theme"}”`;
+    if (kind === "group") return `the group “${f("name") || "Group"}”`;
+    if (kind === "query") return `the saved query “${f("name") || "Query"}”`;
+    return kind;
   }
 
   // app/js/project/legacy-read.js
@@ -8071,6 +8149,90 @@ ${serializeElement(root)}
     m.querySelector("#cv-ok").addEventListener("click", () => close(state2));
   }
 
+  // app/js/utils/coders.js
+  function coderName(state2, id) {
+    if (!id) return "";
+    const users = state2.get("project.users");
+    const known = Array.isArray(users) ? users.find((u) => u?.id === id) : null;
+    if (known?.name) return known.name;
+    const me = state2.get("user");
+    if (me?.id === id) return me.displayName || "You";
+    return `Coder ${String(id).slice(0, 4)}`;
+  }
+
+  // app/js/components/coders-panel.js
+  var plural6 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function renderCodersPanel(state2, slot) {
+    const s = active.session;
+    if (!slot || !s) return;
+    const project = state2.get("project") || {};
+    const coders = state2.get("coders") || [];
+    const me = s.view.canon(s.engine.user);
+    const lead = s.view.canon(project.lead);
+    const isLead = me === lead;
+    slot.innerHTML = `
+    <h3 style="margin-bottom:6px;">Coders in this project</h3>
+    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Everyone sees these names. If one person shows up twice (for example after using another computer), set “Same person as”.</p>
+    <div class="coders-list">
+      ${coders.map((c) => `
+        <div class="coder-row" data-id="${escapeHtml(c.id)}">
+          <input type="text" class="coder-name" value="${escapeHtml(c.name || "")}" placeholder="${escapeHtml(coderName(state2, c.id))}" />
+          <span class="coder-meta">${c.id === me ? "you · " : ""}${c.id === lead ? "lead · " : ""}${plural6(c.segments, "coded passage", "coded passages")}</span>
+          ${c.id !== me ? `<select class="coder-same"><option value="">Same person as…</option>${coders.filter((o) => o.id !== c.id).map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(coderName(state2, o.id))}</option>`).join("")}</select>` : ""}
+        </div>`).join("")}
+    </div>
+    <div class="coders-lead">
+      <p><strong>Lead:</strong> ${escapeHtml(lead ? coderName(state2, lead) : "nobody yet")}${isLead ? " (you)" : ""}. The lead turns independent coding on and off.</p>
+      ${isLead ? "" : '<button class="btn btn-small" id="coders-take-lead">Make me the lead</button>'}
+    </div>
+    <label class="coders-independent ${isLead ? "" : "disabled"}">
+      <input type="checkbox" id="coders-independent" ${project.independentCoding ? "checked" : ""} ${isLead ? "" : "disabled"} />
+      <span><strong>Independent coding.</strong> While it’s on, each coder sees only their own coded passages, so you can compare coders fairly in the IRR tab; only the lead sees everyone’s. It works by agreement: the files are in a shared folder, so anyone could look at them.</span>
+    </label>`;
+    slot.querySelectorAll(".coder-row").forEach((row) => {
+      const id = row.dataset.id;
+      const input = row.querySelector(".coder-name");
+      input.addEventListener("change", () => s.ops.setUserName(id, input.value.trim()));
+      row.querySelector(".coder-same")?.addEventListener("change", (e) => {
+        const other = e.target.value;
+        if (!other) return;
+        if (confirm(`Treat “${coderName(state2, id)}” and “${coderName(state2, other)}” as the same person? Their coded passages will be shown under one name.`)) s.ops.setSameAs(id, other);
+        renderCodersPanel(state2, slot);
+      });
+    });
+    slot.querySelector("#coders-take-lead")?.addEventListener("click", () => {
+      if (!confirm("Become the lead of this project? Everyone will see that you took over, and you’ll control independent coding.")) return;
+      s.ops.takeLead();
+      renderCodersPanel(state2, slot);
+    });
+    slot.querySelector("#coders-independent")?.addEventListener("change", (e) => {
+      s.ops.setIndependentCoding(e.target.checked);
+      renderCodersPanel(state2, slot);
+    });
+  }
+  function pickIdentity(state2, coders, user) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modal-content");
+      const label = (c) => c.name ? escapeHtml(c.name) : `${escapeHtml(coderName(state2, c.id))} · ${plural6(c.segments, "coded passage", "coded passages")}`;
+      modal.innerHTML = `
+      <div class="modal-header"><h2>Which of these is you?</h2></div>
+      <div class="modal-body refi-report">
+        <p>This is the first time you’ve opened this project on this browser. If you’ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name.</p>
+        <div class="identity-list">
+          ${coders.map((c, i2) => `<label class="identity-option"><input type="radio" name="identity" value="${i2}" /> ${label(c)}</label>`).join("")}
+          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> I’m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ""}</label>
+        </div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+      state2.set("ui.modal", "identity", { trackDirty: false });
+      modal.querySelector("#identity-ok").addEventListener("click", () => {
+        const v = modal.querySelector('input[name="identity"]:checked')?.value;
+        state2.set("ui.modal", null, { trackDirty: false });
+        resolve(v && v !== "new" ? coders[Number(v)].id : null);
+      });
+    });
+  }
+
   // app/js/components/project-home.js
   function initProjectHome(state2) {
     const btnCreate = document.getElementById("btn-create-project");
@@ -8086,7 +8248,7 @@ ${serializeElement(root)}
       if (btnImport) btnImport.disabled = true;
       return;
     }
-    const savedUser = localStorage.getItem("koali-user");
+    const savedUser = storeGet("koali-user");
     if (savedUser) {
       const user = JSON.parse(savedUser);
       state2.set("user", user, { trackDirty: false });
@@ -8098,7 +8260,7 @@ ${serializeElement(root)}
     nameInput.addEventListener("change", () => {
       const user = { ...state2.get("user"), displayName: nameInput.value.trim() };
       state2.set("user", user, { trackDirty: false });
-      localStorage.setItem("koali-user", JSON.stringify(user));
+      storeSet("koali-user", JSON.stringify(user));
     });
     renderRecent();
     async function openFolder(root) {
@@ -8137,6 +8299,24 @@ Put your changes back?`),
           if (e.type === "clock-skew") state2.set("ui.status", `A teammate’s computer clock is ${Math.round(e.aheadMs / 36e5)} hours ahead; their changes may look out of order.`, { trackDirty: false });
         }
       });
+      const s = active.session;
+      if (!hasChosenIdentity(s.projectId)) {
+        const me = state2.get("user");
+        const coders = (state2.get("coders") || []).filter((c) => c.id !== s.engine.user);
+        const known = (state2.get("coders") || []).some((c) => c.id === s.engine.user && (c.segments || c.name));
+        if (coders.length && !known) {
+          const chosen = await pickIdentity(state2, coders, me);
+          if (chosen) {
+            const wasLead = state2.get("project.lead") === s.engine.user;
+            s.setIdentity(chosen);
+            if (wasLead) {
+              s.ops.takeLead();
+              s.history.clear();
+            }
+          } else rememberIdentity(s.projectId, s.engine.user);
+        } else rememberIdentity(s.projectId, s.engine.user);
+      }
+      s.ensureMyName(state2.get("user")?.displayName);
       state2.set("ui.view", "workspace", { trackDirty: false });
       addRecent(state2.get("project.name"));
       if (late) state2.set("ui.status", "Changes made in an older version of Koali after this project was updated weren’t merged; they’re kept in the legacy-backup folder.", { trackDirty: false });
@@ -8211,21 +8391,21 @@ Put your changes back?`),
         const updated = { ...user, displayName: name };
         nameInput.value = name;
         state2.set("user", updated, { trackDirty: false });
-        localStorage.setItem("koali-user", JSON.stringify(updated));
-      } else if (!localStorage.getItem("koali-user")) {
-        localStorage.setItem("koali-user", JSON.stringify(user));
+        storeSet("koali-user", JSON.stringify(updated));
+      } else if (!storeGet("koali-user")) {
+        storeSet("koali-user", JSON.stringify(user));
       }
     }
     function addRecent(name) {
       if (!name) return;
-      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
+      const recent = JSON.parse(storeGet("koali-recent") || "[]");
       const filtered = recent.filter((r) => r.name !== name);
       filtered.unshift({ name, lastOpened: (/* @__PURE__ */ new Date()).toISOString() });
-      localStorage.setItem("koali-recent", JSON.stringify(filtered.slice(0, 10)));
+      storeSet("koali-recent", JSON.stringify(filtered.slice(0, 10)));
       renderRecent();
     }
     function renderRecent() {
-      const recent = JSON.parse(localStorage.getItem("koali-recent") || "[]");
+      const recent = JSON.parse(storeGet("koali-recent") || "[]");
       if (recent.length === 0) {
         recentEl.innerHTML = "";
         return;
@@ -8261,17 +8441,6 @@ Put your changes back?`),
   }
   function getSourceIcon(type) {
     return ICON_MAP[type] || "📄";
-  }
-
-  // app/js/utils/coders.js
-  function coderName(state2, id) {
-    if (!id) return "";
-    const users = state2.get("project.users");
-    const known = Array.isArray(users) ? users.find((u) => u?.id === id) : null;
-    if (known?.name) return known.name;
-    const me = state2.get("user");
-    if (me?.id === id) return me.displayName || "You";
-    return `Coder ${String(id).slice(0, 4)}`;
   }
 
   // app/js/project/add-documents.js
@@ -9875,7 +10044,7 @@ Put your changes back?`),
     function exportResults() {
       if (!lastResults || lastResults.length === 0) return;
       const sources = state2.get("sources.manifest") || [];
-      const csv = queryResultsToCSV(lastResults, lastQuery, sources);
+      const csv = queryResultsToCSV(lastResults, lastQuery, sources, (id) => coderName(state2, id));
       downloadCSV(csv, "query-results.csv");
     }
     state2.subscribe("ui.activeTab", (tab) => {
@@ -10440,10 +10609,17 @@ Put your changes back?`),
   }
 
   // app/js/components/irr-dashboard.js
+  var UNIT = 50;
   function initIRRDashboard(state2) {
     const container = document.getElementById("irr-dashboard");
     function render() {
-      const codings = state2.get("codings") || {};
+      const codings = active.session?.view.codingsAll || state2.get("codings") || {};
+      const project = state2.get("project") || {};
+      if (project.independentForMe) {
+        container.innerHTML = `<h2 style="margin-bottom:16px;">Inter-Rater Reliability</h2>
+        <p style="color:var(--text-muted);">Independent coding is on, so only the lead (${escapeHtml(coderName(state2, project.lead))}) can compare coders. You’ll see the results once the lead turns it off.</p>`;
+        return;
+      }
       const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
       const sources = state2.get("sources.manifest") || [];
       const coderSet = /* @__PURE__ */ new Set();
@@ -10489,7 +10665,7 @@ Put your changes back?`),
       `}
     `;
       if (coders.length >= 2) {
-        document.getElementById("irr-calculate").addEventListener("click", () => calculate(codings, codes, sources));
+        document.getElementById("irr-calculate").addEventListener("click", () => calculate(active.session?.view.codingsAll || codings, codes, sources));
       }
     }
     function calculate(codings, codes, sources) {
@@ -10505,17 +10681,25 @@ Put your changes back?`),
       const sourcesToCheck = sourceFilter ? Object.entries(codings).filter(([id]) => id === sourceFilter) : Object.entries(codings);
       const seg1 = [], seg2 = [];
       let totalLength = 0;
+      const spans = [];
       for (const [sourceId, coding] of sourcesToCheck) {
         const src = sources.find((s) => s.id === sourceId);
-        let maxOffset = 0;
+        const text = active.session?.text(sourceId);
+        let len = typeof text === "string" ? text.length : 0;
+        for (const seg of coding.segments || []) len = Math.max(len, seg.end?.offset || 0);
+        if (!len) continue;
+        const shift = (seg) => ({ ...seg, start: { offset: (seg.start?.offset || 0) + totalLength }, end: { offset: (seg.end?.offset || 0) + totalLength } });
         for (const seg of coding.segments || []) {
-          const end = seg.end?.offset || 0;
-          if (end > maxOffset) maxOffset = end;
-          if (seg.createdBy === coder1) seg1.push(seg);
-          else if (seg.createdBy === coder2) seg2.push(seg);
+          if (seg.createdBy === coder1) seg1.push(shift(seg));
+          else if (seg.createdBy === coder2) seg2.push(shift(seg));
         }
-        totalLength += maxOffset || 1e3;
+        spans.push({ start: totalLength, end: totalLength + len, title: src?.title || "Document" });
+        totalLength += Math.ceil(len / UNIT) * UNIT;
       }
+      const where = (offset) => {
+        const sp = spans.find((x2) => offset >= x2.start && offset < x2.end) || spans[spans.length - 1];
+        return sp ? { title: sp.title, local: offset - sp.start } : { title: "", local: offset };
+      };
       if (seg1.length === 0 && seg2.length === 0) {
         resultsEl.innerHTML = '<p style="color:var(--text-muted)">No segments found for selected coders.</p>';
         return;
@@ -10574,7 +10758,7 @@ Put your changes back?`),
             ${disagreements.slice(0, 50).map((d) => `
               <tr>
                 <td>${escapeHtml(d.codeName)}</td>
-                <td>Chars ${d.offsetStart}-${d.offsetEnd}</td>
+                <td>${escapeHtml(where(d.offsetStart).title)}, characters ${where(d.offsetStart).local}–${where(d.offsetStart).local + (d.offsetEnd - d.offsetStart)}</td>
                 <td>${d.coder1Applied ? "Applied" : "-"}</td>
                 <td>${d.coder2Applied ? "Applied" : "-"}</td>
               </tr>
@@ -10589,8 +10773,8 @@ Put your changes back?`),
         const lines = [];
         lines.push("=== IRR Full Report ===");
         lines.push(`Generated,${(/* @__PURE__ */ new Date()).toISOString()}`);
-        lines.push(`Coder 1,${document.getElementById("irr-coder1").value}`);
-        lines.push(`Coder 2,${document.getElementById("irr-coder2").value}`);
+        lines.push(`Coder 1,"${coderName(state2, coder1).replace(/"/g, '""')}"`);
+        lines.push(`Coder 2,"${coderName(state2, coder2).replace(/"/g, '""')}"`);
         lines.push("");
         lines.push("=== Overall ===");
         lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
@@ -10605,19 +10789,21 @@ Put your changes back?`),
         }
         lines.push("");
         lines.push("=== Disagreements ===");
-        lines.push("Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied");
+        lines.push("Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied");
         for (const d of disagreements) {
-          lines.push(`"${d.codeName}",${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`);
+          const w = where(d.offsetStart);
+          lines.push(`"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
         }
         downloadCSV(lines.join("\n"), "irr-full-report.csv");
       });
       const exportBtn = document.getElementById("irr-export");
       if (exportBtn) {
         exportBtn.addEventListener("click", () => {
-          const header = "Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied";
-          const rows = disagreements.map(
-            (d) => `${d.codeName},${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`
-          );
+          const header = "Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied";
+          const rows = disagreements.map((d) => {
+            const w = where(d.offsetStart);
+            return `"${d.codeName.replace(/"/g, '""')}","${w.title.replace(/"/g, '""')}",${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
+          });
           downloadCSV([header, ...rows].join("\n"), "irr-disagreements.csv");
         });
       }
@@ -10632,6 +10818,9 @@ Put your changes back?`),
     }
     state2.subscribe("ui.activeTab", (tab) => {
       if (tab === "irr") render();
+    });
+    state2.subscribe("project", () => {
+      if (state2.get("ui.activeTab") === "irr") render();
     });
     render();
   }
@@ -10718,6 +10907,7 @@ Put your changes back?`),
       </div>
     `;
       document.getElementById("modal-overlay").classList.remove("hidden");
+      renderCodersPanel(state2, document.getElementById("coders-panel-slot"));
       let selectedColor = user.color;
       modal.querySelectorAll(".color-swatch").forEach((swatch) => {
         swatch.addEventListener("click", () => {
@@ -10735,7 +10925,7 @@ Put your changes back?`),
         const name = document.getElementById("settings-name").value.trim();
         const newUser = { ...user, displayName: name, color: selectedColor };
         state2.set("user", newUser, { trackDirty: false });
-        localStorage.setItem("koali-user", JSON.stringify(newUser));
+        storeSet("koali-user", JSON.stringify(newUser));
         if (name && name !== user.displayName && active.session) ops().setUserName(active.session.engine.user, name);
         const projName = document.getElementById("settings-project-name").value.trim();
         const projDesc = document.getElementById("settings-project-desc").value.trim();
@@ -10792,18 +10982,18 @@ Put your changes back?`),
         const codings = state2.get("codings") || {};
         const sources = state2.get("sources.manifest") || [];
         const codes = state2.get("codebook.codes") || [];
-        downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), "coded-segments.csv");
+        downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state2, id)), "coded-segments.csv");
       });
       document.getElementById("settings-export-notes").addEventListener("click", () => {
         const items = state2.get("notes.items") || {};
         const notes = Object.values(items);
-        downloadCSV(notesToCSV(notes), "notes.csv");
+        downloadCSV(notesToCSV(notes, (id) => coderName(state2, id)), "notes.csv");
       });
       document.getElementById("settings-export-themes").addEventListener("click", () => {
         const themes = state2.get("themes.themes") || [];
         const codes = state2.get("codebook.codes") || [];
         const codings = state2.get("codings") || {};
-        downloadCSV(themesToCSV(themes, codes, codings), "themes.csv");
+        downloadCSV(themesToCSV(themes, codes, codings, (id) => coderName(state2, id)), "themes.csv");
       });
     }
   }
@@ -11339,6 +11529,109 @@ Put your changes back?`),
     render();
   }
 
+  // app/js/components/collab.js
+  function initCollab(state2) {
+    const presenceEl = document.getElementById("presence");
+    const filterEl = document.getElementById("coder-filter");
+    const changesBtn = document.getElementById("btn-changes");
+    function renderPresence() {
+      const sync = state2.get("ui.sync");
+      const here = (sync?.here || []).filter((h) => h.userId);
+      const byUser = /* @__PURE__ */ new Map();
+      for (const h of here) byUser.set(h.userId, h);
+      const me = active.session?.engine.user;
+      presenceEl.innerHTML = [...byUser.values()].map((h) => {
+        const name = coderName(state2, h.userId);
+        const self = h.userId === me;
+        const initials = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+        return `<span class="presence-chip" title="${escapeHtml(self ? "You, on another computer" : `${name} has this project open`)}">${escapeHtml(initials)}</span>`;
+      }).join("");
+    }
+    state2.subscribe("ui.sync", renderPresence);
+    state2.subscribe("project", renderPresence);
+    function renderFilter() {
+      const project = state2.get("project") || {};
+      const coders = state2.get("coders") || [];
+      const locked = !!project.independentForMe;
+      const value = locked ? "me" : state2.get("ui.coderFilter") || "all";
+      const me = active.session?.engine.user;
+      filterEl.innerHTML = `
+      <option value="all">Coding from everyone</option>
+      <option value="me">Only my coding</option>
+      ${coders.filter((c) => c.id !== me).map((c) => `<option value="${escapeHtml(c.id)}">Only ${escapeHtml(coderName(state2, c.id))}</option>`).join("")}`;
+      filterEl.value = [...filterEl.options].some((o) => o.value === value) ? value : "all";
+      filterEl.disabled = locked;
+      filterEl.title = locked ? "Independent coding is on: you see only your own coding until the lead turns it off." : "Whose coded passages to show";
+      filterEl.classList.toggle("hidden", !locked && coders.length < 2);
+    }
+    filterEl.addEventListener("change", () => {
+      state2.set("ui.coderFilter", filterEl.value, { trackDirty: false });
+      active.session?.refresh();
+    });
+    state2.subscribe("coders", renderFilter);
+    state2.subscribe("project", renderFilter);
+    const show2 = (v) => {
+      if (v == null) return "<em>(empty)</em>";
+      const t = typeof v === "string" && /<[a-z][\s\S]*>/i.test(v) ? htmlToPlainText(v) : String(v);
+      return escapeHtml(t.length > 400 ? `${t.slice(0, 400)}…` : t);
+    };
+    function counts() {
+      const s = active.session;
+      if (!s) return 0;
+      const me = s.view.canon(s.engine.user);
+      return s.otherVersions().filter((o) => o.current.u === me || o.others.some((x2) => x2.u === me)).length;
+    }
+    function renderBadge() {
+      const n = counts();
+      changesBtn.dataset.count = n ? String(n) : "";
+      changesBtn.title = n ? `Recent changes: ${n} edit${n === 1 ? "" : "s"} made at the same time as a teammate’s` : "Recent changes";
+    }
+    state2.subscribe("codebook", renderBadge);
+    state2.subscribe("notes", renderBadge);
+    state2.subscribe("sources", renderBadge);
+    function openChanges() {
+      const s = active.session;
+      if (!s) return;
+      const versions = s.otherVersions();
+      const deleted = s.recentlyDeleted();
+      const notes = state2.get("ui.historyNotes") || [];
+      const name = (u) => escapeHtml(coderName(state2, u));
+      const modal = document.getElementById("modal-content");
+      modal.innerHTML = `
+      <div class="modal-header"><h2>Recent changes</h2><button class="modal-close" id="rc-close">&times;</button></div>
+      <div class="modal-body refi-report">
+        ${versions.length ? `<h4>Edited at the same time</h4>
+          <p>When two people change the same thing before seeing each other’s change, the later one is kept. The other version is here if you want it back.</p>
+          ${versions.map((o, i2) => `
+            <div class="rc-item">
+              <div><strong>${escapeHtml(o.label)}</strong> (${escapeHtml(o.field)})</div>
+              <div class="rc-version"><span class="rc-who">Now, by ${name(o.current.u)}:</span> ${show2(o.current.v)}</div>
+              ${o.others.map((x2, j) => `<div class="rc-version"><span class="rc-who">${name(x2.u)}’s version:</span> ${show2(x2.v)} <button class="btn btn-small rc-use" data-i="${i2}" data-j="${j}">Use this version</button></div>`).join("")}
+            </div>`).join("")}` : ""}
+        ${deleted.length ? `<h4>Deleted in the last 30 days</h4>
+          ${deleted.map((d, i2) => `<div class="rc-item">${escapeHtml(d.label)} <span class="rc-who">deleted by ${name(d.by)}, ${escapeHtml(new Date(d.at).toLocaleString())}</span> <button class="btn btn-small rc-restore" data-i="${i2}">Restore</button></div>`).join("")}` : ""}
+        ${notes.length ? `<h4>Not undone</h4><ul class="refi-report-notes">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
+        ${!versions.length && !deleted.length && !notes.length ? "<p>Nothing to show: no edits made at the same time as a teammate’s, and nothing deleted lately.</p>" : ""}
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" id="rc-done">Done</button></div>`;
+      state2.set("ui.modal", "recent-changes", { trackDirty: false });
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      modal.querySelector("#rc-close").addEventListener("click", close2);
+      modal.querySelector("#rc-done").addEventListener("click", close2);
+      modal.querySelectorAll(".rc-use").forEach((b) => b.addEventListener("click", () => {
+        const o = versions[Number(b.dataset.i)];
+        s.ops.useVersion(o.key, o.field, o.others[Number(b.dataset.j)].v);
+        openChanges();
+      }));
+      modal.querySelectorAll(".rc-restore").forEach((b) => b.addEventListener("click", () => {
+        const d = deleted[Number(b.dataset.i)];
+        s.ops.useVersion(d.key, "deleted", false);
+        openChanges();
+      }));
+    }
+    changesBtn.addEventListener("click", openChanges);
+  }
+
   // app/js/app.js
   var state = new KoaliState();
   var storage = new KoaliStorage(state);
@@ -11443,6 +11736,7 @@ Put your changes back?`),
     initThemePanel(state, storage);
     initSettings(state, storage);
     initExplorer(state);
+    initCollab(state);
     initResizers();
     initKeyboardShortcuts();
   }
@@ -11478,6 +11772,7 @@ Put your changes back?`),
     if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? "one change was" : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? "it" : "them"} since`);
     if (r.refused.length) notes.push(`${r.refused.length === 1 ? "something you created was" : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? "it" : "them"}`);
     state.set("ui.status", `${verb}: ${r.label}${notes.length ? ` — ${notes.join("; ")}` : ""}`, { trackDirty: false });
+    if (notes.length) state.set("ui.historyNotes", [`${verb} “${r.label}”: ${notes.join("; ")}`, ...state.get("ui.historyNotes") || []].slice(0, 20), { trackDirty: false });
   }
   function initKeyboardShortcuts() {
     document.addEventListener("keydown", (e) => {

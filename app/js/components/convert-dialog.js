@@ -44,8 +44,8 @@ export function convertFlow(state, root) {
       }
 
       const m1 = show(state, `
-        <div class="modal-header"><h2>Reading the project…</h2></div>
-        <div class="modal-body refi-report"><p id="cv-progress">Getting ready…</p></div>`);
+        <div class="modal-header"><h2>Reading the project\u2026</h2></div>
+        <div class="modal-body refi-report"><p id="cv-progress">Getting ready\u2026</p></div>`);
       lockWhileSaving(state, true);
       let prepared;
       try {
@@ -55,7 +55,7 @@ export function convertFlow(state, root) {
       } catch (e) {
         close(state);
         finish(false);
-        alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t read this project. ${e.message || e}`);
+        alert(e instanceof ConversionStopped ? e.message : `Koali couldn\u2019t read this project. ${e.message || e}`);
         return;
       }
       lockWhileSaving(state, false);
@@ -65,12 +65,12 @@ export function convertFlow(state, root) {
       points.push(s.passages === s.placed
         ? (s.passages ? `All ${plural(s.passages, 'coded passage', 'coded passages')} will be in place.` : 'There are no coded passages yet.')
         : `${s.placed} of ${plural(s.passages, 'coded passage', 'coded passages')} will be in place.`);
-      if (s.check) points.push(`${plural(s.check, 'passage appears', 'passages appear')} more than once in ${s.check === 1 ? 'its document' : 'their documents'}, so Koali will use the closest match. ${s.check === 1 ? 'It’s' : 'They’re'} listed under <strong>Needs checking</strong> in Explorer.`);
-      if (s.unplaced) points.push(`${plural(s.unplaced, 'passage', 'passages')} couldn’t be found in ${s.unplaced === 1 ? 'its document' : 'their documents'}. ${s.unplaced === 1 ? 'It’s' : 'They’re'} kept, listed under <strong>Needs checking</strong>.`);
-      for (const title of s.missingDocs) points.push(`“${escapeHtml(title)}” couldn’t be read (its file is missing from the project folder). Its passages are kept under Needs checking.`);
+      if (s.check) points.push(`${plural(s.check, 'passage appears', 'passages appear')} more than once in ${s.check === 1 ? 'its document' : 'their documents'}, so Koali will use the closest match. ${s.check === 1 ? 'It\u2019s' : 'They\u2019re'} listed under <strong>Needs checking</strong> in Explorer.`);
+      if (s.unplaced) points.push(`${plural(s.unplaced, 'passage', 'passages')} couldn\u2019t be found in ${s.unplaced === 1 ? 'its document' : 'their documents'}. ${s.unplaced === 1 ? 'It\u2019s' : 'They\u2019re'} kept, listed under <strong>Needs checking</strong>.`);
+      for (const title of s.missingDocs) points.push(`\u201C${escapeHtml(title)}\u201D couldn\u2019t be read (its file is missing from the project folder). Its passages are kept under Needs checking.`);
 
       const m2 = show(state, `
-        <div class="modal-header"><h2>Update “${escapeHtml(s.projectName)}”</h2></div>
+        <div class="modal-header"><h2>Update \u201C${escapeHtml(s.projectName)}\u201D</h2></div>
         <div class="modal-body refi-report">
           <p>This project was saved by an older version of Koali. It needs updating so people can work on it together. A copy of the old files is kept in the project folder.</p>
           ${list(points)}
@@ -96,7 +96,7 @@ export function convertFlow(state, root) {
           lockWhileSaving(state, false);
           close(state);
           finish(false);
-          alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t finish updating this project, so it was left as it was. ${e.message || e}`);
+          alert(e instanceof ConversionStopped ? e.message : `Koali couldn\u2019t finish updating this project, so it was left as it was. ${e.message || e}`);
         }
       });
     })();
@@ -111,7 +111,7 @@ export function showConversionReport(state, { summary: s, backup }) {
   points.push(`The old files are kept in <code>${escapeHtml(backup)}</code> inside the project folder.`);
   const m = show(state, `
     <div class="modal-header"><h2>Project updated</h2><button class="modal-close" id="cv-x">&times;</button></div>
-    <div class="modal-body refi-report">${list(points)}<p>Teammates can now open it at the same time; everyone sees each other’s changes as their cloud storage syncs.</p></div>
+    <div class="modal-body refi-report">${list(points)}<p>Teammates can now open it at the same time; everyone sees each other\u2019s changes as their cloud storage syncs.</p></div>
     <div class="modal-footer"><button class="btn btn-primary" id="cv-ok">Done</button></div>`);
   m.querySelector('#cv-x').addEventListener('click', () => close(state));
   m.querySelector('#cv-ok').addEventListener('click', () => close(state));

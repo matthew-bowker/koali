@@ -54,7 +54,7 @@ export async function prepareConversion(root, { storage, user, onProgress = () =
   const paths = await listLegacyFiles(root);
   const { files, unreadable } = await readFiles(root, paths);
   if (unreadable.length) {
-    throw new ConversionStopped('unreadable', `${unreadable.length === 1 ? 'One of this project’s files' : `${unreadable.length} of this project’s files`} couldn’t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
+    throw new ConversionStopped('unreadable', `${unreadable.length === 1 ? 'One of this project\u2019s files' : `${unreadable.length} of this project\u2019s files`} couldn\u2019t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
   }
   const data = parseLegacy(files);
   const conversion = await convertLegacyProject(legacyStateView(data, user), storage, onProgress, { pdfAsText: true, includeDocx: false });
@@ -140,7 +140,7 @@ async function backup(root, files, zipName) {
   const back = await readPath(root, zipName);
   const unzipped = unzipSync(new Uint8Array(await back.file.arrayBuffer()));
   for (const [path, b] of Object.entries(files)) {
-    if (!same(unzipped[path], b)) throw new ConversionStopped('backup', 'Koali couldn’t check the backup of the old files, so nothing was changed. Try again.');
+    if (!same(unzipped[path], b)) throw new ConversionStopped('backup', 'Koali couldn\u2019t check the backup of the old files, so nothing was changed. Try again.');
   }
 }
 
@@ -148,13 +148,13 @@ async function backup(root, files, zipName) {
 async function verify(root, prepared, written) {
   const b = await readPath(root, `koali/baseline/${written.format.baseline.name}`);
   const parsed = b && parseBaseline(b.text);
-  if (!parsed?.ok) throw new ConversionStopped('verify', 'The updated project couldn’t be read back, so the old project was left as it was.');
+  if (!parsed?.ok) throw new ConversionStopped('verify', 'The updated project couldn\u2019t be read back, so the old project was left as it was.');
   const texts = new Map();
   for (const d of prepared.docs) {
     const r = await readPath(root, `sources/${d.entry.textFile}`);
-    if (!r || r.text !== d.text) throw new ConversionStopped('verify', `The text of “${d.entry.title}” didn’t save correctly, so the old project was left as it was.`);
+    if (!r || r.text !== d.text) throw new ConversionStopped('verify', `The text of \u201C${d.entry.title}\u201D didn\u2019t save correctly, so the old project was left as it was.`);
     const entry = written.entries.find(e => e.id === d.entry.id);
-    if (entry.textSha !== await sha256(r.text)) throw new ConversionStopped('verify', 'A document’s text didn’t check out, so the old project was left as it was.');
+    if (entry.textSha !== await sha256(r.text)) throw new ConversionStopped('verify', 'A document\u2019s text didn\u2019t check out, so the old project was left as it was.');
     texts.set(d.entry.id, r.text);
   }
   const store = createStore();
@@ -163,7 +163,7 @@ async function verify(root, prepared, written) {
   const expected = new Map(prepared.shape.segments.filter(s => !s.unplaced && !s.deleted).map(s => [s.id, s.text]));
   const got = Object.values(v.codingsAll).flatMap(c => c.segments);
   for (const seg of got) {
-    if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped('verify', 'A coded passage didn’t land on the same words after updating, so the old project was left as it was.');
+    if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped('verify', 'A coded passage didn\u2019t land on the same words after updating, so the old project was left as it was.');
   }
   if (v.sources.manifest.length !== prepared.docs.length) throw new ConversionStopped('verify', 'Not every document made it into the updated project, so the old project was left as it was.');
 }
@@ -193,22 +193,22 @@ async function removeLegacy(root, paths) {
  */
 export async function commitConversion(root, prepared, { device, user, wait = () => sleep(5000), onProgress = () => {} }) {
   const projectId = prepared.projectId || uuid();
-  onProgress('Checking nobody else is updating this project…');
+  onProgress('Checking nobody else is updating this project\u2026');
   await claim(root, { device, user, wait });
   try {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const zipName = `legacy-backup/${stamp}.zip`;
-    onProgress('Backing up the old files…');
+    onProgress('Backing up the old files\u2026');
     await backup(root, prepared.files, zipName);
-    onProgress('Saving the updated project…');
+    onProgress('Saving the updated project\u2026');
     const written = await writeProjectFolder(root, {
       projectId, created: prepared.created, docs: prepared.docs, shape: prepared.shape,
       baselineName: 'conversion.json', skipOriginals: true, writeFormat: false,
     });
-    onProgress('Checking the updated project…');
+    onProgress('Checking the updated project\u2026');
     await verify(root, prepared, written);
     if (!(await unchangedSince(root, prepared))) {
-      throw new ConversionStopped('changed', 'Someone saved changes to this project while it was being updated, so it wasn’t finished. Ask everyone to close the project, then try again.');
+      throw new ConversionStopped('changed', 'Someone saved changes to this project while it was being updated, so it wasn\u2019t finished. Ask everyone to close the project, then try again.');
     }
     await writePath(root, 'koali/migrated.json', JSON.stringify({
       from: 'koali-json', at: new Date().toISOString(), by: user?.id || null, backup: zipName,

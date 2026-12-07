@@ -25,7 +25,7 @@ export const renderPath = (sourceGuid) => `koali/render/${sourceGuid}.json`;
 const arr = (v) => (Array.isArray(v) ? v : []);
 const MAX_CODE_DEPTH = 100;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const quote = (s) => `“${s}”`;
+const quote = (s) => `\u201C${s}\u201D`;
 
 /** Hands out GUIDs, never the same one twice: a clash gets a stable derived GUID instead. */
 function guidRegistry() {
@@ -202,7 +202,7 @@ export function koaliToRefi(input, opts = {}) {
       // Segments of an unreadable document: tell deleted-code ones apart so the report counts them correctly.
       for (const seg of segs) if (seg && !seg.deleted && seg.id != null && !resolveCode(seg.codeId)) deletedCodeSegmentIds.add(seg.id);
       // The caller usually explains why (e.g. the original file is missing); only say so if it didn't.
-      if (!src.textMissingReported) warn(`${quote(src.title)} wasn’t exported because Koali couldn’t read its text.`);
+      if (!src.textMissingReported) warn(`${quote(src.title)} wasn\u2019t exported because Koali couldn\u2019t read its text.`);
       continue;
     }
     const guid = guids.claim(src.id, `source:${src.id}`);
@@ -243,7 +243,7 @@ export function koaliToRefi(input, opts = {}) {
       for (const ng of notesFor('segment', seg.id)) if (!sel.noteGuids.includes(ng)) sel.noteGuids.push(ng);
       exportedSegmentIds.add(seg.id);
     }
-    if (badPositions) warn(`${plural(badPositions, 'coded segment', 'coded segments')} in ${quote(src.title)} couldn’t be exported because ${badPositions === 1 ? 'its position in the document isn’t valid' : 'their positions in the document aren’t valid'}.`);
+    if (badPositions) warn(`${plural(badPositions, 'coded segment', 'coded segments')} in ${quote(src.title)} couldn\u2019t be exported because ${badPositions === 1 ? 'its position in the document isn\u2019t valid' : 'their positions in the document aren\u2019t valid'}.`);
     const selectionList = [...selections.values()].sort((a, b) => a.uStart - b.uStart || a.uEnd - b.uEnd)
       .map(({ uStart, uEnd, ...rest }) => rest);
 
@@ -275,7 +275,7 @@ export function koaliToRefi(input, opts = {}) {
         representation: { type: 'text', guid: repGuid, plainTextPath: `internal://${repGuid}.txt`, textLength: mapper.codePointLength, selections: selectionList },
       });
     } else {
-      if (src.type === 'pdf' && !pdfAsText) info(`${quote(src.title)} was exported as text because its PDF file isn’t available.`);
+      if (src.type === 'pdf' && !pdfAsText) info(`${quote(src.title)} was exported as text because its PDF file isn\u2019t available.`);
       const textSource = { type: 'text', guid, ...common, plainTextPath: `internal://${guid}.txt`, textLength: mapper.codePointLength, selections: selectionList };
       if (src.type === 'docx' && includeDocx && src.originalBytes) {
         const docxGuid = uuidv5(`richtext:${src.id}`);
@@ -290,7 +290,7 @@ export function koaliToRefi(input, opts = {}) {
   }
   if (deletedCodeSegmentIds.size) {
     const n = deletedCodeSegmentIds.size;
-    info(`${plural(n, 'coded segment uses a code', 'coded segments use codes')} you’ve deleted, so ${n === 1 ? 'it wasn’t' : 'they weren’t'} exported.`);
+    info(`${plural(n, 'coded segment uses a code', 'coded segments use codes')} you\u2019ve deleted, so ${n === 1 ? 'it wasn\u2019t' : 'they weren\u2019t'} exported.`);
   }
   const exportedSourceIds = new Set(sourceGuid.keys());
 
@@ -307,10 +307,10 @@ export function koaliToRefi(input, opts = {}) {
     if (!t || t.id == null) continue;
     if (t.type === 'segment' && !exportedSegmentIds.has(t.id)) {
       info(allSegmentIds.has(t.id)
-        ? `The note ${quote(n.title)} is about a coded segment that wasn’t exported, so it’s exported as a general note.`
-        : `The note ${quote(n.title)} was attached to something you’ve since deleted, so it’s exported as a general note.`);
+        ? `The note ${quote(n.title)} is about a coded segment that wasn\u2019t exported, so it\u2019s exported as a general note.`
+        : `The note ${quote(n.title)} was attached to something you\u2019ve since deleted, so it\u2019s exported as a general note.`);
     } else if ((t.type === 'code' && !liveIds.has(t.id)) || (t.type === 'source' && !exportedSourceIds.has(t.id))) {
-      info(`The note ${quote(n.title)} was attached to something that wasn’t exported, so it’s exported as a general note.`);
+      info(`The note ${quote(n.title)} was attached to something that wasn\u2019t exported, so it\u2019s exported as a general note.`);
     }
   }
 

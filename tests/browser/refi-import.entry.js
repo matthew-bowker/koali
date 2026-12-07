@@ -104,6 +104,14 @@ function fixture() {
   };
 }
 
+
+/** After "Choose folder…": answer "Which of these is you?" if asked (as new), then wait for the report. */
+async function finishImport(w) {
+  await waitFor(() => w.document.getElementById('refi-done-ok') || w.document.getElementById('identity-ok'));
+  if (w.document.getElementById('identity-ok')) w.document.getElementById('identity-ok').click();
+  await waitFor(() => w.document.getElementById('refi-done-ok'));
+}
+
 async function run() {
   const fx = fixture();
   const exported = koaliToRefi(fx.input, { origin: 'Koali 0.2.0', pdfAsText: true });
@@ -140,7 +148,7 @@ async function run() {
   const preview = w.document.getElementById('modal-content').textContent.replace(/\s+/g, ' ');
   check('preview names the project and counts', /Import “Import test”/.test(preview) && /4 documents, 3 codes, 7 coded passages, 2 notes, 1 theme and 1 document group/.test(preview), preview.slice(0, 300));
   w.document.getElementById('refi-import-go').click();
-  await waitFor(() => w.document.getElementById('refi-done-ok'));
+  await finishImport(w);
   check('no alerts during import', alerts.length === 0, alerts.join(' | '));
   check('workspace opened on the new project', state.get('ui.view') === 'workspace' && state.get('project.name') === 'Import test');
   const report = w.document.getElementById('modal-content').textContent.replace(/\s+/g, ' ');
@@ -283,7 +291,7 @@ async function run() {
     w.document.getElementById('modal-overlay').click();
     check('saving dialog can’t be dismissed', state.get('ui.modal') === 'refi-import');
     check('home buttons are off while saving', w.document.getElementById('btn-open-project').disabled && w.document.getElementById('btn-create-project').disabled);
-    await waitFor(() => w.document.getElementById('refi-done-ok'));
+    await finishImport(w);
     check('buttons back on afterwards', !w.document.getElementById('btn-open-project').disabled);
     w.document.getElementById('refi-done-ok').click();
   }
@@ -302,7 +310,7 @@ async function run() {
     w.document.getElementById('btn-import-project').click();
     await waitFor(() => w.document.getElementById('refi-import-go'));
     w.document.getElementById('refi-import-go').click();
-    await waitFor(() => w.document.getElementById('refi-done-ok'));
+    await finishImport(w);
     const kept = await (await (await existingProject.getFileHandle('koali.json')).getFile()).text();
     check('existing folder with the same name (other accent encoding) untouched', kept === 'MY EXISTING PROJECT', kept.slice(0, 40));
     let made = false;
@@ -325,7 +333,7 @@ async function run() {
     w.document.getElementById('btn-import-project').click();
     await waitFor(() => w.document.getElementById('refi-import-go'));
     w.document.getElementById('refi-import-go').click();
-    await waitFor(() => w.document.getElementById('refi-done-ok'));
+    await finishImport(w);
     w.document.getElementById('refi-done-ok').click();
     state.set('sources.activeSourceId', guid, { trackDirty: false });
     await waitFor(() => w.document.querySelector('#document-viewer .doc-canonical'));
@@ -344,7 +352,7 @@ async function run() {
   w.document.getElementById('btn-import-project').click();
   await waitFor(() => w.document.getElementById('refi-import-go'));
   w.document.getElementById('refi-import-go').click();
-  await waitFor(() => w.document.getElementById('refi-done-ok'));
+  await finishImport(w);
   let koaliJson = false;
   try { await (await empty.getDirectoryHandle('koali')).getFileHandle('format.json'); koaliJson = true; } catch {}
   check('an empty folder (only system files) is used directly', koaliJson);

@@ -285,7 +285,7 @@ export function createProjector() {
     for (const info of store.devices().values()) if (info.user) addCoder(info.user);
     for (const segs of allBySource.values()) for (const s of segs) { const c = addCoder(s.createdBy); if (c) coderMap.get(c).segments++; }
     if (me) addCoder(me);
-    const coders = [...coderMap.values()].sort((a, b) => (a.name || '￿').localeCompare(b.name || '￿') || a.id.localeCompare(b.id));
+    const coders = [...coderMap.values()].sort((a, b) => (a.name || '\uFFFF').localeCompare(b.name || '\uFFFF') || a.id.localeCompare(b.id));
 
     const parts = {
       project: { ...project, users: [...users.values()], independentForMe, coderFilter: filter },

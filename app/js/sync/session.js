@@ -18,7 +18,8 @@ import { createOps } from './ops.js';
 import { createHistory } from './undo.js';
 import { parseJournal } from './schema.js';
 import { readPath, readText, getDir, sha256 } from './fs.js';
-import { deviceId, userFor, namespace } from './identity.js';
+import { deviceId, userFor, namespace, rememberIdentity } from './identity.js';
+import { splitKey } from './schema.js';
 import { saveMirror, loadMirror, sameFolder } from './mirror.js';
 import { uuid } from '../utils/uuid.js';
 
@@ -49,7 +50,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   // ── View ──
   const projector = createProjector();
   const texts = new Map();
-  const textProblems = new Map(); // sourceId → 'mismatch' | 'missing'
+  const textProblems = new Map(); // sourceId \u2192 'mismatch' | 'missing'
   let view = null;
   const project = () => (view = projector.project(engine.store, { texts, me: engine.user, coderFilter: state.get('ui.coderFilter') || 'all' }));
   const usedByOthers = (key) => {
@@ -239,11 +240,8 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   }
   schedulePoll();
 
-  // First view: your name (only if you don't have one here yet), then texts.
+  // First view, then texts.
   project();
-  if (!engine.readOnly && user?.displayName && !view.project.users.some(u => u.id === engine.user && u.name)) {
-    engine.write([{ key: `user:${engine.user}`, field: 'name', value: user.displayName }], { label: 'Your name' });
-  }
   applyToState();
   await loadMissingTexts();
   project();
@@ -257,6 +255,58 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     get readOnly() { return engine.readOnly; },
     text: (sourceId) => texts.get(sourceId),
     textProblem: (sourceId) => textProblems.get(sourceId) || null,
+    /** Use this coder identity in this project on this browser (the "Which of these is you?" choice). */
+    setIdentity(userId) {
+      rememberIdentity(projectId, userId);
+      engine.setUser(userId);
+      history.clear();
+      project(); applyToState(); setStatus();
+    },
+    /** Give yourself a name in this project if you don't have one yet (never overwrites a name). */
+    ensureMyName(name) {
+      const v = view || project();
+      if (engine.readOnly || !name || v.project.users.some(u => u.id === engine.user && u.name)) return;
+      engine.write([{ key: `user:${engine.user}`, field: 'name', value: name }], { label: 'Your name' });
+    },
+    /**
+     * Values that lost to a teammate's edit made at the same time (they hadn't
+     * seen yours, or you theirs), for "Recent changes". Newest first.
+     */
+    otherVersions() {
+      const v = view || project();
+      const FIELDS = { note: ['title', 'content'], code: ['name', 'description', 'color'], source: ['title', 'description'], theme: ['name', 'description'], group: ['name'], query: ['name'], project: ['name', 'description'] };
+      const out = [];
+      for (const [kind, fields] of Object.entries(FIELDS)) {
+        const keys = kind === 'project' ? ['project'] : [...engine.store.keys(kind)];
+        for (const key of keys) {
+          const e = engine.store.get(key);
+          if (!e || e.fields.get('deleted')?.v === true) continue;
+          for (const field of fields) {
+            const rec = e.fields.get(field);
+            if (!rec?.alts?.length) continue;
+            out.push({ key, kind, id: splitKey(key).id, field, label: labelOf(v, kind, splitKey(key).id, e), current: { v: rec.v, u: v.canon(rec.u), h: rec.h }, others: rec.alts.map(a => ({ v: a.v, u: v.canon(a.u), h: a.h })) });
+          }
+        }
+      }
+      return out.sort((a, b) => (a.current.h < b.current.h ? 1 : -1));
+    },
+    /** Things deleted in the last `days` days, newest first, so they can be restored. */
+    recentlyDeleted({ days = 30 } = {}) {
+      const v = view || project();
+      const since = Date.now() - days * 86400000;
+      const out = [];
+      for (const kind of ['code', 'note', 'source', 'theme', 'group', 'query']) {
+        for (const key of engine.store.keys(kind)) {
+          const e = engine.store.get(key);
+          const d = e.fields.get('deleted');
+          if (d?.v !== true) continue;
+          const ms = Number(String(d.h).slice(0, 13));
+          if (!(ms >= since)) continue;
+          out.push({ key, kind, id: splitKey(key).id, label: labelOf(v, kind, splitKey(key).id, e), by: v.canon(d.u), at: new Date(ms).toISOString() });
+        }
+      }
+      return out.sort((a, b) => b.at.localeCompare(a.at));
+    },
     /** Forget a document's text and read it again (after it was repaired). */
     async reloadText(sourceId) {
       texts.delete(sourceId);
@@ -291,4 +341,16 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       releaseLock?.();
     },
   };
+}
+
+function labelOf(v, kind, id, e) {
+  const f = (name) => e.fields.get(name)?.v;
+  if (kind === 'project') return 'the project';
+  if (kind === 'note') return `the note \u201C${f('title') || 'Untitled'}\u201D`;
+  if (kind === 'code') return `the code \u201C${f('name') || 'Unnamed'}\u201D`;
+  if (kind === 'source') return `the document \u201C${f('title') || e.i?.originalName || 'Untitled'}\u201D`;
+  if (kind === 'theme') return `the theme \u201C${f('name') || 'Theme'}\u201D`;
+  if (kind === 'group') return `the group \u201C${f('name') || 'Group'}\u201D`;
+  if (kind === 'query') return `the saved query \u201C${f('name') || 'Query'}\u201D`;
+  return kind;
 }

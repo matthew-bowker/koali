@@ -1,5 +1,5 @@
 import { safeColor } from './html-safety.js';
-export function notesToCSV(notes) {
+export function notesToCSV(notes, nameOf = (id) => id) {
   const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
   const active = (notes || []).filter(n => !n.deleted);
   const rows = active.map(n => [
@@ -10,15 +10,15 @@ export function notesToCSV(notes) {
     csvEscape(n.linkedTo?.type || ''),
     csvEscape(n.linkedTo?.id || ''),
     csvEscape(n.content || ''),
-    csvEscape(n.createdBy || ''),
+    csvEscape(nameOf(n.createdBy) || ''),
     n.created || '',
-    csvEscape(n.modifiedBy || ''),
+    csvEscape(nameOf(n.modifiedBy) || ''),
     n.modified || ''
   ].join(','));
   return [header, ...rows].join('\n');
 }
 
-export function themesToCSV(themes, codes, codings) {
+export function themesToCSV(themes, codes, codings, nameOf = (id) => id) {
   const codeMap = {};
   for (const c of (codes || [])) codeMap[c.id] = c;
 
@@ -43,16 +43,16 @@ export function themesToCSV(themes, codes, codings) {
       (t.codeIds || []).length,
       segCount,
       csvEscape(codeNames.join('; ')),
-      csvEscape(t.createdBy || ''),
+      csvEscape(nameOf(t.createdBy) || ''),
       t.created || '',
-      csvEscape(t.modifiedBy || ''),
+      csvEscape(nameOf(t.modifiedBy) || ''),
       t.modified || ''
     ].join(',');
   });
   return [header, ...rows].join('\n');
 }
 
-export function allCodedSegmentsToCSV(codings, sources, codes) {
+export function allCodedSegmentsToCSV(codings, sources, codes, nameOf = (id) => id) {
   const sourceMap = {};
   for (const s of (sources || [])) sourceMap[s.id] = s;
   const codeMap = {};
@@ -77,7 +77,7 @@ export function allCodedSegmentsToCSV(codings, sources, codes) {
         csvEscape(seg.text || ''),
         csvEscape(code?.name || ''),
         code?.color || '',
-        csvEscape(seg.createdBy || ''),
+        csvEscape(nameOf(seg.createdBy) || ''),
         seg.created || ''
       ].join(','));
     }
@@ -85,7 +85,7 @@ export function allCodedSegmentsToCSV(codings, sources, codes) {
   return [header, ...rows].join('\n');
 }
 
-export function queryResultsToCSV(results, query, sources) {
+export function queryResultsToCSV(results, query, sources, nameOf = (id) => id) {
   const sourceMap = {};
   for (const s of (sources || [])) sourceMap[s.id] = s;
 
@@ -103,7 +103,7 @@ export function queryResultsToCSV(results, query, sources) {
       csvEscape(r.segment.speaker || ''),
       csvEscape(r.segment.text),
       csvEscape(r.code?.name || ''),
-      r.segment.createdBy,
+      csvEscape(nameOf(r.segment.createdBy) || ''),
       r.segment.created
     ].join(',');
   });

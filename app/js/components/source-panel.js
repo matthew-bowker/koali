@@ -107,7 +107,7 @@ export function initSourcePanel(state, storage) {
     html += filtered.map(note => {
       const date = note.modified ? new Date(note.modified).toLocaleDateString() : '';
       const author = coderName(state, note.createdBy);
-      const meta = [date, author].filter(Boolean).join(' · ');
+      const meta = [date, author].filter(Boolean).join(' \u00B7 ');
       return `<div class="note-item" data-id="${escapeAttr(note.id)}">
         <div>\u{1F4DD} ${escapeHtml(note.title)}</div>
         ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ''}

@@ -155,7 +155,7 @@ export function createJournalIO({ root, engine, now = () => Date.now(), onEvent 
       });
       await writeFile(dir, `sealed-${n}.json`, sealedText);
       const back = await readText(dir, `sealed-${n}.json`);
-      if (!back || !parseJournal(back.text).ok) throw new Error('Koali couldn’t verify a saved part of your work. It will try again.');
+      if (!back || !parseJournal(back.text).ok) throw new Error('Koali couldn\u2019t verify a saved part of your work. It will try again.');
       sealedRead.add(`${ownDir()}/sealed-${n}.json`);
       engine.journal.sealed_(n);
       text = engine.journal.serialize();

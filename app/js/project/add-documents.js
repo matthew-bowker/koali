@@ -35,10 +35,10 @@ export function buildCanonical(type, parsed) {
 
 /** Add one File to the open project. Returns the new document's id. */
 export async function addDocument(session, file) {
-  if (session.readOnly) throw new Error('This project is read-only here, so documents can’t be added.');
+  if (session.readOnly) throw new Error('This project is read-only here, so documents can\u2019t be added.');
   const type = detectSourceType(file.name);
   const parser = PARSERS[type];
-  if (!parser) throw new Error(`Koali can’t read this type of file (${file.name}).`);
+  if (!parser) throw new Error(`Koali can\u2019t read this type of file (${file.name}).`);
   const parsed = await parser(file);
   const actualType = parsed.type || type; // e.g. a Word file that is a Teams transcript
   const { text, render } = buildCanonical(actualType, parsed);

@@ -44,7 +44,7 @@ const json = (files, path, fallback) => {
 /** The old project's data, shaped like Koali's state, from file bytes. */
 export function parseLegacy(files) {
   const project = json(files, 'koali.json', null);
-  if (!project || typeof project !== 'object') throw new Error('This folder’s koali.json can’t be read.');
+  if (!project || typeof project !== 'object') throw new Error('This folder\u2019s koali.json can\u2019t be read.');
   const codebook = json(files, 'codebook.json', { version: 1, codes: [] });
   const sourcesManifest = json(files, 'sources/manifest.json', { sources: [] });
   const notesManifest = json(files, 'notes/manifest.json', { notes: [] });
