@@ -3217,11 +3217,11 @@
         memoNotes.push(memo);
         attachNoteToPassage(memoGuid, candidates);
       };
-      const makeSegments = (sel, s, e, list2, unused = []) => {
+      const makeSegments = (sel, s, e, list3, unused = []) => {
         const loc = locatePassage(render, s, e);
         const out = [];
         const codesHere = /* @__PURE__ */ new Set();
-        for (const c of arr2(list2)) {
+        for (const c of arr2(list3)) {
           const codeId = codeIdByGuid.get(c?.codeGuid);
           if (!codeId) {
             tally.unknownCode++;
@@ -3438,8 +3438,8 @@
       let docs = [...new Set(arr2(c.sourceGuids).flatMap((g) => sourceIdsByGuid.get(g) || []))];
       if (arr2(c.codeGuids).length || arr2(c.selectionGuids).length) tally.caseRefs++;
       if (!docs.length && arr2(c.variableValues).length) {
-        const same2 = sourceGuidsByName.get(cleanName(c.name, "").toLowerCase()) || [];
-        const byName = same2.length === 1 ? sourceIdsByGuid.get(same2[0]) || [] : [];
+        const same3 = sourceGuidsByName.get(cleanName(c.name, "").toLowerCase()) || [];
+        const byName = same3.length === 1 ? sourceIdsByGuid.get(same3[0]) || [] : [];
         if (byName.length === 1) {
           docs = byName;
           tally.caseByName.push(cleanName(c.name, "Case"));
@@ -3553,7 +3553,7 @@
     const isAre = (n) => n === 1 ? "is" : "are";
     const wasWere = (n) => n === 1 ? "was" : "were";
     const itsDoc = (n) => n === 1 ? "its document" : "their documents";
-    const names = (list2) => `: ${nameList(list2)}`;
+    const names = (list3) => `: ${nameList(list3)}`;
     if (t.noText.length) missing(`${plural2(t.noText.length, "document", "documents")} whose text isn’t in the file${names(t.noText)}`);
     if (t.pdfNoText.length) missing(`${plural2(t.pdfNoText.length, "PDF", "PDFs")} with no text version${names(t.pdfNoText)}`);
     if (t.pictures.length) missing(`${plural2(t.pictures.length, "picture", "pictures")}${names(t.pictures)}`);
@@ -3899,8 +3899,8 @@
   function remapSegments(mapping, segments, opts = {}) {
     const { oldText, text, map } = mapping;
     const noteCreated = opts.noteCreated || /* @__PURE__ */ new Map();
-    const list2 = (Array.isArray(segments) ? segments : []).filter((s) => s && typeof s === "object");
-    const noted = list2.filter((s) => s.noteId);
+    const list3 = (Array.isArray(segments) ? segments : []).filter((s) => s && typeof s === "object");
+    const noted = list3.filter((s) => s.noteId);
     const K = Math.min(noted.length, MAX_BADGE_SHIFTS);
     const keep = keptPrefix(oldText);
     let keepUpper = null;
@@ -3923,7 +3923,7 @@
       counts.unplaced++;
       unplaced.push({ ...seg, legacyText: seg.text, status: "unplaced" });
     };
-    for (const seg of list2) {
+    for (const seg of list3) {
       const target = squash2(seg.text);
       const targetUpper = upper(target);
       const oS = seg.start?.offset, oE = seg.end?.offset;
@@ -5242,9 +5242,9 @@ ${serializeElement(root)}
       <button class="btn btn-primary" id="refi-report-ok">Done</button>
     </div>`;
     state2.set("ui.modal", "refi-report", { trackDirty: false });
-    const close = () => state2.set("ui.modal", null, { trackDirty: false });
-    modal.querySelector("#refi-report-close").addEventListener("click", close);
-    modal.querySelector("#refi-report-ok").addEventListener("click", close);
+    const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+    modal.querySelector("#refi-report-close").addEventListener("click", close2);
+    modal.querySelector("#refi-report-ok").addEventListener("click", close2);
     modal.querySelector("#refi-report-csv")?.addEventListener("click", () => {
       const csv = reportCsv(conversion, deletedCodeSegmentIds, state2.get?.("codebook.codes"));
       downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), "exported-coded-segments.csv");
@@ -5315,6 +5315,17 @@ ${serializeElement(root)}
     const parts = path.split("/");
     const dir = await getDir(root, parts.slice(0, -1).join("/"));
     return dir ? readText(dir, parts[parts.length - 1]) : null;
+  }
+  async function removePath(root, path) {
+    const parts = path.split("/");
+    const dir = await getDir(root, parts.slice(0, -1).join("/"));
+    if (!dir) return false;
+    try {
+      await dir.removeEntry(parts[parts.length - 1]);
+      return true;
+    } catch {
+      return false;
+    }
   }
   async function sha256(data) {
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
@@ -5694,7 +5705,7 @@ ${serializeElement(root)}
     return missing;
   }
   async function writeProjectFolder(root, { projectId, created, docs, shape, baselineName = "import.json", onProgress = () => {
-  }, skipOriginals = false }) {
+  }, skipOriginals = false, writeFormat = true }) {
     const files = [];
     const entries = [];
     let n = 0;
@@ -5715,9 +5726,10 @@ ${serializeElement(root)}
     await getDir(root, "koali/coders", { create: true });
     const baseline = { name: baselineName, size: new TextEncoder().encode(baselineText).length, sha256: await sha256(baselineText) };
     onProgress(n++, total);
-    await writePath(root, "koali/format.json", formatText({ projectId, created: created || (/* @__PURE__ */ new Date()).toISOString(), baseline, files }));
+    const text = formatText({ projectId, created: created || (/* @__PURE__ */ new Date()).toISOString(), baseline, files });
+    if (writeFormat) await writePath(root, "koali/format.json", text);
     onProgress(total, total);
-    return { format: parseFormat(formatText({ projectId, created, baseline, files })), report };
+    return { format: parseFormat(text), formatText: text, report, entries, baselineText };
   }
   function importResultToShape(result, { lead }) {
     const p = result.project || {};
@@ -5925,9 +5937,9 @@ ${serializeElement(root)}
       ${reportSections(notices)}
     </div>
     <div class="modal-footer"><button class="btn btn-primary" id="refi-done-ok">Done</button></div>`);
-    const close = () => closeModal(state2);
-    modal.querySelector("#refi-done-close").addEventListener("click", close);
-    modal.querySelector("#refi-done-ok").addEventListener("click", close);
+    const close2 = () => closeModal(state2);
+    modal.querySelector("#refi-done-close").addEventListener("click", close2);
+    modal.querySelector("#refi-done-ok").addEventListener("click", close2);
   }
   async function readCodebook(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -5981,9 +5993,9 @@ ${serializeElement(root)}
       ${changed ? '<p class="refi-report-footnote">Changed your mind? Press Ctrl+Z (⌘Z on a Mac) to undo the import.</p>' : ""}
     </div>
     <div class="modal-footer"><button class="btn btn-primary" id="refi-cb-ok">Done</button></div>`);
-    const close = () => closeModal(state2);
-    modal.querySelector("#refi-cb-close").addEventListener("click", close);
-    modal.querySelector("#refi-cb-ok").addEventListener("click", close);
+    const close2 = () => closeModal(state2);
+    modal.querySelector("#refi-cb-close").addEventListener("click", close2);
+    modal.querySelector("#refi-cb-ok").addEventListener("click", close2);
   }
 
   // app/js/sync/store.js
@@ -7564,6 +7576,17 @@ ${serializeElement(root)}
       },
       text: (sourceId) => texts.get(sourceId),
       textProblem: (sourceId) => textProblems.get(sourceId) || null,
+      /** Forget a document's text and read it again (after it was repaired). */
+      async reloadText(sourceId) {
+        texts.delete(sourceId);
+        textProblems.delete(sourceId);
+        const src = (view || project()).sources.manifest.find((s) => s.id === sourceId);
+        if (src) await loadText(src);
+        project();
+        applyToState();
+        setStatus();
+        return texts.get(sourceId);
+      },
       async loadText(sourceId) {
         const src = (view || project()).sources.manifest.find((s) => s.id === sourceId);
         if (src) await loadText(src);
@@ -7602,6 +7625,452 @@ ${serializeElement(root)}
     };
   }
 
+  // app/js/project/legacy-read.js
+  async function listLegacyFiles(root) {
+    const out = [];
+    for (const name of ["koali.json", "codebook.json", "themes.json", "settings.json"]) {
+      try {
+        await root.getFileHandle(name);
+        out.push(name);
+      } catch {
+      }
+    }
+    const sources = await getDir(root, "sources");
+    if (sources) {
+      try {
+        await sources.getFileHandle("manifest.json");
+        out.push("sources/manifest.json");
+      } catch {
+      }
+    }
+    for (const dirName of ["coding", "notes", "queries", ".koali"]) {
+      const dir = await getDir(root, dirName);
+      for (const [name, h] of await list(dir)) if (h.kind === "file") out.push(`${dirName}/${name}`);
+    }
+    return out;
+  }
+  async function readFiles(root, paths) {
+    const files = {};
+    const unreadable = [];
+    for (const path of paths) {
+      const parts = path.split("/");
+      try {
+        const dir = await getDir(root, parts.slice(0, -1).join("/"));
+        const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+        files[path] = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        unreadable.push(path);
+      }
+    }
+    return { files, unreadable };
+  }
+  var json = (files, path, fallback) => {
+    const bytes = files[path];
+    if (!bytes) return fallback;
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return fallback;
+    }
+  };
+  function parseLegacy(files) {
+    const project = json(files, "koali.json", null);
+    if (!project || typeof project !== "object") throw new Error("This folder’s koali.json can’t be read.");
+    const codebook = json(files, "codebook.json", { version: 1, codes: [] });
+    const sourcesManifest = json(files, "sources/manifest.json", { sources: [] });
+    const notesManifest = json(files, "notes/manifest.json", { notes: [] });
+    const queries = json(files, "queries/saved-queries.json", { queries: [] });
+    const themes = json(files, "themes.json", { version: 1, themes: [] });
+    const sources = Array.isArray(sourcesManifest.sources) ? sourcesManifest.sources : [];
+    const codings = {};
+    for (const s of sources) {
+      const c = json(files, `coding/${s?.id}.coding.json`, null);
+      codings[s?.id] = c && Array.isArray(c.segments) ? c : { sourceId: s?.id, version: 0, segments: [] };
+    }
+    const items = {};
+    const noteRefs3 = Array.isArray(notesManifest.notes) ? notesManifest.notes : [];
+    for (const ref of noteRefs3) {
+      const n = json(files, `notes/${ref?.id}.json`, null);
+      if (n) items[ref.id] = n;
+    }
+    return {
+      project,
+      codebook: { codes: Array.isArray(codebook.codes) ? codebook.codes : [] },
+      sources: { manifest: sources, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
+      codings,
+      notes: { manifest: noteRefs3, items },
+      themes: { themes: Array.isArray(themes.themes) ? themes.themes : [] },
+      queries: { saved: Array.isArray(queries.queries) ? queries.queries : [] }
+    };
+  }
+  function legacyStateView(data, user) {
+    const paths = {
+      project: data.project,
+      user,
+      "sources.manifest": data.sources.manifest,
+      "sources.groups": data.sources.groups,
+      codings: data.codings,
+      "codebook.codes": data.codebook.codes,
+      "notes.manifest": data.notes.manifest,
+      "notes.items": data.notes.items,
+      "themes.themes": data.themes.themes,
+      "queries.saved": data.queries.saved,
+      "project.users": Array.isArray(data.project.users) ? data.project.users : []
+    };
+    return { get: (p) => paths[p] };
+  }
+
+  // app/js/project/convert.js
+  var CLAIM_FRESH_MS = 10 * 60 * 1e3;
+  var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  var same2 = (a, b) => a && b && a.length === b.length && a.every((x2, i2) => x2 === b[i2]);
+  var ConversionStopped = class extends Error {
+    constructor(reason, message) {
+      super(message);
+      this.reason = reason;
+    }
+  };
+  async function readClaims(root, { now = Date.now() } = {}) {
+    const out = [];
+    for (const [name, h] of await list(await getDir(root, "koali/converting"))) {
+      if (h.kind !== "file" || !name.endsWith(".json")) continue;
+      try {
+        const c = JSON.parse(await (await h.getFile()).text());
+        const age = now - Date.parse(c.at);
+        out.push({ ...c, fresh: age >= 0 && age < CLAIM_FRESH_MS });
+      } catch {
+      }
+    }
+    return out.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.device).localeCompare(String(b.device)));
+  }
+  async function prepareConversion(root, { storage: storage2, user, onProgress = () => {
+  } }) {
+    const paths = await listLegacyFiles(root);
+    const { files, unreadable } = await readFiles(root, paths);
+    if (unreadable.length) {
+      throw new ConversionStopped("unreadable", `${unreadable.length === 1 ? "One of this project’s files" : `${unreadable.length} of this project’s files`} couldn’t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
+    }
+    const data = parseLegacy(files);
+    const conversion = await convertLegacyProject(legacyStateView(data, user), storage2, onProgress, { pdfAsText: true, includeDocx: false });
+    const docs = [];
+    const segments = [];
+    const missing = new Set(conversion.missingDocs.map((d) => d.title));
+    for (const src of conversion.input.sources) {
+      const text = typeof src.text === "string" ? src.text : "";
+      const render = typeof src.text === "string" ? src.render || null : null;
+      docs.push({
+        entry: {
+          id: src.id,
+          title: src.title || src.originalName || "Untitled document",
+          type: src.type || "text",
+          textFile: `${src.id}.txt`,
+          renderFile: render ? `${src.id}.render.json` : null,
+          originalFile: src.filename || null,
+          originalName: src.originalName || src.title || null,
+          imported: src.imported || null,
+          importedBy: src.importedBy || null,
+          size: src.size || 0,
+          pageCount: src.pageCount ?? null,
+          speakers: Array.isArray(src.speakers) ? src.speakers : [],
+          description: src.description || "",
+          attributes: src.attributes || {}
+        },
+        text,
+        render,
+        original: null
+      });
+      const unreadableDoc = typeof src.text !== "string";
+      for (const seg of conversion.input.codings[src.id]?.segments || []) {
+        if (unreadableDoc || seg.unplaced) segments.push({ ...seg, sourceId: src.id, unplaced: true, legacyText: seg.legacyText ?? seg.text ?? "" });
+        else segments.push({ ...seg, sourceId: src.id });
+      }
+    }
+    const me = user?.id || null;
+    const creators = new Set([...Array.isArray(data.project.creators) ? data.project.creators : [], ...segments.map((s) => s.createdBy), ...data.codebook.codes.map((c) => c?.createdBy), ...Object.values(data.notes.items).map((n) => n?.createdBy)].filter(Boolean));
+    const named = new Map((Array.isArray(data.project.users) ? data.project.users : []).filter((u) => u?.id).map((u) => [u.id, u.name || null]));
+    if (me) named.set(me, user.displayName || named.get(me) || null);
+    const users = [.../* @__PURE__ */ new Set([...creators, ...named.keys()])].map((id) => ({ id, name: named.get(id) || null }));
+    const noteIds = new Set(data.notes.manifest.map((r) => r?.id));
+    const shape = {
+      project: {
+        name: data.project.name || "Untitled Project",
+        description: data.project.description || "",
+        settings: data.project.settings || {},
+        lead: me,
+        independentCoding: false,
+        created: data.project.created || null
+      },
+      users,
+      codes: data.codebook.codes,
+      segments,
+      notes: Object.values(data.notes.items).filter((n) => noteIds.has(n?.id)),
+      themes: data.themes.themes,
+      groups: data.sources.groups,
+      queries: data.queries.saved
+    };
+    const t = conversion.totals;
+    const unplaced = segments.filter((s) => s.unplaced).length;
+    const summary = {
+      projectName: shape.project.name,
+      documents: docs.length,
+      passages: segments.length,
+      placed: segments.length - unplaced,
+      check: t.ambiguous || 0,
+      unplaced,
+      missingDocs: [...missing],
+      codes: data.codebook.codes.filter((c) => c && !c.deleted).length,
+      notes: shape.notes.length
+    };
+    return { projectId: data.project.projectId || null, created: data.project.created || null, paths, files, docs, shape, summary, conversion };
+  }
+  async function claim(root, { device, user, wait }) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: now }));
+    await wait();
+    const claims = (await readClaims(root)).filter((c) => c.fresh);
+    const first = claims[0];
+    if (first && first.device !== device) {
+      await removePath(root, `koali/converting/${device}.json`);
+      throw new ConversionStopped("claimed", `${first.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
+    }
+  }
+  async function backup(root, files, zipName) {
+    const bytes = zipSync(files, { level: 6 });
+    await writePath(root, zipName, bytes);
+    const back = await readPath(root, zipName);
+    const unzipped = unzipSync(new Uint8Array(await back.file.arrayBuffer()));
+    for (const [path, b] of Object.entries(files)) {
+      if (!same2(unzipped[path], b)) throw new ConversionStopped("backup", "Koali couldn’t check the backup of the old files, so nothing was changed. Try again.");
+    }
+  }
+  async function verify(root, prepared, written) {
+    const b = await readPath(root, `koali/baseline/${written.format.baseline.name}`);
+    const parsed = b && parseBaseline(b.text);
+    if (!parsed?.ok) throw new ConversionStopped("verify", "The updated project couldn’t be read back, so the old project was left as it was.");
+    const texts = /* @__PURE__ */ new Map();
+    for (const d of prepared.docs) {
+      const r = await readPath(root, `sources/${d.entry.textFile}`);
+      if (!r || r.text !== d.text) throw new ConversionStopped("verify", `The text of “${d.entry.title}” didn’t save correctly, so the old project was left as it was.`);
+      const entry = written.entries.find((e) => e.id === d.entry.id);
+      if (entry.textSha !== await sha256(r.text)) throw new ConversionStopped("verify", "A document’s text didn’t check out, so the old project was left as it was.");
+      texts.set(d.entry.id, r.text);
+    }
+    const store = createStore();
+    store.mergeEntities(parsed.baseline.entities, { device: "baseline" });
+    const v = createProjector().project(store, { texts, me: prepared.shape.project.lead });
+    const expected = new Map(prepared.shape.segments.filter((s) => !s.unplaced && !s.deleted).map((s) => [s.id, s.text]));
+    const got = Object.values(v.codingsAll).flatMap((c) => c.segments);
+    for (const seg of got) {
+      if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped("verify", "A coded passage didn’t land on the same words after updating, so the old project was left as it was.");
+    }
+    if (v.sources.manifest.length !== prepared.docs.length) throw new ConversionStopped("verify", "Not every document made it into the updated project, so the old project was left as it was.");
+  }
+  async function unchangedSince(root, prepared) {
+    const now = await listLegacyFiles(root);
+    if (now.length !== prepared.paths.length || now.some((p) => !prepared.files[p])) return false;
+    const { files, unreadable } = await readFiles(root, now);
+    if (unreadable.length) return false;
+    return now.every((p) => same2(files[p], prepared.files[p]));
+  }
+  async function removeLegacy(root, paths) {
+    const order = ["koali.json", ...paths.filter((p) => p !== "koali.json")];
+    for (const p of order) await removePath(root, p);
+    for (const dir of ["coding", "notes", "queries", ".koali"]) {
+      const d = await getDir(root, dir);
+      if (d && !(await list(d)).length) await removePath(root, dir);
+    }
+  }
+  async function commitConversion(root, prepared, { device, user, wait = () => sleep(5e3), onProgress = () => {
+  } }) {
+    const projectId = prepared.projectId || uuid();
+    onProgress("Checking nobody else is updating this project…");
+    await claim(root, { device, user, wait });
+    try {
+      const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+      const zipName = `legacy-backup/${stamp}.zip`;
+      onProgress("Backing up the old files…");
+      await backup(root, prepared.files, zipName);
+      onProgress("Saving the updated project…");
+      const written = await writeProjectFolder(root, {
+        projectId,
+        created: prepared.created,
+        docs: prepared.docs,
+        shape: prepared.shape,
+        baselineName: "conversion.json",
+        skipOriginals: true,
+        writeFormat: false
+      });
+      onProgress("Checking the updated project…");
+      await verify(root, prepared, written);
+      if (!await unchangedSince(root, prepared)) {
+        throw new ConversionStopped("changed", "Someone saved changes to this project while it was being updated, so it wasn’t finished. Ask everyone to close the project, then try again.");
+      }
+      await writePath(root, "koali/migrated.json", JSON.stringify({
+        from: "koali-json",
+        at: (/* @__PURE__ */ new Date()).toISOString(),
+        by: user?.id || null,
+        backup: zipName,
+        files: prepared.paths,
+        summary: prepared.summary
+      }, null, 2));
+      await writePath(root, "koali/format.json", written.formatText);
+      await removeLegacy(root, prepared.paths);
+      return { format: written.format, backup: zipName, report: written.report };
+    } finally {
+      await removePath(root, `koali/converting/${device}.json`);
+    }
+  }
+  async function tidyLeftovers(root) {
+    const migrated = await readPath(root, "koali/migrated.json").catch(() => null);
+    if (!migrated) return { late: 0 };
+    const paths = await listLegacyFiles(root);
+    if (!paths.length) return { late: 0 };
+    let info;
+    try {
+      info = JSON.parse(migrated.text);
+    } catch {
+      return { late: 0 };
+    }
+    let backupFiles = {};
+    try {
+      const zip = await readPath(root, info.backup);
+      backupFiles = unzipSync(new Uint8Array(await zip.file.arrayBuffer()));
+    } catch {
+    }
+    const { files } = await readFiles(root, paths);
+    const late = {};
+    for (const p of paths) if (files[p] && !same2(files[p], backupFiles[p])) late[p] = files[p];
+    if (Object.keys(late).length) {
+      const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+      await writePath(root, `legacy-backup/${stamp}-late.zip`, zipSync(late, { level: 6 }));
+    }
+    await removeLegacy(root, paths);
+    return { late: Object.keys(late).length };
+  }
+  async function repairText(root, source, { buildFromOriginal }) {
+    if (!source.originalFile || !source.textSha) return false;
+    const dir = await getDir(root, "sources");
+    const r = dir ? await readText(dir, source.originalFile).catch(() => null) : null;
+    if (!r) return false;
+    const text = await buildFromOriginal(r.file, source.type);
+    if (typeof text !== "string" || await sha256(text) !== source.textSha) return false;
+    await writePath(root, `sources/${source.textFile}`, text);
+    return true;
+  }
+
+  // app/js/components/convert-dialog.js
+  var plural5 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var list2 = (items) => items.length ? `<ul class="refi-report-notes">${items.map((i2) => `<li>${i2}</li>`).join("")}</ul>` : "";
+  function show(state2, html) {
+    const modal = document.getElementById("modal-content");
+    modal.innerHTML = html;
+    state2.set("ui.modal", "convert", { trackDirty: false });
+    return modal;
+  }
+  var close = (state2) => state2.set("ui.modal", null, { trackDirty: false });
+  function convertFlow(state2, root) {
+    return new Promise((resolve) => {
+      const finish = (v) => {
+        lockWhileSaving(state2, false);
+        resolve(v);
+      };
+      const user = { ...state2.get("user"), id: userFor(null, state2.get("user")) };
+      (async () => {
+        const others = (await readClaims(root)).filter((c) => c.fresh && c.device !== deviceId());
+        if (others.length) {
+          const who = others[0].name || "Someone";
+          const m = show(state2, `
+          <div class="modal-header"><h2>This project is being updated</h2></div>
+          <div class="modal-body refi-report"><p>${escapeHtml(who)} started updating this project to the new format ${escapeHtml(new Date(others[0].at).toLocaleTimeString())}. Wait for them to finish, then open it again.</p></div>
+          <div class="modal-footer"><button class="btn" id="cv-notnow">Not now</button><button class="btn btn-primary" id="cv-again">Check again</button></div>`);
+          m.querySelector("#cv-notnow").addEventListener("click", () => {
+            close(state2);
+            finish(false);
+          });
+          m.querySelector("#cv-again").addEventListener("click", () => {
+            close(state2);
+            convertFlow(state2, root).then(resolve);
+          });
+          return;
+        }
+        const m1 = show(state2, `
+        <div class="modal-header"><h2>Reading the project…</h2></div>
+        <div class="modal-body refi-report"><p id="cv-progress">Getting ready…</p></div>`);
+        lockWhileSaving(state2, true);
+        let prepared;
+        try {
+          const storage2 = new KoaliStorage(state2);
+          storage2.dirHandle = root;
+          prepared = await prepareConversion(root, { storage: storage2, user, onProgress: (s2) => {
+            const p = m1.querySelector("#cv-progress");
+            if (p) p.textContent = s2;
+          } });
+        } catch (e) {
+          close(state2);
+          finish(false);
+          alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t read this project. ${e.message || e}`);
+          return;
+        }
+        lockWhileSaving(state2, false);
+        const s = prepared.summary;
+        const points = [];
+        points.push(s.passages === s.placed ? s.passages ? `All ${plural5(s.passages, "coded passage", "coded passages")} will be in place.` : "There are no coded passages yet." : `${s.placed} of ${plural5(s.passages, "coded passage", "coded passages")} will be in place.`);
+        if (s.check) points.push(`${plural5(s.check, "passage appears", "passages appear")} more than once in ${s.check === 1 ? "its document" : "their documents"}, so Koali will use the closest match. ${s.check === 1 ? "It’s" : "They’re"} listed under <strong>Needs checking</strong> in Explorer.`);
+        if (s.unplaced) points.push(`${plural5(s.unplaced, "passage", "passages")} couldn’t be found in ${s.unplaced === 1 ? "its document" : "their documents"}. ${s.unplaced === 1 ? "It’s" : "They’re"} kept, listed under <strong>Needs checking</strong>.`);
+        for (const title of s.missingDocs) points.push(`“${escapeHtml(title)}” couldn’t be read (its file is missing from the project folder). Its passages are kept under Needs checking.`);
+        const m2 = show(state2, `
+        <div class="modal-header"><h2>Update “${escapeHtml(s.projectName)}”</h2></div>
+        <div class="modal-body refi-report">
+          <p>This project was saved by an older version of Koali. It needs updating so people can work on it together. A copy of the old files is kept in the project folder.</p>
+          ${list2(points)}
+          <p><strong>Ask anyone else who has this project open to close it first.</strong></p>
+          <p class="refi-report-footnote" id="cv-progress"></p>
+        </div>
+        <div class="modal-footer"><button class="btn" id="cv-notnow">Not now</button><button class="btn btn-primary" id="cv-go">Update project</button></div>`);
+        m2.querySelector("#cv-notnow").addEventListener("click", () => {
+          close(state2);
+          finish(false);
+        });
+        m2.querySelector("#cv-go").addEventListener("click", async () => {
+          const go = m2.querySelector("#cv-go");
+          go.disabled = true;
+          m2.querySelector("#cv-notnow").disabled = true;
+          lockWhileSaving(state2, true);
+          try {
+            const done = await commitConversion(root, prepared, {
+              device: deviceId(),
+              user,
+              onProgress: (t) => {
+                const p = m2.querySelector("#cv-progress");
+                if (p) p.textContent = t;
+              }
+            });
+            lockWhileSaving(state2, false);
+            close(state2);
+            resolve({ updated: true, summary: s, backup: done.backup });
+          } catch (e) {
+            lockWhileSaving(state2, false);
+            close(state2);
+            finish(false);
+            alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t finish updating this project, so it was left as it was. ${e.message || e}`);
+          }
+        });
+      })();
+    });
+  }
+  function showConversionReport(state2, { summary: s, backup: backup2 }) {
+    const points = [];
+    points.push(`${plural5(s.documents, "document", "documents")}, ${plural5(s.codes, "code", "codes")}, ${plural5(s.passages, "coded passage", "coded passages")} and ${plural5(s.notes, "note", "notes")}.`);
+    if (s.check || s.unplaced) points.push(`${plural5(s.check + s.unplaced, "passage needs", "passages need")} checking: see <strong>Needs checking</strong> in Explorer.`);
+    points.push(`The old files are kept in <code>${escapeHtml(backup2)}</code> inside the project folder.`);
+    const m = show(state2, `
+    <div class="modal-header"><h2>Project updated</h2><button class="modal-close" id="cv-x">&times;</button></div>
+    <div class="modal-body refi-report">${list2(points)}<p>Teammates can now open it at the same time; everyone sees each other’s changes as their cloud storage syncs.</p></div>
+    <div class="modal-footer"><button class="btn btn-primary" id="cv-ok">Done</button></div>`);
+    m.querySelector("#cv-x").addEventListener("click", () => close(state2));
+    m.querySelector("#cv-ok").addEventListener("click", () => close(state2));
+  }
+
   // app/js/components/project-home.js
   function initProjectHome(state2) {
     const btnCreate = document.getElementById("btn-create-project");
@@ -7635,13 +8104,20 @@ ${serializeElement(root)}
     async function openFolder(root) {
       const found = await detectFolder(root);
       if (found.kind === "newer") throw new Error("This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.");
-      if (found.kind === "legacy") throw new Error("This project uses Koali’s older format and needs updating before it can be opened.");
+      if (found.kind === "legacy") {
+        const done = await convertFlow(state2, root);
+        if (!done) return false;
+        const opened = await openFolder(root);
+        if (opened) showConversionReport(state2, done);
+        return opened;
+      }
       if (found.kind !== "v2") throw new Error("This folder doesn’t contain a Koali project.");
       const missing = await missingFiles(root, found.format);
       if (missing.length) {
         showStillSyncing(root, missing.length);
         return false;
       }
+      const { late } = await tidyLeftovers(root).catch(() => ({ late: 0 }));
       if (active.session) {
         await active.session.close();
         active.session = null;
@@ -7663,6 +8139,7 @@ Put your changes back?`),
       });
       state2.set("ui.view", "workspace", { trackDirty: false });
       addRecent(state2.get("project.name"));
+      if (late) state2.set("ui.status", "Changes made in an older version of Koali after this project was updated weren’t merged; they’re kept in the legacy-backup folder.", { trackDirty: false });
       return true;
     }
     function showStillSyncing(root, count) {
@@ -7675,11 +8152,11 @@ Put your changes back?`),
       </div>
       <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;
       state2.set("ui.modal", "still-syncing", { trackDirty: false });
-      const close = () => state2.set("ui.modal", null, { trackDirty: false });
-      modal.querySelector("#sync-wait-close").addEventListener("click", close);
-      modal.querySelector("#sync-wait-cancel").addEventListener("click", close);
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      modal.querySelector("#sync-wait-close").addEventListener("click", close2);
+      modal.querySelector("#sync-wait-cancel").addEventListener("click", close2);
       modal.querySelector("#sync-wait-again").addEventListener("click", async () => {
-        close();
+        close2();
         try {
           await openFolder(root);
         } catch (e) {
@@ -8244,9 +8721,9 @@ Put your changes back?`),
     return range;
   }
   function locateInRender(render, offset) {
-    const list2 = render?.kind === "transcript" ? render.cues : render?.kind === "pdf" ? render.pages : null;
-    if (!Array.isArray(list2)) return -1;
-    for (let i2 = list2.length - 1; i2 >= 0; i2--) if (list2[i2].start <= offset) return offset <= list2[i2].end ? i2 : -1;
+    const list3 = render?.kind === "transcript" ? render.cues : render?.kind === "pdf" ? render.pages : null;
+    if (!Array.isArray(list3)) return -1;
+    for (let i2 = list3.length - 1; i2 >= 0; i2--) if (list3[i2].start <= offset) return offset <= list3[i2].end ? i2 : -1;
     return -1;
   }
 
@@ -8309,16 +8786,37 @@ Put your changes back?`),
         } catch {
         }
       }
-      if (session?.textProblem(source.id) === "mismatch") {
-        state2.set("ui.status", `“${source.title}” doesn’t match its coding exactly; its highlights may be out of place.`, { trackDirty: false });
-      }
-      return { text, render };
+      return { text, render, mismatch: session?.textProblem(source.id) === "mismatch" };
     }
     function renderDocument() {
       viewer.innerHTML = "";
       const container = document.createElement("div");
       container.className = "doc-content";
       contentRoot = container;
+      if (canonical.mismatch) {
+        const warn = document.createElement("div");
+        warn.className = "warning";
+        warn.innerHTML = 'This document’s text doesn’t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+        viewer.appendChild(warn);
+        warn.querySelector("#doc-repair").addEventListener("click", async () => {
+          const session = active.session;
+          const source = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
+          const ok = source && await repairText(session.root, source, {
+            buildFromOriginal: async (file, type) => {
+              const parser = PARSERS2[type];
+              return parser ? buildCanonical(type, await parser(file)).text : null;
+            }
+          }).catch(() => false);
+          if (ok) {
+            await session.reloadText(source.id);
+            canonical = null;
+            currentSourceId = null;
+            state2.set("sources.activeSourceId", source.id, { trackDirty: false });
+          } else {
+            warn.textContent = "Koali couldn’t rebuild this document’s text from its original file. Its coded passages are unchanged; check them before relying on them.";
+          }
+        });
+      }
       renderCanonical(container, canonical.text, canonical.render);
       viewer.appendChild(container);
       setupSelectionHandler();
@@ -9042,9 +9540,9 @@ Put your changes back?`),
       }
       linkTypeEl.addEventListener("change", updateLinkTargets);
       updateLinkTargets();
-      const close = () => state2.set("ui.modal", null, { trackDirty: false });
-      document.getElementById("note-close").addEventListener("click", close);
-      document.getElementById("note-cancel").addEventListener("click", close);
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      document.getElementById("note-close").addEventListener("click", close2);
+      document.getElementById("note-cancel").addEventListener("click", close2);
       document.getElementById("note-save").addEventListener("click", () => {
         const title = document.getElementById("note-title").value.trim() || "Untitled Note";
         const type = document.getElementById("note-type").value;
@@ -9074,13 +9572,13 @@ Put your changes back?`),
         } else {
           ops().createNote({ title, type, content, linkedTo, tags, linkedNotes });
         }
-        close();
+        close2();
       });
       if (existing) {
         document.getElementById("note-delete").addEventListener("click", () => {
           if (!confirm("Delete this note? You can undo this with Ctrl+Z.")) return;
           ops().deleteNote(noteId);
-          close();
+          close2();
         });
       }
     }
@@ -10228,11 +10726,11 @@ Put your changes back?`),
           selectedColor = swatch.dataset.color;
         });
       });
-      const close = () => {
+      const close2 = () => {
         state2.set("ui.modal", null, { trackDirty: false });
       };
-      document.getElementById("settings-close").addEventListener("click", close);
-      document.getElementById("settings-cancel").addEventListener("click", close);
+      document.getElementById("settings-close").addEventListener("click", close2);
+      document.getElementById("settings-cancel").addEventListener("click", close2);
       document.getElementById("settings-save").addEventListener("click", () => {
         const name = document.getElementById("settings-name").value.trim();
         const newUser = { ...user, displayName: name, color: selectedColor };
@@ -10245,7 +10743,7 @@ Put your changes back?`),
         if (projName && projName !== project.name) changes.name = projName;
         if (projDesc !== (project.description || "")) changes.description = projDesc;
         if (Object.keys(changes).length) ops().setProjectInfo(changes);
-        close();
+        close2();
       });
       document.getElementById("settings-save-all").addEventListener("click", () => {
         active.session?.flush();
@@ -10326,10 +10824,17 @@ Put your changes back?`),
     const selectedCodeIds = /* @__PURE__ */ new Set();
     let sortBy = "source";
     let mode = "browse";
+    const reviewCount = () => {
+      const r = state2.get("review") || {};
+      return (r.unplaced || []).length + (r.toCheck || []).length;
+    };
     function renderToolbar() {
+      const n = reviewCount();
+      if (mode === "check" && !n) mode = "browse";
       toolbarEl.innerHTML = `
       <button class="mode-btn ${mode === "browse" ? "active" : ""}" data-mode="browse">Browse</button>
       <button class="mode-btn ${mode === "group" ? "active" : ""}" data-mode="group">Group into Themes</button>
+      ${n ? `<button class="mode-btn ${mode === "check" ? "active" : ""}" data-mode="check">Needs checking (${n})</button>` : ""}
       <div class="explorer-sep"></div>
       <label style="font-size:12px;color:var(--text-muted);">Sort:</label>
       <select class="explorer-sort-select">
@@ -10522,9 +11027,41 @@ Put your changes back?`),
     function renderContent() {
       if (mode === "group") {
         renderGroup();
+      } else if (mode === "check") {
+        renderReview();
       } else {
         renderBrowse();
       }
+    }
+    function renderReview() {
+      const review = state2.get("review") || { unplaced: [], toCheck: [] };
+      const sources = new Map((state2.get("sources.manifest") || []).map((s) => [s.id, s]));
+      const codes = new Map((state2.get("codebook.codes") || []).map((c) => [c.id, c]));
+      const item = ({ sourceId, segment }, kind) => `
+      <div class="explorer-segment">
+        <div class="explorer-segment-header">
+          <span class="code-color" style="background:${safeColor(codes.get(segment.codeId)?.color, "#999")}"></span>
+          <strong>${escapeHtml(codes.get(segment.codeId)?.name || "")}</strong>
+          <span style="color:var(--text-muted);font-size:12px;"> · ${escapeHtml(sources.get(sourceId)?.title || "")}</span>
+        </div>
+        <div class="explorer-segment-text">“${escapeHtml((segment.legacyText ?? segment.text ?? "").slice(0, 300))}”</div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          ${kind === "toCheck" ? `<button class="btn btn-small review-open" data-source-id="${escapeHtml(sourceId)}">Show in document</button>` : ""}
+          <button class="btn btn-small review-checked" data-segment-id="${escapeHtml(segment.id)}">Mark as checked</button>
+        </div>
+      </div>`;
+      contentEl.innerHTML = `
+      ${review.toCheck.length ? `<h4 style="margin:4px 0 8px;">Check the right passage is coded (${review.toCheck.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">These passages appear more than once in their document, so Koali used the closest match when the project was updated.</p>
+        ${review.toCheck.map((r) => item(r, "toCheck")).join("")}` : ""}
+      ${review.unplaced.length ? `<h4 style="margin:16px 0 8px;">Couldn’t be placed (${review.unplaced.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">Koali couldn’t find these passages in their document when the project was updated. They’re kept here with their text; code the passage again if you still need it.</p>
+        ${review.unplaced.map((r) => item(r, "unplaced")).join("")}` : ""}`;
+      contentEl.querySelectorAll(".review-checked").forEach((b) => b.addEventListener("click", () => ops().markChecked(b.dataset.segmentId)));
+      contentEl.querySelectorAll(".review-open").forEach((b) => b.addEventListener("click", () => {
+        document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
+        state2.set("sources.activeSourceId", b.dataset.sourceId, { trackDirty: false });
+      }));
     }
     filterEl.addEventListener("input", renderCodeList);
     state2.subscribe("codebook.codes", () => {
@@ -10537,6 +11074,10 @@ Put your changes back?`),
     });
     state2.subscribe("themes.themes", () => {
       if (mode === "group") renderContent();
+    });
+    state2.subscribe("review", () => {
+      renderToolbar();
+      if (mode === "check") renderContent();
     });
     renderToolbar();
     renderCodeList();

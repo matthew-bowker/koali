@@ -257,6 +257,15 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     get readOnly() { return engine.readOnly; },
     text: (sourceId) => texts.get(sourceId),
     textProblem: (sourceId) => textProblems.get(sourceId) || null,
+    /** Forget a document's text and read it again (after it was repaired). */
+    async reloadText(sourceId) {
+      texts.delete(sourceId);
+      textProblems.delete(sourceId);
+      const src = (view || project()).sources.manifest.find(s => s.id === sourceId);
+      if (src) await loadText(src);
+      project(); applyToState(); setStatus();
+      return texts.get(sourceId);
+    },
     async loadText(sourceId) {
       const src = (view || project()).sources.manifest.find(s => s.id === sourceId);
       if (src) await loadText(src);

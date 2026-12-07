@@ -71,7 +71,7 @@ export async function missingFiles(root, format) {
  * `docs`: [{ entry, text, render, original:{file, bytes}|null }]
  * `shape`: the rest, as shapeToBaseline takes it (sources come from `docs`).
  */
-export async function writeProjectFolder(root, { projectId, created, docs, shape, baselineName = 'import.json', onProgress = () => {}, skipOriginals = false }) {
+export async function writeProjectFolder(root, { projectId, created, docs, shape, baselineName = 'import.json', onProgress = () => {}, skipOriginals = false, writeFormat = true }) {
   const files = [];
   const entries = [];
   let n = 0;
@@ -92,9 +92,11 @@ export async function writeProjectFolder(root, { projectId, created, docs, shape
   await getDir(root, 'koali/coders', { create: true });
   const baseline = { name: baselineName, size: new TextEncoder().encode(baselineText).length, sha256: await sha256(baselineText) };
   onProgress(n++, total);
-  await writePath(root, 'koali/format.json', formatText({ projectId, created: created || new Date().toISOString(), baseline, files }));
+  const text = formatText({ projectId, created: created || new Date().toISOString(), baseline, files });
+  // The commit point: written last (or left to the caller, who has more checks to make first).
+  if (writeFormat) await writePath(root, 'koali/format.json', text);
   onProgress(total, total);
-  return { format: parseFormat(formatText({ projectId, created, baseline, files })), report };
+  return { format: parseFormat(text), formatText: text, report, entries, baselineText };
 }
 
 /** A REFI import result (refiToKoali) as the shape a baseline is made from. */

@@ -82,10 +82,10 @@
     const manifestLike = await sub('four', 'manifest.json', '{"timeline":[{"speaker_name":"A","text":"hello","start_time":0,"end_time":1000}]}');
 
     const frame = document.getElementById('app');
-    frame.name = 'koali-test:' + JSON.stringify({ device: 'safety-device', ns: 'safety:' });
+    const testName = 'koali-test:' + JSON.stringify({ device: 'safety-device', ns: 'safety:' });
     const html = await (await fetch('../../app/index.html')).text();
     const loaded = new Promise(r => frame.addEventListener('load', r, { once: true }));
-    frame.srcdoc = html.replace(/<head[^>]*>/i, (m) => m + '<base href="../../app/">');
+    frame.srcdoc = html.replace(/<head[^>]*>/i, (m) => m + '<base href="../../app/">' + `<script>window.name = ${JSON.stringify(testName)};<\/script>`);
     await loaded;
     const w = frame.contentWindow;
     await waitFor(() => w.__koali);

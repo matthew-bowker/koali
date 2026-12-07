@@ -2,6 +2,8 @@ import { safeColor, htmlToPlainText, escapeHtml, escapeAttr } from '../utils/htm
 import { renderCanonical, canonicalOffset, canonicalRange, locateInRender } from './canonical-view.js';
 import { active, ops } from '../project/active.js';
 import { getDir, readText } from '../sync/fs.js';
+import { repairText } from '../project/convert.js';
+import { PARSERS, buildCanonical } from '../project/add-documents.js';
 
 /**
  * The document viewer. Every document is shown from its canonical text
@@ -72,10 +74,7 @@ export function initDocumentViewer(state) {
         if (r) render = JSON.parse(r.text);
       } catch { /* shown as plain text */ }
     }
-    if (session?.textProblem(source.id) === 'mismatch') {
-      state.set('ui.status', `“${source.title}” doesn’t match its coding exactly; its highlights may be out of place.`, { trackDirty: false });
-    }
-    return { text, render };
+    return { text, render, mismatch: session?.textProblem(source.id) === 'mismatch' };
   }
 
   function renderDocument() {
@@ -83,6 +82,27 @@ export function initDocumentViewer(state) {
     const container = document.createElement('div');
     container.className = 'doc-content';
     contentRoot = container;
+    if (canonical.mismatch) {
+      // Only possible if two people updated an old project at the same moment.
+      const warn = document.createElement('div');
+      warn.className = 'warning';
+      warn.innerHTML = 'This document\u2019s text doesn\u2019t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+      viewer.appendChild(warn);
+      warn.querySelector('#doc-repair').addEventListener('click', async () => {
+        const session = active.session;
+        const source = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
+        const ok = source && await repairText(session.root, source, {
+          buildFromOriginal: async (file, type) => { const parser = PARSERS[type]; return parser ? buildCanonical(type, await parser(file)).text : null; },
+        }).catch(() => false);
+        if (ok) {
+          await session.reloadText(source.id);
+          canonical = null; currentSourceId = null;
+          state.set('sources.activeSourceId', source.id, { trackDirty: false });
+        } else {
+          warn.textContent = 'Koali couldn\u2019t rebuild this document\u2019s text from its original file. Its coded passages are unchanged; check them before relying on them.';
+        }
+      });
+    }
     renderCanonical(container, canonical.text, canonical.render);
     viewer.appendChild(container);
     setupSelectionHandler();

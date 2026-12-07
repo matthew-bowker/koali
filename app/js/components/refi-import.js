@@ -134,7 +134,7 @@ export async function projectFolderIn(parent, projectName) {
 }
 
 /** While an import is saving, its dialog stays open and the home page buttons are off. */
-function lockWhileSaving(state, locked) {
+export function lockWhileSaving(state, locked) {
   state.set('ui.modalLocked', locked, { trackDirty: false });
   for (const id of ['btn-create-project', 'btn-open-project', 'btn-import-project']) {
     const b = document.getElementById(id);

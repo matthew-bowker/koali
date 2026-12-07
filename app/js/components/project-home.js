@@ -4,6 +4,8 @@ import { importProjectFlow, projectFolderIn } from './refi-import.js';
 import { detectFolder, createProjectFolder, missingFiles } from '../project/folder.js';
 import { openSession } from '../sync/session.js';
 import { active } from '../project/active.js';
+import { convertFlow, showConversionReport } from './convert-dialog.js';
+import { tidyLeftovers } from '../project/convert.js';
 
 export function initProjectHome(state) {
   const btnCreate = document.getElementById('btn-create-project');
@@ -49,10 +51,18 @@ export function initProjectHome(state) {
   async function openFolder(root) {
     const found = await detectFolder(root);
     if (found.kind === 'newer') throw new Error('This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.');
-    if (found.kind === 'legacy') throw new Error('This project uses Koali’s older format and needs updating before it can be opened.');
+    if (found.kind === 'legacy') {
+      const done = await convertFlow(state, root);
+      if (!done) return false;
+      const opened = await openFolder(root);
+      if (opened) showConversionReport(state, done);
+      return opened;
+    }
     if (found.kind !== 'v2') throw new Error('This folder doesn’t contain a Koali project.');
     const missing = await missingFiles(root, found.format);
     if (missing.length) { showStillSyncing(root, missing.length); return false; }
+    // Old-format files left behind (an interrupted update, or an old Koali tab still saving).
+    const { late } = await tidyLeftovers(root).catch(() => ({ late: 0 }));
     if (active.session) { await active.session.close(); active.session = null; }
     state.resetProject();
     state.set('sources.activeSourceId', null, { trackDirty: false });
@@ -66,6 +76,7 @@ export function initProjectHome(state) {
     });
     state.set('ui.view', 'workspace', { trackDirty: false });
     addRecent(state.get('project.name'));
+    if (late) state.set('ui.status', 'Changes made in an older version of Koali after this project was updated weren\u2019t merged; they\u2019re kept in the legacy-backup folder.', { trackDirty: false });
     return true;
   }
 
