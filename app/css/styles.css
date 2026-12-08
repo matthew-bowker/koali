@@ -1214,6 +1214,8 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-chip-count { flex: none; font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .tm-node:hover > .tm-chip { translate: 0 -2px; box-shadow: 0 2px 4px rgba(30, 43, 31, 0.08), 0 10px 22px -6px rgba(30, 43, 31, 0.24); }
 .tm-held > .tm-chip { cursor: grabbing; scale: 1.07; box-shadow: 0 6px 10px rgba(30, 43, 31, 0.1), 0 22px 40px -10px rgba(30, 43, 31, 0.35); }
+/* A long touch: the menu opens when the finger lifts. */
+.tm-menu-armed > .tm-chip, .tm-menu-armed > .tm-bubble { box-shadow: 0 0 0 3px #fff, 0 0 0 6px color-mix(in srgb, var(--primary) 55%, transparent); transition: box-shadow var(--dur-fast); }
 .tm-merge > .tm-chip { box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(139, 92, 246, 0.35); }
 .tm-merge-ready > .tm-chip { box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(139, 92, 246, 0.8); animation: tm-jelly 0.5s var(--ease-out); }
 @keyframes tm-jelly { 30% { scale: 1.12 0.9; } 55% { scale: 0.95 1.06; } 80% { scale: 1.03 0.98; } }

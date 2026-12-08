@@ -17,7 +17,9 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
   let model = null;
   let release = null;
   let arriving = false; // show() of another item while focus is in here: focus goes to the panel
+  let lastPress = null; // { cls, t }: the kind of button just pressed here (Enter on each × in turn)
   root.tabIndex = -1;
+  root.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) lastPress = { cls: b.classList[0] || '', t: performance.now() }; }, true);
 
   // A control is known again after a redraw by its kind and data (a passage by its ids, a swatch by its colour…).
   const FOCUSABLE = 'button, input, textarea, select';
@@ -131,7 +133,11 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
       // The same control if it's still here; else a button in its place; else the panel itself (after following
       // a link, or when the panel had focus). Never a text field: focusing one holds teammates' changes back.
       const same = focusSig && all.find(el => sigOf(el) === focusSig);
-      const near = focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find(el => el.tagName === 'BUTTON');
+      // The control went because you pressed it (an × taking a code out): the next one of its kind. If it went
+      // for any other reason (a teammate's change), the panel: a neighbour might do something you didn't mean.
+      const kind = focusSig ? focusSig.split('|')[1] : null;
+      const own = kind && lastPress && lastPress.cls === kind && performance.now() - lastPress.t < 3000;
+      const near = own && focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find(el => el.tagName === 'BUTTON' && el.classList[0] === kind);
       const back = moving || ae === root ? root : same || near || root;
       back.focus({ preventScroll: true });
     }
@@ -151,7 +157,7 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     const sel = root.querySelector('.tm-insp-parent');
     if (sel) {
       let viaKeys = false;
-      const commit = () => { viaKeys = false; const v = sel.value || null; if (v !== (model.themeById.get(id)?.parentId || null)) actions.setParent(id, v); };
+      const commit = () => { viaKeys = false; const v = sel.value || null; if (v !== (model.themeById.get(id)?.parentId || null) && actions.setParent(id, v) === false) render(); }; // refused: show the real parent again
       sel.addEventListener('keydown', (e) => { if (e.key.startsWith('Arrow')) viaKeys = true; if (e.key === 'Enter') { e.preventDefault(); commit(); } });
       sel.addEventListener('change', () => { if (!viaKeys) commit(); });
       sel.addEventListener('blur', () => { if (viaKeys) commit(); });

@@ -7967,6 +7967,7 @@ ${serializeElement(root)}
   // app/js/sync/ops.js
   var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
   function createOps(engine, { view, onRecord = () => {
+  }, onSettle = () => {
   } }) {
     const me = () => engine.user;
     const write = (changes, label, meta = {}) => {
@@ -8042,18 +8043,28 @@ ${serializeElement(root)}
       if (engine.store.value(key, "parentOff") === r.h) return null;
       return { to: r.v, h: r.h || "" };
     }
-    function setParentChanges(id, parentId) {
-      const out = [f("theme", id, "parentId", parentId)];
-      if (engine.store.value(keyOf("theme", id), "parentOff") != null) out.push(f("theme", id, "parentOff", null));
-      return out;
+    function setParentChanges(id, parentId, pre) {
+      const key = keyOf("theme", id);
+      const off = engine.store.value(key, "parentOff");
+      if (off != null) {
+        if (off === engine.store.field(key, "parentId")?.h) pre.push(f("theme", id, "parentId", null));
+        pre.push(f("theme", id, "parentOff", null));
+      }
+      return [f("theme", id, "parentId", parentId)];
     }
+    const writePre = (pre) => {
+      if (pre.length) engine.write(pre, { label: "Keep subthemes as they are shown", noUndo: true });
+    };
     function storedPlace(kind, id) {
       const key = keyOf(kind, id);
       const pr = engine.store.field(key, "pos"), a = engine.store.value(key, "apos");
       const ok = (p) => p && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
-      let chosen = ok(pr?.v) ? pr.v : null;
-      if (chosen && ok(a) && a.over === pr.h && (a.f || "") === (chosen.f || "")) chosen = a;
-      return { chosen, auto: ok(a) ? a : null, nudged: chosen === a };
+      let chosen = ok(pr?.v) ? pr.v : null, nudged = false;
+      if (chosen && ok(a) && a.over === pr.h && (a.f || "") === (chosen.f || "")) {
+        chosen = a;
+        nudged = true;
+      }
+      return { chosen, auto: ok(a) ? a : null, nudged, over: nudged ? pr.h : null };
     }
     const nextOrder = () => liveCodes().reduce((m, c) => typeof c.order === "number" && c.order > m ? c.order : m, 0) + 1;
     const ops2 = {
@@ -8171,14 +8182,14 @@ ${serializeElement(root)}
       updateTheme(id, changes) {
         const cur = view().themes.themes.find((t) => t.id === id);
         if (!cur) return null;
-        const out = [];
+        const out = [], pre = [];
         for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("theme", id, k, changes[k]));
         if ("parentId" in changes && (changes.parentId || null) !== (cur.parentId || null)) {
           const themes = view().themes.themes;
           const p = changes.parentId || null;
           let ok = !p || themes.some((t) => t.id === p);
           for (let x3 = p, n = 0; ok && x3 && n < 1e3; x3 = themes.find((t) => t.id === x3)?.parentId, n++) if (x3 === id) ok = false;
-          if (ok) out.push(...setParentChanges(id, p));
+          if (ok) out.push(...setParentChanges(id, p, pre));
         }
         if ("codeIds" in changes) {
           const next = new Set(changes.codeIds.filter((c) => codeById(c)));
@@ -8190,6 +8201,7 @@ ${serializeElement(root)}
             if (!r || !next.has(r)) out.push(f("theme", id, `m.${c}`, false));
           }
         }
+        if (out.length) writePre(pre);
         return write(out, "Edit theme");
       },
       addCodesToTheme(id, codeIds) {
@@ -8272,7 +8284,7 @@ ${serializeElement(root)}
       editMap({ moves = [], ties = [], unties = [], parents = [], creates = [], deletes = [], label = "Arrange the map", noUndo = false } = {}) {
         const v = view();
         const dropped = [];
-        const changes = [];
+        const changes = [], pre = [];
         const themeList = v.themes.themes;
         const deleting = new Set(deletes.filter((id) => themeList.some((t) => t.id === id)));
         const created = /* @__PURE__ */ new Set();
@@ -8309,7 +8321,7 @@ ${serializeElement(root)}
             continue;
           }
           parentOf.set(pc.themeId, p);
-          changes.push(...created.has(pc.themeId) ? [f("theme", pc.themeId, "parentId", p)] : setParentChanges(pc.themeId, p));
+          changes.push(...created.has(pc.themeId) ? [f("theme", pc.themeId, "parentId", p)] : setParentChanges(pc.themeId, p, pre));
         }
         for (const t of ties) {
           if (!liveTheme(t.themeId) || !codeById(t.codeId)) {
@@ -8348,13 +8360,19 @@ ${serializeElement(root)}
         }
         for (const id of deleting) changes.push(f("theme", id, "deleted", true));
         if (!changes.length) return { rec: null, dropped };
-        const settled = [];
+        const settled = [], overOf = /* @__PURE__ */ new Map();
         for (const c of changes) {
           if (c.field !== "pos" || !(c.key.startsWith("code:") || c.key.startsWith("theme:"))) continue;
-          const { chosen, nudged } = storedPlace(c.key.startsWith("code:") ? "code" : "theme", c.key.slice(c.key.indexOf(":") + 1));
-          if (nudged) settled.push({ key: c.key, field: "pos", value: chosen.f ? { x: chosen.x, y: chosen.y, f: chosen.f } : { x: chosen.x, y: chosen.y } });
+          const { chosen, nudged, over } = storedPlace(c.key.startsWith("code:") ? "code" : "theme", c.key.slice(c.key.indexOf(":") + 1));
+          if (!nudged) continue;
+          settled.push({ key: c.key, field: "pos", value: chosen.f ? { x: chosen.x, y: chosen.y, f: chosen.f } : { x: chosen.x, y: chosen.y } });
+          overOf.set(c.key, over);
         }
-        if (settled.length) engine.write(settled, { label: "Keep nudged places", noUndo: true });
+        writePre(pre);
+        if (settled.length) {
+          const srec = engine.write(settled, { label: "Keep nudged places", noUndo: true });
+          if (srec) onSettle(srec, overOf);
+        }
         const rec = write(changes, label, { noUndo });
         return rec ? { rec, dropped } : null;
       },
@@ -8583,6 +8601,20 @@ ${serializeElement(root)}
       clear() {
         undoStack.length = 0;
         redoStack.length = 0;
+      },
+      /**
+       * Housekeeping that belongs to an earlier step (e.g. a nudged chip's place,
+       * saved when it's later moved on purpose): each change joins the latest
+       * undoable step with a change `belongs` to, so undoing that step undoes it too.
+       */
+      adopt(changes, belongs) {
+        for (const c of changes) {
+          for (let i2 = undoStack.length - 1; i2 >= 0; i2--) {
+            if (!undoStack[i2].changes.some((x3) => belongs(x3, c))) continue;
+            undoStack[i2].changes.push({ ...c });
+            break;
+          }
+        }
       }
     };
   }
@@ -8740,9 +8772,14 @@ ${serializeElement(root)}
       return false;
     };
     const history = createHistory(engine, { usedByOthers, beforeWrite: (changes) => ops2.guardLoops(changes) });
-    const ops2 = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => {
-      if (!meta.history && !meta.noUndo) history.push(rec);
-    } });
+    const ops2 = createOps(engine, {
+      view: () => view || project(),
+      onRecord: (rec, meta) => {
+        if (!meta.history && !meta.noUndo) history.push(rec);
+      },
+      // A nudged chip's place, saved when it's moved on purpose, belongs to the step that nudged it.
+      onSettle: (rec, overOf) => history.adopt(rec.changes, (x3, c) => x3.key === c.key && x3.field === "apos" && x3.after?.over === overOf.get(c.key))
+    });
     let last = {};
     function applyToState() {
       const v = view || project();
@@ -13003,6 +13040,133 @@ Put your changes back?`),
     renderCodeList();
   }
 
+  // app/js/themagic/menus.js
+  var menuKeys = null;
+  function dropMenuKeys() {
+    if (menuKeys) document.removeEventListener("keydown", menuKeys, true);
+    menuKeys = null;
+  }
+  function openMenu(items, x3, y, { returnFocus = document.activeElement } = {}) {
+    const menu = document.getElementById("context-menu");
+    if (!menu) return;
+    dropMenuKeys();
+    menu.innerHTML = items.map((it, i2) => it.sep ? '<div class="context-menu-sep"></div>' : `<div class="context-menu-item${it.danger ? " danger" : ""}" data-i="${i2}" role="menuitem" tabindex="-1">${escapeHtml(it.label)}</div>`).join("");
+    menu.setAttribute("role", "menu");
+    menu.style.left = `${Math.min(x3, window.innerWidth - 220)}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 30 * items.length - 16))}px`;
+    menu.classList.remove("hidden");
+    const close2 = (restore) => {
+      menu.classList.add("hidden");
+      dropMenuKeys();
+      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    };
+    menu.querySelectorAll(".context-menu-item").forEach((el2) => el2.addEventListener("click", (e) => {
+      e.stopPropagation();
+      close2(true);
+      items[Number(el2.dataset.i)]?.run?.();
+    }, { once: true }));
+    menu.querySelector(".context-menu-item")?.focus();
+    menuKeys = (e) => {
+      if (menu.classList.contains("hidden")) {
+        dropMenuKeys();
+        return;
+      }
+      const all = [...menu.querySelectorAll(".context-menu-item")];
+      const i2 = all.indexOf(document.activeElement);
+      if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        close2(true);
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        all[(i2 + 1) % all.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        all[(i2 - 1 + all.length) % all.length]?.focus();
+      } else if (e.key === "Enter" && i2 >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        all[i2].click();
+      }
+    };
+    document.addEventListener("keydown", menuKeys, true);
+  }
+  var openPicker = null;
+  function pickTheme({ title, themes, x: x3, y, hold, allowNone = null, returnFocus = document.activeElement, noun = "theme", nouns = "themes" }) {
+    return new Promise((resolve) => {
+      openPicker?.(null);
+      const release = hold?.();
+      const el2 = document.createElement("div");
+      el2.className = "tm-picker tm-ui";
+      el2.setAttribute("role", "dialog");
+      el2.setAttribute("aria-label", title);
+      el2.innerHTML = `<div class="tm-picker-title">${escapeHtml(title)}</div>
+      <input type="search" class="search-input tm-picker-search" placeholder="Find a ${escapeAttr(noun)}…" aria-label="Find a ${escapeAttr(noun)}" />
+      <div class="tm-picker-list" role="listbox"></div>`;
+      document.body.appendChild(el2);
+      const list3 = el2.querySelector(".tm-picker-list");
+      const search = el2.querySelector(".tm-picker-search");
+      const render = () => {
+        const q3 = search.value.trim().toLowerCase();
+        const rows = themes.filter((t) => !q3 || t.path.toLowerCase().includes(q3));
+        list3.innerHTML = (allowNone && !q3 ? `<button type="button" class="tm-picker-row" data-id="" role="option">${escapeHtml(allowNone)}</button>` : "") + (rows.length ? rows.map((t) => `<button type="button" class="tm-picker-row" data-id="${escapeAttr(t.id)}" role="option" style="--d:${q3 ? 0 : t.depth}"><span class="tm-chip-dot" style="background:${safeColor(t.color, "#8B5CF6")}"></span>${escapeHtml(q3 ? t.path : t.name)}</button>`).join("") : `<div class="tm-dock-empty">No ${escapeHtml(nouns)} to choose.</div>`);
+      };
+      render();
+      const r = el2.getBoundingClientRect();
+      el2.style.left = `${Math.max(8, Math.min(x3, window.innerWidth - r.width - 8))}px`;
+      el2.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+      search.focus();
+      let finished = false;
+      const finish = (v) => {
+        if (finished) return;
+        finished = true;
+        if (openPicker === finish) openPicker = null;
+        el2.remove();
+        document.removeEventListener("pointerdown", outside, true);
+        release?.();
+        if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+        resolve(v);
+      };
+      openPicker = finish;
+      el2.addEventListener("focusout", (e) => {
+        if (!el2.contains(e.relatedTarget)) setTimeout(() => {
+          if (!el2.contains(document.activeElement) && document.hasFocus()) finish(null);
+        }, 0);
+      });
+      el2.addEventListener("mousedown", (e) => {
+        if (!e.target.closest("button, input")) e.preventDefault();
+      });
+      const outside = (e) => {
+        if (!el2.contains(e.target)) finish(null);
+      };
+      setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+      search.addEventListener("input", render);
+      el2.addEventListener("click", (e) => {
+        const b = e.target.closest(".tm-picker-row");
+        if (b) finish(b.dataset.id || "");
+      });
+      el2.addEventListener("keydown", (e) => {
+        const rows = [...list3.querySelectorAll(".tm-picker-row")];
+        const i2 = rows.indexOf(document.activeElement);
+        if (e.key === "Escape" || e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          rows[Math.min(rows.length - 1, i2 + 1)]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (i2 <= 0) search.focus();
+          else rows[i2 - 1]?.focus();
+        } else if (e.key === "Enter" && document.activeElement === search) {
+          e.preventDefault();
+          (search.value.trim() ? rows.find((r2) => r2.dataset.id) : rows[0])?.click();
+        }
+      });
+    });
+  }
+
   // app/js/utils/navigate.js
   function openPassage(state2, { sourceId, codeId = null, segmentId = null }) {
     document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
@@ -13128,7 +13292,7 @@ Put your changes back?`),
         });
       });
       container.querySelectorAll(".theme-add-code-btn").forEach((btn) => {
-        btn.addEventListener("click", () => showAddCodeDialog(btn.dataset.themeId));
+        btn.addEventListener("click", () => showAddCodeDialog(btn.dataset.themeId, btn));
       });
       container.querySelectorAll(".theme-code-remove").forEach((btn) => {
         btn.addEventListener("click", (e) => {
@@ -13250,23 +13414,35 @@ Put your changes back?`),
         state2.set("ui.modal", null, { trackDirty: false });
       });
     }
-    function showAddCodeDialog(themeId) {
-      const themes = state2.get("themes.themes") || [];
-      const theme = themes.find((t) => t.id === themeId);
+    async function showAddCodeDialog(themeId, anchor) {
+      const theme = (state2.get("themes.themes") || []).find((t) => t.id === themeId);
       if (!theme) return;
-      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted && !theme.codeIds.includes(c.id));
-      if (codes.length === 0) {
+      const choices = [];
+      const walk = (nodes, depth, path) => {
+        for (const n of nodes) {
+          const p = path ? `${path} › ${n.name}` : n.name;
+          if (!theme.codeIds.includes(n.id)) choices.push({ id: n.id, name: n.name, path: p, color: n.color, depth });
+          walk(n.childNodes, depth + 1, p);
+        }
+      };
+      walk(codesToTree(state2.get("codebook.codes") || []), 0, "");
+      if (!choices.length) {
         alert("All codes are already in this theme.");
         return;
       }
-      const name = prompt("Add code to theme. Enter code name:\n" + codes.map((c) => `  - ${c.name}`).join("\n"));
-      if (!name) return;
-      const code = codes.find((c) => c.name.toLowerCase() === name.toLowerCase());
-      if (!code) {
-        alert("Code not found.");
-        return;
-      }
-      ops().addCodesToTheme(themeId, [code.id]);
+      const r = anchor?.getBoundingClientRect();
+      const id = await pickTheme({
+        title: `Add a code to “${theme.name}”`,
+        themes: choices,
+        noun: "code",
+        nouns: "codes",
+        x: r ? r.left : 200,
+        y: r ? r.bottom + 4 : 120,
+        hold: () => active.session?.hold?.() || (() => {
+        }),
+        returnFocus: anchor
+      });
+      if (id) ops().addCodesToTheme(themeId, [id]);
     }
     function showThemeContextMenu(e, themeId) {
       const menu = document.getElementById("context-menu");
@@ -13822,6 +13998,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
 
   // app/js/themagic/gestures.js
   var THRESHOLD = 4;
+  var TOUCH_SLOP = 12;
   function attachGestures(stage, h) {
     let press = null;
     const local = (e) => {
@@ -13848,7 +14025,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (!press || press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId) return;
       const p = local(e);
       if (!press.started) {
-        if (Math.hypot(p.x - press.sx, p.y - press.sy) < THRESHOLD) return;
+        if (Math.hypot(p.x - press.sx, p.y - press.sy) < (press.menu ? TOUCH_SLOP : THRESHOLD)) return;
+        if (press.menu) {
+          h.armed?.(press.hit, false);
+          press.menu = null;
+        }
         press.started = true;
         const wantsDrag = press.hit.kind === "chip" || press.hit.kind === "bubble";
         press.mode = wantsDrag && h.dragStart(press.hit, { x: press.sx, y: press.sy }, e) ? "drag" : "pan";
@@ -13864,6 +14045,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       press.last = p;
     }
     function finish() {
+      if (press?.menu) h.armed?.(press.hit, false);
       document.removeEventListener("pointermove", onMove, true);
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onCancel, true);
@@ -13915,6 +14097,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (press?.started) return;
       if (press && press.pointerType === "touch") {
         press.menu = { clientX: e.clientX, clientY: e.clientY };
+        h.armed?.(press.hit, true);
         return;
       }
       if (press) finish();
@@ -14093,6 +14276,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     let model = null;
     let lastClicked = null;
     let current = null;
+    let touchPress = null;
     const closed = /* @__PURE__ */ new Set();
     function render() {
       if (!model) return;
@@ -14177,6 +14361,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const r = e.target.closest(".tm-dock-row");
       if (!r) return;
       e.preventDefault();
+      if (touchPress) {
+        touchPress.menu = { clientX: e.clientX, clientY: e.clientY };
+        return;
+      }
       onContext?.(r.dataset.codeId, e);
     });
     body.addEventListener("pointerdown", (e) => {
@@ -14184,6 +14372,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (!r || e.button !== void 0 && e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey) return;
       const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
       const touch = e.pointerType === "touch";
+      const mine = { menu: null };
+      if (touch) touchPress = mine;
       let armed = !touch;
       const timer = touch ? setTimeout(() => {
         armed = true;
@@ -14200,23 +14390,31 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           if (d > 8) cleanup();
           return;
         }
-        if (d < 4) return;
+        if (d < (mine.menu ? 12 : 4)) return;
+        mine.menu = null;
         cleanup();
         const id = r.dataset.codeId;
         const ids2 = selected.has(id) ? [...selected] : [id];
         onDragStart(ids2, ev);
       };
+      const up = (ev) => {
+        if (pid != null && ev?.pointerId != null && ev.pointerId !== pid) return;
+        const menu = mine.menu;
+        cleanup();
+        if (menu) onContext?.(r.dataset.codeId, menu);
+      };
       const cleanup = () => {
+        if (touchPress === mine) touchPress = null;
         clearTimeout(timer);
         r.classList.remove("tm-dock-armed");
         document.removeEventListener("pointermove", move, true);
-        document.removeEventListener("pointerup", cleanup, true);
+        document.removeEventListener("pointerup", up, true);
         document.removeEventListener("pointercancel", cleanup, true);
         window.removeEventListener("blur", cleanup);
         document.removeEventListener("visibilitychange", cleanup);
       };
       document.addEventListener("pointermove", move, true);
-      document.addEventListener("pointerup", cleanup, true);
+      document.addEventListener("pointerup", up, true);
       document.addEventListener("pointercancel", cleanup, true);
       window.addEventListener("blur", cleanup);
       document.addEventListener("visibilitychange", cleanup);
@@ -14252,7 +14450,12 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     let model = null;
     let release = null;
     let arriving = false;
+    let lastPress = null;
     root.tabIndex = -1;
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (b) lastPress = { cls: b.classList[0] || "", t: performance.now() };
+    }, true);
     const FOCUSABLE = "button, input, textarea, select";
     const sigOf = (el2) => `${el2.tagName}|${el2.classList[0] || ""}|${JSON.stringify({ ...el2.dataset })}`;
     root.addEventListener("focusin", (e) => {
@@ -14382,7 +14585,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (ae) {
         const all = [...root.querySelectorAll(FOCUSABLE)].filter((el2) => !el2.disabled);
         const same3 = focusSig && all.find((el2) => sigOf(el2) === focusSig);
-        const near = focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find((el2) => el2.tagName === "BUTTON");
+        const kind = focusSig ? focusSig.split("|")[1] : null;
+        const own = kind && lastPress && lastPress.cls === kind && performance.now() - lastPress.t < 3e3;
+        const near = own && focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find((el2) => el2.tagName === "BUTTON" && el2.classList[0] === kind);
         const back = moving || ae === root ? root : same3 || near || root;
         back.focus({ preventScroll: true });
       }
@@ -14417,7 +14622,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const commit = () => {
           viaKeys = false;
           const v = sel.value || null;
-          if (v !== (model.themeById.get(id)?.parentId || null)) actions.setParent(id, v);
+          if (v !== (model.themeById.get(id)?.parentId || null) && actions.setParent(id, v) === false) render();
         };
         sel.addEventListener("keydown", (e) => {
           if (e.key.startsWith("Arrow")) viaKeys = true;
@@ -14469,133 +14674,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       },
       describeCounts: (t) => `${plural8(t.codeIds.length, "code", "codes")}`
     };
-  }
-
-  // app/js/themagic/menus.js
-  var menuKeys = null;
-  function dropMenuKeys() {
-    if (menuKeys) document.removeEventListener("keydown", menuKeys, true);
-    menuKeys = null;
-  }
-  function openMenu(items, x3, y, { returnFocus = document.activeElement } = {}) {
-    const menu = document.getElementById("context-menu");
-    if (!menu) return;
-    dropMenuKeys();
-    menu.innerHTML = items.map((it, i2) => it.sep ? '<div class="context-menu-sep"></div>' : `<div class="context-menu-item${it.danger ? " danger" : ""}" data-i="${i2}" role="menuitem" tabindex="-1">${escapeHtml(it.label)}</div>`).join("");
-    menu.setAttribute("role", "menu");
-    menu.style.left = `${Math.min(x3, window.innerWidth - 220)}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 30 * items.length - 16))}px`;
-    menu.classList.remove("hidden");
-    const close2 = (restore) => {
-      menu.classList.add("hidden");
-      dropMenuKeys();
-      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-    };
-    menu.querySelectorAll(".context-menu-item").forEach((el2) => el2.addEventListener("click", (e) => {
-      e.stopPropagation();
-      close2(true);
-      items[Number(el2.dataset.i)]?.run?.();
-    }, { once: true }));
-    menu.querySelector(".context-menu-item")?.focus();
-    menuKeys = (e) => {
-      if (menu.classList.contains("hidden")) {
-        dropMenuKeys();
-        return;
-      }
-      const all = [...menu.querySelectorAll(".context-menu-item")];
-      const i2 = all.indexOf(document.activeElement);
-      if (e.key === "Escape" || e.key === "Tab") {
-        e.preventDefault();
-        e.stopPropagation();
-        close2(true);
-      } else if (e.key === "ArrowDown") {
-        e.preventDefault();
-        all[(i2 + 1) % all.length]?.focus();
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        all[(i2 - 1 + all.length) % all.length]?.focus();
-      } else if (e.key === "Enter" && i2 >= 0) {
-        e.preventDefault();
-        e.stopPropagation();
-        all[i2].click();
-      }
-    };
-    document.addEventListener("keydown", menuKeys, true);
-  }
-  var openPicker = null;
-  function pickTheme({ title, themes, x: x3, y, hold, allowNone = null, returnFocus = document.activeElement }) {
-    return new Promise((resolve) => {
-      openPicker?.(null);
-      const release = hold?.();
-      const el2 = document.createElement("div");
-      el2.className = "tm-picker tm-ui";
-      el2.setAttribute("role", "dialog");
-      el2.setAttribute("aria-label", title);
-      el2.innerHTML = `<div class="tm-picker-title">${escapeHtml(title)}</div>
-      <input type="search" class="search-input tm-picker-search" placeholder="Find a theme…" aria-label="Find a theme" />
-      <div class="tm-picker-list" role="listbox"></div>`;
-      document.body.appendChild(el2);
-      const list3 = el2.querySelector(".tm-picker-list");
-      const search = el2.querySelector(".tm-picker-search");
-      const render = () => {
-        const q3 = search.value.trim().toLowerCase();
-        const rows = themes.filter((t) => !q3 || t.path.toLowerCase().includes(q3));
-        list3.innerHTML = (allowNone && !q3 ? `<button type="button" class="tm-picker-row" data-id="" role="option">${escapeHtml(allowNone)}</button>` : "") + (rows.length ? rows.map((t) => `<button type="button" class="tm-picker-row" data-id="${escapeAttr(t.id)}" role="option" style="--d:${q3 ? 0 : t.depth}"><span class="tm-chip-dot" style="background:${safeColor(t.color, "#8B5CF6")}"></span>${escapeHtml(q3 ? t.path : t.name)}</button>`).join("") : '<div class="tm-dock-empty">No themes to choose.</div>');
-      };
-      render();
-      const r = el2.getBoundingClientRect();
-      el2.style.left = `${Math.max(8, Math.min(x3, window.innerWidth - r.width - 8))}px`;
-      el2.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
-      search.focus();
-      let finished = false;
-      const finish = (v) => {
-        if (finished) return;
-        finished = true;
-        if (openPicker === finish) openPicker = null;
-        el2.remove();
-        document.removeEventListener("pointerdown", outside, true);
-        release?.();
-        if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-        resolve(v);
-      };
-      openPicker = finish;
-      el2.addEventListener("focusout", (e) => {
-        if (!el2.contains(e.relatedTarget)) setTimeout(() => {
-          if (!el2.contains(document.activeElement) && document.hasFocus()) finish(null);
-        }, 0);
-      });
-      el2.addEventListener("mousedown", (e) => {
-        if (!e.target.closest("button, input")) e.preventDefault();
-      });
-      const outside = (e) => {
-        if (!el2.contains(e.target)) finish(null);
-      };
-      setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
-      search.addEventListener("input", render);
-      el2.addEventListener("click", (e) => {
-        const b = e.target.closest(".tm-picker-row");
-        if (b) finish(b.dataset.id || "");
-      });
-      el2.addEventListener("keydown", (e) => {
-        const rows = [...list3.querySelectorAll(".tm-picker-row")];
-        const i2 = rows.indexOf(document.activeElement);
-        if (e.key === "Escape" || e.key === "Tab") {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(null);
-        } else if (e.key === "ArrowDown") {
-          e.preventDefault();
-          rows[Math.min(rows.length - 1, i2 + 1)]?.focus();
-        } else if (e.key === "ArrowUp") {
-          e.preventDefault();
-          if (i2 <= 0) search.focus();
-          else rows[i2 - 1]?.focus();
-        } else if (e.key === "Enter" && document.activeElement === search) {
-          e.preventDefault();
-          (search.value.trim() ? rows.find((r2) => r2.dataset.id) : rows[0])?.click();
-        }
-      });
-    });
   }
 
   // app/js/themagic/export-image.js
@@ -15887,14 +15965,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     function setParent(themeId, parentId) {
       freshen();
       const t = model.themeById.get(themeId);
-      if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
+      if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return false;
       if (parentId && !model.themeById.has(parentId)) {
         toast(toasts, "That theme was just removed by a teammate.");
-        return;
+        return false;
       }
       if (parentId && familyOf(model, themeId).includes(parentId)) {
         toast(toasts, "A theme can’t go inside its own subtheme.");
-        return;
+        return false;
       }
       const ctx = ctxNow();
       ctx.parentOf.set(themeId, parentId || null);
@@ -15907,10 +15985,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         p = clearSpot(p && dist(p, pl) > 1 ? p : { x: pl.x, y: pl.y + 1 }, rr, others, { around: { p: pl, dist: P.r + rr + RULES.branchRest } });
       }
       const label = parentId ? `Make ${q2(t.name)} a subtheme of ${q2(nameOf(parentId))}` : `Move ${q2(t.name)} to the top level`;
-      commit(
+      const res = commit(
         { parents: [{ themeId, parentId: parentId || null }], moves: [{ kind: "theme", id: themeId, pos: storedPos("theme", themeId, p, ctx) }], label },
         { toastText: label.replace(/^Make/, "Made").replace(/^Move/, "Moved"), freezeThemes: [themeId, ...parentId ? [parentId] : [], ...t.parentId ? [t.parentId] : []] }
       );
+      return !!res?.rec && !res.dropped.length;
     }
     async function deleteThemeAsk(themeId) {
       freshen();
@@ -16012,6 +16091,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const release = hold();
       document.body.classList.add("tm-gesture");
       dockDragging = true;
+      document.getElementById("context-menu")?.classList.add("hidden");
       const noMenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -16300,7 +16380,11 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (hit.kind === "empty") startNewTheme({ at: toWorld(cam, local.x, local.y) });
         else if (hit.kind === "bubble") renameInPlace(hit.id);
       },
-      context: (hit, e) => menuFor(hit, e.clientX, e.clientY)
+      context: (hit, e) => menuFor(hit, e.clientX, e.clientY),
+      armed: (hit, on) => {
+        const key = hit.kind === "chip" ? `c:${hit.id}` : hit.kind === "bubble" ? `t:${hit.id}` : null;
+        (key ? renderer.nodes.get(key)?.el : stage)?.classList.toggle("tm-menu-armed", on);
+      }
     });
     function edgePan(local) {
       const { w, h } = viewSize();

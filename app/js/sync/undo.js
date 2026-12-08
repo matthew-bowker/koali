@@ -101,5 +101,19 @@ export function createHistory(engine, { usedByOthers = () => false, beforeWrite 
       return { label: record.label, ...out };
     },
     clear() { undoStack.length = 0; redoStack.length = 0; },
+    /**
+     * Housekeeping that belongs to an earlier step (e.g. a nudged chip's place,
+     * saved when it's later moved on purpose): each change joins the latest
+     * undoable step with a change `belongs` to, so undoing that step undoes it too.
+     */
+    adopt(changes, belongs) {
+      for (const c of changes) {
+        for (let i = undoStack.length - 1; i >= 0; i--) {
+          if (!undoStack[i].changes.some(x => belongs(x, c))) continue;
+          undoStack[i].changes.push({ ...c });
+          break;
+        }
+      }
+    },
   };
 }

@@ -23,7 +23,11 @@ function replica(user) {
   const view = () => cached || (cached = projector.project(engine.store, { me: engine.user }));
   // As the session wires it: undo and redo keep subtheme loops broken the way they're shown.
   const history = createHistory(engine, { beforeWrite: (changes) => ops.guardLoops(changes) });
-  const ops = createOps(engine, { view, onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); } });
+  const ops = createOps(engine, {
+    view,
+    onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); },
+    onSettle: (rec, overOf) => history.adopt(rec.changes, (x, c) => x.key === c.key && x.field === 'apos' && x.after?.over === overOf.get(c.key)),
+  });
   return { engine, view, ops, history };
 }
 const share = (from, to) => to.engine.mergeFile(from.engine.journal.entities, { device: from.engine.device, user: from.engine.user });
@@ -307,4 +311,63 @@ test('deleting a theme from the Themes tab keeps a kept subtheme where a teammat
   lagging.deleteTheme(M);
   share(a, b);
   for (const r of [a, b]) assert.deepEqual(where(r).themes.get(S), { x: 500, y: 300 }, 'where Bob put it');
+});
+
+// ── Fourth round ──
+test('a chip whose automatic place was undone can still be moved, taken off the map and arranged', () => {
+  const a = replica(ANN);
+  const kin = a.ops.createCode({ name: 'Kin' });
+  const T = a.ops.createTheme({ name: 'T', codeIds: [kin] });
+  void T;
+  a.history.clear();
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, auto: true, pos: { x: 10, y: 20, f: 'c:x', over: 'nothing' } }], label: 'Drop' }); // a nudge with nothing under it
+  a.history.undo(); // apos := null
+  assert.equal(a.engine.store.value(`code:${kin}`, 'apos'), null);
+  assert.ok(a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 5, y: 5, f: 'c:x' } }] })?.rec, 'moved');
+  assert.ok(a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: null }] })?.rec, 'taken off');
+});
+
+test('undoing a new parent for a theme whose loop link was switched off puts it back at the top, as shown', async () => {
+  const a = replica(ANN), b = replica(BOB);
+  const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' }), C = a.ops.createTheme({ name: 'C' });
+  share(a, b);
+  a.ops.setThemeParent(A, B);
+  await tick();
+  b.ops.setThemeParent(B, A); // hidden
+  share(b, a);
+  a.ops.setThemeParent(A, null); // B's hidden link is switched off
+  assert.deepEqual(shownTree(a), { A: null, B: null, C: null });
+  a.history.clear();
+  a.ops.setThemeParent(B, C);
+  assert.deepEqual(shownTree(a), { A: null, B: 'C', C: null });
+  a.history.undo();
+  share(a, b);
+  for (const r of [a, b]) assert.deepEqual(shownTree(r), { A: null, B: null, C: null }, 'B back at the top, not under A');
+  a.history.redo();
+  assert.deepEqual(shownTree(a), { A: null, B: 'C', C: null });
+  a.history.undo();
+  assert.ok(a.ops.updateTheme(B, { parentId: A }), 'and B can still go under A on purpose');
+  assert.deepEqual(shownTree(a), { A: null, B: 'A', C: null });
+});
+
+test('undoing back past the drop that nudged a chip puts the chip back where it started', () => {
+  const a = replica(ANN);
+  const kin = a.ops.createCode({ name: 'Kin' }), care = a.ops.createCode({ name: 'Care' });
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 0, y: 0 } }] });
+  a.history.clear();
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 100, y: 100 } }], label: 'Move Kin' }); // step 0
+  const clock = a.engine.store.field(`code:${kin}`, 'pos').h;
+  a.ops.editMap({ moves: [{ kind: 'code', id: care, pos: { x: 100, y: 100 } }, { kind: 'code', id: kin, auto: true, pos: { x: 100, y: 60, over: clock } }], label: 'Drop Care' }); // step 1: Kin nudged
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 500, y: 500 } }], label: 'Move Kin away' }); // step 2
+  const at = () => where(a).codes.get(kin);
+  a.history.undo();
+  assert.deepEqual(at(), { x: 100, y: 60 }, 'undo step 2: the nudged place');
+  a.history.undo();
+  assert.deepEqual(at(), { x: 100, y: 100 }, 'undo step 1: where it was before the drop');
+  assert.equal(where(a).codes.get(care), undefined, 'and Care is off the map again');
+  const r = a.history.undo();
+  assert.equal(r.skipped.length, 0, 'nothing skipped as if a teammate had changed it');
+  assert.deepEqual(at(), { x: 0, y: 0 }, 'undo step 0: where it started');
+  a.history.redo(); a.history.redo(); a.history.redo();
+  assert.deepEqual(at(), { x: 500, y: 500 }, 'and redo all the way forward');
 });

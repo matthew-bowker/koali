@@ -57,6 +57,7 @@ async function computer(id, name, folder, { width = 1200, height = 760, reduced 
   w.addEventListener('error', (e) => c.errors.push(e.message));
   w.addEventListener('unhandledrejection', (e) => c.errors.push(String(e.reason?.message || e.reason)));
   c.alerts = [];
+  c.dialogs = { alert: w.alert, confirm: w.confirm, prompt: w.prompt }; // the real ones (the demo puts them back)
   w.alert = (m) => c.alerts.push(m);
   w.confirm = () => true;
   w.prompt = () => 'Wellbeing study';
@@ -148,7 +149,12 @@ async function run() {
   const ann = await computer('ann', 'Ann', folder);
   const { ids } = await seed(ann, fixtures);
   await openTab(ann);
-  if (DEMO) { document.getElementById('result').remove(); return; }
+  if (DEMO) {
+    // Leave the study for a person to use: the browser's own dialogs, not the test's stand-ins.
+    Object.assign(ann.w, ann.dialogs);
+    document.getElementById('result').remove();
+    return;
+  }
   const t0 = (n) => themeNamed(ann, n);
 
   // ── Opening ──
@@ -866,6 +872,119 @@ async function run() {
     await settle(ann);
     check('choosing a parent a teammate just removed says so and changes nothing', ann.errors.length === errs && themeNamed(ann, 'Identity').parentId === ident.parentId && [...ann.d.querySelectorAll('.tm-toast')].some(t => /removed/.test(t.textContent)), ann.errors.slice(errs).join(' | '));
     undo(ann); undo(ann); await settle(ann);
+  }
+
+  // ── Regressions from the fourth review ──
+  const openInspector = async (themeId) => {
+    await centre(ann, `t:${themeId}`);
+    const b = bubble(themeId).getBoundingClientRect();
+    ptr(ann, 'pointerdown', b.left + b.width / 2, b.top + b.height / 2);
+    ptr(ann, 'pointerup', b.left + b.width / 2, b.top + b.height / 2);
+    await settle(ann);
+    return ann.d.querySelector('.tm-inspector');
+  };
+  {
+    // A teammate takes out the code whose × has focus: focus goes to the panel, not the next ×.
+    clearUi(ann);
+    const insp = await openInspector(supId);
+    const x = insp.querySelector('[data-untie]');
+    const gone = x.dataset.untie;
+    x.focus();
+    ann.ops().removeCodesFromTheme(supId, [gone]);
+    await settle(ann);
+    check('when a teammate removes the code whose × has focus, focus goes to the panel', ann.d.activeElement === insp, `${ann.d.activeElement?.className} ${ann.d.activeElement?.getAttribute('aria-label') || ''}`);
+    undo(ann); await settle(ann);
+  }
+  {
+    // Taking a theme's codes out one by one from the keyboard: focus moves along the ×s, then to the panel, never a swatch.
+    await sleep(3100);
+    const insp = await openInspector(supId);
+    let steps = 0, onSwatch = false;
+    for (let x = insp.querySelector('[data-untie]'); x && steps < 6; steps++) {
+      x.focus(); x.click(); // Enter on a button
+      await settle(ann);
+      onSwatch ||= !!ann.d.activeElement?.classList.contains('color-swatch');
+      x = ann.d.activeElement?.matches?.('[data-untie]') ? ann.d.activeElement : null;
+    }
+    check('taking codes out with Enter moves focus along the ×s and ends on the panel, never a colour', steps >= 2 && !onSwatch && ann.d.activeElement === insp, `${steps} ${ann.d.activeElement?.className}`);
+    for (let i = 0; i < steps; i++) undo(ann);
+    await settle(ann);
+  }
+  {
+    // 'Part of' shows the real parent again after a refused choice.
+    const goneSoon = ann.ops().createTheme({ name: 'Gone soon' });
+    await settle(ann);
+    const ident = themeNamed(ann, 'Identity');
+    const insp = await openInspector(ident.id);
+    const sel = insp.querySelector('.tm-insp-parent');
+    sel.focus();
+    ann.ops().deleteTheme(goneSoon);
+    await settle(ann);
+    sel.value = goneSoon;
+    sel.dispatchEvent(new ann.w.Event('change', { bubbles: true }));
+    await settle(ann);
+    const now = insp.querySelector('.tm-insp-parent');
+    check('after a refused parent, “Part of” shows the real one again', now.value === (themeNamed(ann, 'Identity').parentId || ''), `${now.value} vs ${themeNamed(ann, 'Identity').parentId}`);
+    undo(ann); undo(ann); await settle(ann);
+    ann.d.querySelector('.tm-insp-close')?.click();
+  }
+  {
+    // A long touch whose finger slides a few pixels as it lifts still opens the menu, and moves nothing.
+    await centre(ann, `c:${ids.head}`);
+    const from = at(ann, `c:${ids.head}`);
+    const rec0 = lastRec(ann);
+    ptr(ann, 'pointerdown', from.x, from.y, { type: 'touch' });
+    chip(ids.head).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y }));
+    const armed = !!ann.d.querySelector('.tm-node.tm-menu-armed');
+    ptr(ann, 'pointermove', from.x + 4, from.y + 3, { type: 'touch' });
+    ptr(ann, 'pointermove', from.x + 7, from.y + 4, { type: 'touch' });
+    ptr(ann, 'pointerup', from.x + 7, from.y + 4, { type: 'touch' });
+    await settle(ann);
+    check('a long touch shows it’s ready, and a small slide as the finger lifts still opens the menu', armed && menuOpen() && lastRec(ann) === rec0 && !ann.d.querySelector('.tm-menu-armed'));
+    closeMenu();
+  }
+  {
+    // In the dock too: a long touch opens the menu on lift; holding then sliding drags with no menu.
+    const row = () => [...ann.d.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === holidays);
+    let r = row().getBoundingClientRect();
+    const lt = () => row().dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8 }));
+    ptr(ann, 'pointerdown', r.left + 30, r.top + 8, { type: 'touch' });
+    await sleep(420);
+    lt();
+    const whileHeld = menuOpen();
+    ptr(ann, 'pointerup', r.left + 30, r.top + 8, { type: 'touch' });
+    check('a long touch on a dock row opens its menu when the finger lifts', !whileHeld && menuOpen(), `held ${whileHeld}`);
+    closeMenu();
+    r = row().getBoundingClientRect();
+    ptr(ann, 'pointerdown', r.left + 30, r.top + 8, { type: 'touch' });
+    await sleep(420);
+    lt();
+    for (let i = 1; i <= 4; i++) { ptr(ann, 'pointermove', r.left + 30 + i * 12, r.top + 8 + i * 6, { type: 'touch' }); await sleep(16); }
+    check('…and holding then sliding drags it, with no menu', !!ann.d.querySelector('.tm-dock-ghost') && !menuOpen());
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', r.left + 78, r.top + 32, { type: 'touch' });
+    await settle(ann);
+  }
+  {
+    // The Themes tab's “+ Add Code”: a searchable list of codes, not a box to type a name into.
+    ann.d.querySelector('.tab-btn[data-tab="themes"]').click();
+    await sleep(150);
+    const prompts = [];
+    const p0 = ann.w.prompt;
+    ann.w.prompt = (m) => { prompts.push(m); return null; };
+    ann.d.querySelector(`.theme-add-code-btn[data-theme-id="${supId}"]`).click();
+    await waitFor(() => ann.d.querySelector('.tm-picker'), 2000);
+    const search = ann.d.querySelector('.tm-picker-search');
+    const listed = [...ann.d.querySelectorAll('.tm-picker-row')].map(b => b.textContent.trim());
+    search.value = 'holid';
+    search.dispatchEvent(new ann.w.Event('input', { bubbles: true }));
+    press(ann, search, 'Enter');
+    await settle(ann);
+    ann.w.prompt = p0;
+    check('“+ Add Code” on a theme card lists the codes not in it yet and adds the one picked', !prompts.length && listed.length > 0 && !listed.some(t => /^Colleagues$/.test(t)) && themeNamed(ann, 'Support at work').codeIds.includes(holidays), `${prompts.length} prompts; ${listed.join(', ')}`);
+    undo(ann); await settle(ann);
+    ann.d.querySelector('.tab-btn[data-tab="themagic"]').click();
+    await settle(ann);
   }
 
   ann.ops().deleteCode(holidays);

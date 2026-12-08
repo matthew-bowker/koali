@@ -8,6 +8,7 @@
  * in tests.
  */
 const THRESHOLD = 4;
+const TOUCH_SLOP = 12; // after a long touch, a finger can wobble this much as it lifts and still get the menu
 
 export function attachGestures(stage, h) {
   let press = null; // { hit, sx, sy, started, pointerId, last }
@@ -36,7 +37,8 @@ export function attachGestures(stage, h) {
     if (!press || (press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId)) return;
     const p = local(e);
     if (!press.started) {
-      if (Math.hypot(p.x - press.sx, p.y - press.sy) < THRESHOLD) return;
+      if (Math.hypot(p.x - press.sx, p.y - press.sy) < (press.menu ? TOUCH_SLOP : THRESHOLD)) return;
+      if (press.menu) { h.armed?.(press.hit, false); press.menu = null; } // sliding on: a drag after all
       press.started = true;
       const wantsDrag = press.hit.kind === 'chip' || press.hit.kind === 'bubble';
       press.mode =wantsDrag && h.dragStart(press.hit, { x: press.sx, y: press.sy }, e) ? 'drag' : 'pan';
@@ -53,6 +55,7 @@ export function attachGestures(stage, h) {
   }
 
   function finish() {
+    if (press?.menu) h.armed?.(press.hit, false);
     document.removeEventListener('pointermove', onMove, true);
     document.removeEventListener('pointerup', onUp, true);
     document.removeEventListener('pointercancel', onCancel, true);
@@ -100,7 +103,7 @@ export function attachGestures(stage, h) {
     e.preventDefault();
     if (press?.started) return; // no menu in the middle of a drag
     // A long touch: the menu opens if the finger lifts without moving; sliding on drags as usual.
-    if (press && press.pointerType === 'touch') { press.menu = { clientX: e.clientX, clientY: e.clientY }; return; }
+    if (press && press.pointerType === 'touch') { press.menu = { clientX: e.clientX, clientY: e.clientY }; h.armed?.(press.hit, true); return; }
     // A mouse press that hasn't moved is the menu itself (Ctrl+click on a Mac): no click after it.
     if (press) finish();
     h.context(h.hit(e.target), e);

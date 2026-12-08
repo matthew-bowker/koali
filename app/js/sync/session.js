@@ -76,7 +76,12 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   };
   const history = createHistory(engine, { usedByOthers, beforeWrite: (changes) => ops.guardLoops(changes) });
   // Undo/redo's own writes and housekeeping (meta.noUndo) don't become undo steps.
-  const ops = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); } });
+  const ops = createOps(engine, {
+    view: () => view || project(),
+    onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); },
+    // A nudged chip's place, saved when it's moved on purpose, belongs to the step that nudged it.
+    onSettle: (rec, overOf) => history.adopt(rec.changes, (x, c) => x.key === c.key && x.field === 'apos' && x.after?.over === overOf.get(c.key)),
+  });
 
   let last = {};
   function applyToState() {

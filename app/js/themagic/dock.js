@@ -18,6 +18,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
   let model = null;
   let lastClicked = null;
   let current = null; // the row that's in the Tab order (one stop for the whole list)
+  let touchPress = null; // { menu } while a finger is down on a row
   const closed = new Set();
 
   function render() {
@@ -98,6 +99,8 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     const r = e.target.closest('.tm-dock-row');
     if (!r) return;
     e.preventDefault();
+    // A long touch: the menu opens when the finger lifts (if it hasn't slid on into a drag), as on the map.
+    if (touchPress) { touchPress.menu = { clientX: e.clientX, clientY: e.clientY }; return; }
     onContext?.(r.dataset.codeId, e);
   });
   // Drag: past 4px a press becomes a drag of the row (or of everything picked).
@@ -107,6 +110,8 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     if (!r || (e.button !== undefined && e.button !== 0) || e.shiftKey || e.metaKey || e.ctrlKey) return;
     const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
     const touch = e.pointerType === 'touch';
+    const mine = { menu: null };
+    if (touch) touchPress = mine;
     let armed = !touch;
     const timer = touch ? setTimeout(() => { armed = true; r.classList.add('tm-dock-armed'); }, 380) : null;
     const move = (ev) => {
@@ -114,23 +119,31 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
       if (ev.pointerType === 'mouse' && ev.buttons === 0) { cleanup(); return; } // the button was let go where we couldn't see
       const d = Math.hypot(ev.clientX - sx, ev.clientY - sy);
       if (!armed) { if (d > 8) cleanup(); return; } // a finger moving straight away is scrolling
-      if (d < 4) return;
+      if (d < (mine.menu ? 12 : 4)) return;
+      mine.menu = null; // sliding on: a drag, no menu
       cleanup();
       const id = r.dataset.codeId;
       const ids = selected.has(id) ? [...selected] : [id];
       onDragStart(ids, ev);
     };
+    const up = (ev) => {
+      if (pid != null && ev?.pointerId != null && ev.pointerId !== pid) return;
+      const menu = mine.menu;
+      cleanup();
+      if (menu) onContext?.(r.dataset.codeId, menu);
+    };
     const cleanup = () => {
+      if (touchPress === mine) touchPress = null;
       clearTimeout(timer);
       r.classList.remove('tm-dock-armed');
       document.removeEventListener('pointermove', move, true);
-      document.removeEventListener('pointerup', cleanup, true);
+      document.removeEventListener('pointerup', up, true);
       document.removeEventListener('pointercancel', cleanup, true);
       window.removeEventListener('blur', cleanup);
       document.removeEventListener('visibilitychange', cleanup);
     };
     document.addEventListener('pointermove', move, true);
-    document.addEventListener('pointerup', cleanup, true);
+    document.addEventListener('pointerup', up, true);
     document.addEventListener('pointercancel', cleanup, true);
     window.addEventListener('blur', cleanup); // leaving the window before the drag starts
     document.addEventListener('visibilitychange', cleanup);

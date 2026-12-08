@@ -16,7 +16,7 @@ import { nextThemeColor } from '../models/theme.js';
 
 const nowIso = () => new Date().toISOString();
 
-export function createOps(engine, { view, onRecord = () => {} }) {
+export function createOps(engine, { view, onRecord = () => {}, onSettle = () => {} }) {
   const me = () => engine.user;
   const write = (changes, label, meta = {}) => {
     guardLoops(changes);
@@ -96,12 +96,22 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     if (engine.store.value(key, 'parentOff') === r.h) return null;
     return { to: r.v, h: r.h || '' };
   }
-  /** Writing a parent again (even the same one) switches a link back on. */
-  function setParentChanges(id, parentId) {
-    const out = [f('theme', id, 'parentId', parentId)];
-    if (engine.store.value(keyOf('theme', id), 'parentOff') != null) out.push(f('theme', id, 'parentOff', null));
-    return out;
+  /**
+   * Changes that give a theme a new parent. A switched-off link is first made a
+   * plain "no parent" (in `pre`, written outside undo just before the change),
+   * so undo comes back to what was shown (top level) rather than switching the
+   * hidden link back on, and writing the same parent again isn't skipped.
+   */
+  function setParentChanges(id, parentId, pre) {
+    const key = keyOf('theme', id);
+    const off = engine.store.value(key, 'parentOff');
+    if (off != null) {
+      if (off === engine.store.field(key, 'parentId')?.h) pre.push(f('theme', id, 'parentId', null));
+      pre.push(f('theme', id, 'parentOff', null));
+    }
+    return [f('theme', id, 'parentId', parentId)];
   }
+  const writePre = (pre) => { if (pre.length) engine.write(pre, { label: 'Keep subthemes as they are shown', noUndo: true }); };
   /**
    * Where an item is placed, read from the store (the view can lag): the place
    * someone chose, or a nudge standing over it; and Koali's own placement.
@@ -110,9 +120,9 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     const key = keyOf(kind, id);
     const pr = engine.store.field(key, 'pos'), a = engine.store.value(key, 'apos');
     const ok = (p) => p && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y);
-    let chosen = ok(pr?.v) ? pr.v : null;
-    if (chosen && ok(a) && a.over === pr.h && (a.f || '') === (chosen.f || '')) chosen = a;
-    return { chosen, auto: ok(a) ? a : null, nudged: chosen === a };
+    let chosen = ok(pr?.v) ? pr.v : null, nudged = false;
+    if (chosen && ok(a) && a.over === pr.h && (a.f || '') === (chosen.f || '')) { chosen = a; nudged = true; }
+    return { chosen, auto: ok(a) ? a : null, nudged, over: nudged ? pr.h : null };
   }
   const nextOrder = () => liveCodes().reduce((m, c) => (typeof c.order === 'number' && c.order > m ? c.order : m), 0) + 1;
 
@@ -222,7 +232,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     updateTheme(id, changes) {
       const cur = view().themes.themes.find(t => t.id === id);
       if (!cur) return null;
-      const out = [];
+      const out = [], pre = [];
       for (const k of ['name', 'description', 'color']) if (k in changes) out.push(f('theme', id, k, changes[k]));
       if ('parentId' in changes && (changes.parentId || null) !== (cur.parentId || null)) {
         // Refuse a parent that's missing or inside this theme (a loop).
@@ -230,7 +240,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const p = changes.parentId || null;
         let ok = !p || themes.some(t => t.id === p);
         for (let x = p, n = 0; ok && x && n < 1000; x = themes.find(t => t.id === x)?.parentId, n++) if (x === id) ok = false;
-        if (ok) out.push(...setParentChanges(id, p));
+        if (ok) out.push(...setParentChanges(id, p, pre));
       }
       if ('codeIds' in changes) {
         const next = new Set(changes.codeIds.filter(c => codeById(c)));
@@ -239,6 +249,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const members = engine.store.prefixed(keyOf('theme', id), 'm.').filter(([, r]) => r.v === true).map(([c]) => c);
         for (const c of members) { const r = v.resolveCode ? v.resolveCode(c) : c; if (!r || !next.has(r)) out.push(f('theme', id, `m.${c}`, false)); }
       }
+      if (out.length) writePre(pre);
       return write(out, 'Edit theme');
     },
     addCodesToTheme(id, codeIds) {
@@ -318,7 +329,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     editMap({ moves = [], ties = [], unties = [], parents = [], creates = [], deletes = [], label = 'Arrange the map', noUndo = false } = {}) {
       const v = view();
       const dropped = [];
-      const changes = [];
+      const changes = [], pre = [];
       const themeList = v.themes.themes;
       const deleting = new Set(deletes.filter(id => themeList.some(t => t.id === id)));
       const created = new Set();
@@ -344,7 +355,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         for (let cur = p, n = 0; cur && n < 1000; cur = parentOf.get(cur), n++) if (cur === pc.themeId) { loop = true; break; }
         if (loop) { dropped.push({ kind: 'parent', id: pc.themeId, reason: 'loop' }); continue; }
         parentOf.set(pc.themeId, p);
-        changes.push(...(created.has(pc.themeId) ? [f('theme', pc.themeId, 'parentId', p)] : setParentChanges(pc.themeId, p)));
+        changes.push(...(created.has(pc.themeId) ? [f('theme', pc.themeId, 'parentId', p)] : setParentChanges(pc.themeId, p, pre)));
       }
       for (const t of ties) {
         if (!liveTheme(t.themeId) || !codeById(t.codeId)) { dropped.push({ kind: 'tie', id: t.codeId, themeId: t.themeId, reason: 'gone' }); continue; }
@@ -378,13 +389,17 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       if (!changes.length) return { rec: null, dropped };
       // A chosen place written over a standing nudge: first make the nudged place (what's shown) the chosen
       // one, outside undo, so undo comes back to it and a place equal to the old one isn't skipped as unchanged.
-      const settled = [];
+      // That write belongs with the step that made the nudge (onSettle), so undoing that step puts the chip back.
+      const settled = [], overOf = new Map();
       for (const c of changes) {
         if (c.field !== 'pos' || !(c.key.startsWith('code:') || c.key.startsWith('theme:'))) continue;
-        const { chosen, nudged } = storedPlace(c.key.startsWith('code:') ? 'code' : 'theme', c.key.slice(c.key.indexOf(':') + 1));
-        if (nudged) settled.push({ key: c.key, field: 'pos', value: chosen.f ? { x: chosen.x, y: chosen.y, f: chosen.f } : { x: chosen.x, y: chosen.y } });
+        const { chosen, nudged, over } = storedPlace(c.key.startsWith('code:') ? 'code' : 'theme', c.key.slice(c.key.indexOf(':') + 1));
+        if (!nudged) continue;
+        settled.push({ key: c.key, field: 'pos', value: chosen.f ? { x: chosen.x, y: chosen.y, f: chosen.f } : { x: chosen.x, y: chosen.y } });
+        overOf.set(c.key, over);
       }
-      if (settled.length) engine.write(settled, { label: 'Keep nudged places', noUndo: true });
+      writePre(pre);
+      if (settled.length) { const srec = engine.write(settled, { label: 'Keep nudged places', noUndo: true }); if (srec) onSettle(srec, overOf); }
       const rec = write(changes, label, { noUndo });
       return rec ? { rec, dropped } : null;
     },

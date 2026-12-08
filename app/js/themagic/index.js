@@ -981,9 +981,9 @@ export function initThemagic(state) {
   function setParent(themeId, parentId) {
 
     freshen();    const t = model.themeById.get(themeId);
-    if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
-    if (parentId && !model.themeById.has(parentId)) { fx.toast(toasts, 'That theme was just removed by a teammate.'); return; }
-    if (parentId && familyOf(model, themeId).includes(parentId)) { fx.toast(toasts, 'A theme can\u2019t go inside its own subtheme.'); return; }
+    if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return false;
+    if (parentId && !model.themeById.has(parentId)) { fx.toast(toasts, 'That theme was just removed by a teammate.'); return false; }
+    if (parentId && familyOf(model, themeId).includes(parentId)) { fx.toast(toasts, 'A theme can\u2019t go inside its own subtheme.'); return false; }
     const ctx = ctxNow();
     ctx.parentOf.set(themeId, parentId || null);
     let p = lay.themes.get(themeId);
@@ -996,8 +996,9 @@ export function initThemagic(state) {
       p = clearSpot(p && dist(p, pl) > 1 ? p : { x: pl.x, y: pl.y + 1 }, rr, others, { around: { p: pl, dist: P.r + rr + RULES.branchRest } });
     }
     const label = parentId ? `Make ${q(t.name)} a subtheme of ${q(nameOf(parentId))}` : `Move ${q(t.name)} to the top level`;
-    commit({ parents: [{ themeId, parentId: parentId || null }], moves: [{ kind: 'theme', id: themeId, pos: storedPos('theme', themeId, p, ctx) }], label },
+    const res = commit({ parents: [{ themeId, parentId: parentId || null }], moves: [{ kind: 'theme', id: themeId, pos: storedPos('theme', themeId, p, ctx) }], label },
       { toastText: label.replace(/^Make/, 'Made').replace(/^Move/, 'Moved'), freezeThemes: [themeId, ...(parentId ? [parentId] : []), ...(t.parentId ? [t.parentId] : [])] });
+    return !!res?.rec && !res.dropped.length;
   }
   async function deleteThemeAsk(themeId) {
 
@@ -1095,6 +1096,7 @@ export function initThemagic(state) {
     const release = hold();
     document.body.classList.add('tm-gesture');
     dockDragging = true;
+    document.getElementById('context-menu')?.classList.add('hidden');
     // No menu in the middle of the drag (it would stay open after the drop, holding teammates' changes back).
     const noMenu = (e) => { e.preventDefault(); e.stopPropagation(); };
     document.addEventListener('contextmenu', noMenu, true);
@@ -1293,6 +1295,10 @@ export function initThemagic(state) {
       else if (hit.kind === 'bubble') renameInPlace(hit.id);
     },
     context: (hit, e) => menuFor(hit, e.clientX, e.clientY),
+    armed: (hit, on) => {
+      const key = hit.kind === 'chip' ? `c:${hit.id}` : hit.kind === 'bubble' ? `t:${hit.id}` : null;
+      (key ? renderer.nodes.get(key)?.el : stage)?.classList.toggle('tm-menu-armed', on);
+    },
   });
   function edgePan(local) {
     const { w, h } = viewSize();

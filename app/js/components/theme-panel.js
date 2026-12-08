@@ -1,5 +1,7 @@
 import { getThemeSegments, getThemesForCode, THEME_COLORS, nextThemeColor, themePath, themesInTreeOrder } from '../models/theme.js';
-import { ops, readOnlyStop } from '../project/active.js';
+import { ops, readOnlyStop, active } from '../project/active.js';
+import { pickTheme } from '../themagic/menus.js';
+import { codesToTree } from '../models/codebook.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 import { openPassage } from '../utils/navigate.js';
 import { renderWhenShown } from '../utils/visible.js';
@@ -116,7 +118,7 @@ export function initThemePanel(state, storage) {
 
     // Add code buttons
     container.querySelectorAll('.theme-add-code-btn').forEach(btn => {
-      btn.addEventListener('click', () => showAddCodeDialog(btn.dataset.themeId));
+      btn.addEventListener('click', () => showAddCodeDialog(btn.dataset.themeId, btn));
     });
 
     // Remove code buttons
@@ -256,20 +258,26 @@ export function initThemePanel(state, storage) {
     });
   }
 
-  function showAddCodeDialog(themeId) {
-    const themes = state.get('themes.themes') || [];
-    const theme = themes.find(t => t.id === themeId);
+  /** Pick a code to add from a searchable list of the codes not in the theme yet (in codebook order). */
+  async function showAddCodeDialog(themeId, anchor) {
+    const theme = (state.get('themes.themes') || []).find(t => t.id === themeId);
     if (!theme) return;
-
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted && !theme.codeIds.includes(c.id));
-    if (codes.length === 0) { alert('All codes are already in this theme.'); return; }
-
-    const name = prompt('Add code to theme. Enter code name:\n' + codes.map(c => `  - ${c.name}`).join('\n'));
-    if (!name) return;
-    const code = codes.find(c => c.name.toLowerCase() === name.toLowerCase());
-    if (!code) { alert('Code not found.'); return; }
-
-    ops().addCodesToTheme(themeId, [code.id]);
+    const choices = [];
+    const walk = (nodes, depth, path) => {
+      for (const n of nodes) {
+        const p = path ? `${path} \u203A ${n.name}` : n.name;
+        if (!theme.codeIds.includes(n.id)) choices.push({ id: n.id, name: n.name, path: p, color: n.color, depth });
+        walk(n.childNodes, depth + 1, p);
+      }
+    };
+    walk(codesToTree(state.get('codebook.codes') || []), 0, '');
+    if (!choices.length) { alert('All codes are already in this theme.'); return; }
+    const r = anchor?.getBoundingClientRect();
+    const id = await pickTheme({
+      title: `Add a code to \u201C${theme.name}\u201D`, themes: choices, noun: 'code', nouns: 'codes',
+      x: r ? r.left : 200, y: r ? r.bottom + 4 : 120, hold: () => active.session?.hold?.() || (() => {}), returnFocus: anchor,
+    });
+    if (id) ops().addCodesToTheme(themeId, [id]);
   }
 
   function showThemeContextMenu(e, themeId) {

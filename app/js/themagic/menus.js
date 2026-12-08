@@ -46,11 +46,11 @@ export function openMenu(items, x, y, { returnFocus = document.activeElement } =
 let openPicker = null; // finish() of the picker on screen, so a second one closes the first
 
 /**
- * Pick a theme from a searchable list.
+ * Pick a theme (or, with `noun`, anything else: codes) from a searchable list.
  * @param themes  [{ id, name, path, color, depth }]
- * @returns Promise of a theme id, or null when cancelled
+ * @returns Promise of an id, or null when cancelled
  */
-export function pickTheme({ title, themes, x, y, hold, allowNone = null, returnFocus = document.activeElement }) {
+export function pickTheme({ title, themes, x, y, hold, allowNone = null, returnFocus = document.activeElement, noun = 'theme', nouns = 'themes' }) {
   return new Promise((resolve) => {
     openPicker?.(null);
     const release = hold?.();
@@ -59,7 +59,7 @@ export function pickTheme({ title, themes, x, y, hold, allowNone = null, returnF
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', title);
     el.innerHTML = `<div class="tm-picker-title">${escapeHtml(title)}</div>
-      <input type="search" class="search-input tm-picker-search" placeholder="Find a theme…" aria-label="Find a theme" />
+      <input type="search" class="search-input tm-picker-search" placeholder="Find a ${escapeAttr(noun)}…" aria-label="Find a ${escapeAttr(noun)}" />
       <div class="tm-picker-list" role="listbox"></div>`;
     document.body.appendChild(el);
     const list = el.querySelector('.tm-picker-list');
@@ -70,7 +70,7 @@ export function pickTheme({ title, themes, x, y, hold, allowNone = null, returnF
       // "Top level" only while not searching, so Enter after typing a name picks that theme.
       list.innerHTML = (allowNone && !q ? `<button type="button" class="tm-picker-row" data-id="" role="option">${escapeHtml(allowNone)}</button>` : '')
         + (rows.length ? rows.map(t => `<button type="button" class="tm-picker-row" data-id="${escapeAttr(t.id)}" role="option" style="--d:${q ? 0 : t.depth}"><span class="tm-chip-dot" style="background:${safeColor(t.color, '#8B5CF6')}"></span>${escapeHtml(q ? t.path : t.name)}</button>`).join('')
-          : '<div class="tm-dock-empty">No themes to choose.</div>');
+          : `<div class="tm-dock-empty">No ${escapeHtml(nouns)} to choose.</div>`);
     };
     render();
     const r = el.getBoundingClientRect();
