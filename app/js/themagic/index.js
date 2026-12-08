@@ -8,7 +8,7 @@
  * a drop is always decided on the latest data.
  */
 import { buildModel, familyOf, pathName } from './model.js';
-import { layout, settle, storedPos, restOutside, bounds } from './placement.js';
+import { layout, settle, storedPos, restOutside, bounds, clearSpot } from './placement.js';
 import { codeDrop, themeDrop, stringsInReach, restLength, branchBreak, themeUnder, bubbleUnder, RULES } from './rules.js';
 import { createSprings, createLoop, sag, stringPath } from './motion.js';
 import { toWorld, toScreen, zoomAt, panBy, fit, wheel, centreOn, lerpCamera } from './camera.js';
@@ -118,6 +118,7 @@ export function initThemagic(state) {
   const pins = new Map();    // key → world position to hold until the next rebuild (a drop being saved)
   const spawn = new Map();   // key → where a new item should appear from
   let pending = null;        // a new theme being named
+  let dockDragging = false;  // a code being dragged in from the dock
   let queued = false;
 
   const visible = () => state.get('ui.activeTab') === 'themagic' && document.getElementById('tab-themagic')?.classList.contains('active');
@@ -150,6 +151,9 @@ export function initThemagic(state) {
     });
     lay = layout(model);
     pins.clear();
+    // If the item with keyboard focus is about to go (taken off the map, deleted, removed by a teammate), note where it was.
+    const focusGone = layer.contains(document.activeElement) ? document.activeElement.closest('.tm-node')?.dataset.key || null : null;
+    const focusAt = focusGone ? disp(focusGone) : null;
     const { added, removed } = renderer.sync(model);
     const now = performance.now();
     for (const id of added.themes) {
@@ -167,7 +171,17 @@ export function initThemagic(state) {
       if (!firstPaint) fx.pop(renderer.inner(key), reduced());
     }
     spawn.clear();
-    for (const r of [...removed.themes, ...removed.codes]) { springs.remove(`${removed.themes.includes(r) ? 't' : 'c'}:${r.id}`); fx.vanish(r.el, reduced()); }
+    for (const r of [...removed.themes, ...removed.codes]) {
+      springs.remove(`${removed.themes.includes(r) ? 't' : 'c'}:${r.id}`);
+      r.el.inert = true; // fading out: no focus, no keys
+      fx.vanish(r.el, reduced());
+    }
+    if (focusGone && !renderer.nodes.has(focusGone)) {
+      // Keyboard users keep their place: the nearest item left takes focus (or the map itself).
+      let best = null, bestD = Infinity;
+      if (focusAt) for (const [k] of renderer.nodes) { const it = springs.get(k); const d = it ? dist(it, focusAt) : Infinity; if (d < bestD) { bestD = d; best = k; } }
+      (best && renderer.inner(best) || stage).focus({ preventScroll: true });
+    }
     for (const s of removed.strings) s.el.remove();
     for (const b of removed.branches) b.el.remove();
     if (!firstPaint) {
@@ -411,6 +425,17 @@ export function initThemagic(state) {
     }
     if (moves.length) session()?.ops.editMap({ moves, label: 'Fix the map layout', noUndo: true });
   }
+  /**
+   * A chip moved out of the way of a drop: saved as Koali's placement, naming
+   * the place it moves (that place's clock), so a teammate who places the chip
+   * meanwhile still wins.
+   */
+  function nudge(id, p, ctx) {
+    const pos = storedPos('code', id, p, ctx);
+    const r = session()?.engine.store.field(`code:${id}`, 'pos');
+    if (r?.h && r.v && typeof r.v === 'object') pos.over = r.h;
+    return { kind: 'code', id, auto: true, pos };
+  }
   const ctxNow = (themePos = lay.themes) => ({
     themePos,
     parentOf: new Map(model.themes.map(t => [t.id, t.parentId])),
@@ -455,6 +480,7 @@ export function initThemagic(state) {
 
   function beginDrag(hit, startLocal, mods, keyboard = false) {
     if (readOnly() || !model || pending) return false;
+    if (keyboard && (gestures.active || (drag && !drag.keyboard) || dockDragging)) return false; // the mouse has it
     if (drag) cancelDrag();
     const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
     if (hit.kind === 'chip') {
@@ -546,6 +572,7 @@ export function initThemagic(state) {
     labelEl.classList.toggle('tm-label-warn', ['untie', 'refused', 'dock', 'unnest'].includes(d.result?.outcome));
     const sp = d.keyboard ? toScreen(cam, d.at.x, d.at.y) : d.screen;
     labelEl.style.transform = `translate(${Math.round(sp.x + 16)}px, ${Math.round(sp.y + 20)}px)`;
+    loop.wake(); // strings, the reaching string and neighbours follow (a keyboard pick-up lets the loop sleep between keys)
   }
 
   /** Resting on something (a loose chip, a bubble) for a moment changes what a drop does. */
@@ -653,7 +680,7 @@ export function initThemagic(state) {
     const ctx = ctxNow();
     ctx.themesOf.set(c.id, [...themesAfter].sort());
     const moves = [{ kind: 'code', id: c.id, pos: storedPos('code', c.id, final, ctx) }];
-    for (const [id, p] of st.codes) moves.push({ kind: 'code', id, pos: storedPos('code', id, p, ctx) });
+    for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
     // Snapped strings break visibly now.
     for (const tid of r.untie) {
       const p = renderer.strings.get(`${tid}|${c.id}`);
@@ -720,7 +747,7 @@ export function initThemagic(state) {
     const ctx = ctxNow(themes);
     ctx.parentOf.set(t.id, parentAfter);
     const moves = [{ kind: 'theme', id: t.id, pos: storedPos('theme', t.id, finalPos, ctx) }];
-    for (const [id, p] of st.codes) moves.push({ kind: 'code', id, pos: storedPos('code', id, p, ctx) });
+    for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
     const parents = r.nest || r.unnest ? [{ themeId: t.id, parentId: parentAfter }] : [];
     if (r.unnest) {
       const p = renderer.branches.get(`${t.parentId}>${t.id}`);
@@ -754,10 +781,15 @@ export function initThemagic(state) {
       for (const q2 of codePos.values()) { x += q2.x; y += q2.y; }
       p = { x: x / codes.length, y: y / codes.length - 90 };
     }
-    if (!p && parentId) { const pp = lay.themes.get(parentId); const P = model.themeById.get(parentId); p = { x: pp.x + 40 * (model.themeById.get(parentId).childIds.length % 5 - 2), y: pp.y + P.r + 64 + RULES.branchRest }; }
+    // Never on top of another bubble (a subtheme: round its parent, clear of its brothers and sisters).
+    const others = () => model.themes.map(t => ({ p: lay.themes.get(t.id), r: t.r })).filter(o => o.p);
+    const aroundOf = (rr) => (parentId && lay.themes.get(parentId) ? { p: lay.themes.get(parentId), dist: model.themeById.get(parentId).r + rr + RULES.branchRest } : null);
+    const depthOf = () => (parentId ? model.themeById.get(parentId).depth + 1 : 0);
+    if (!p && parentId) { const pp = lay.themes.get(parentId); p = { x: pp.x, y: pp.y + 1 }; }
     if (!p) p = centreWorld();
+    const r = bubbleRadius('', codes.length, depthOf());
+    p = clearSpot(p, r, others(), { around: aroundOf(r) });
     if (dropAt) pins.set(`c:${dropAt.id}`, dropAt.p);
-    const r = bubbleRadius('', codes.length, parentId ? (model.themeById.get(parentId).depth + 1) : 0);
     const node = document.createElement('div');
     node.className = 'tm-node tm-provisional';
     node.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
@@ -782,26 +814,32 @@ export function initThemagic(state) {
       if (!save || !name) { fx.vanish(node, reduced()); loop.wake(); return; }
       node.remove();
       freshen();
+      // A teammate may have removed one of its codes, or its parent, while it was being named.
+      const live = codes.filter(cid => model.codeById.has(cid));
+      if (live.length < codes.length) fx.toast(toasts, 'A teammate has just removed one of its codes, so that one wasn\u2019t added.');
+      if (parentId && !model.themeById.has(parentId)) parentId = null;
+      const rr = bubbleRadius(name, live.length, depthOf());
+      const at2 = clearSpot(p, rr, others(), { around: aroundOf(rr) });
       const creates = [{ id, name, color, parentId }];
       const themePos = new Map(lay.themes);
-      themePos.set(id, p);
+      themePos.set(id, at2);
       const parentOf = new Map(model.themes.map(t => [t.id, t.parentId]));
       parentOf.set(id, parentId);
       const themesOf = new Map(model.codes.map(c => [c.id, c.themeIds]));
-      for (const cid of codes) themesOf.set(cid, [...(model.codeById.get(cid)?.themeIds || []), id].sort());
+      for (const cid of live) themesOf.set(cid, [...(model.codeById.get(cid)?.themeIds || []), id].sort());
       const ctx = { themePos, parentOf, themesOf };
-      const moves = [{ kind: 'theme', id, pos: storedPos('theme', id, p, ctx) }];
-      for (const cid of codes) {
+      const moves = [{ kind: 'theme', id, pos: storedPos('theme', id, at2, ctx) }];
+      for (const cid of live) {
         const c = model.codeById.get(cid);
         const cp = outsideBubbles(codePos.get(cid), c);
         // Keep the codes below the new bubble rather than on it.
-        const placed = dist(cp, p) < r + 30 ? restOutside(p, r, cp, c.w, c.h) : cp;
+        const placed = dist(cp, at2) < rr + 30 ? restOutside(at2, rr, cp, c.w, c.h) : cp;
         moves.push({ kind: 'code', id: cid, pos: storedPos('code', cid, placed, ctx) });
         pins.set(`c:${cid}`, placed);
       }
       spawn.set(`t:${id}`, p);
-      const res = commit({ creates, ties: codes.map(cid => ({ themeId: id, codeId: cid })), moves, label: `Create theme ${q(name)}` },
-        { toastText: `Made the theme ${q(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(codes) });
+      const res = commit({ creates, ties: live.map(cid => ({ themeId: id, codeId: cid })), moves, label: `Create theme ${q(name)}` },
+        { toastText: `Made the theme ${q(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(live) });
       if (!res?.rec) fx.vanish(node, reduced());
       stage.focus({ preventScroll: true });
     };
@@ -881,25 +919,29 @@ export function initThemagic(state) {
     const ties = [], unties = [];
     const batch = new Set(list.map(c => c.id));
     const taken = model.codes.filter(o => o.onMap && !batch.has(o.id) && lay.codes.get(o.id)).map(o => [lay.codes.get(o.id), o]);
+    const changing = [];
     for (const c of list) {
       const after = new Set(c.themeIds);
       if (move) for (const x of c.themeIds) if (x !== themeId) { unties.push({ themeId: x, codeId: c.id }); after.delete(x); }
       if (!c.themeIds.includes(themeId)) { ties.push({ themeId, codeId: c.id }); after.add(themeId); }
       ctx.themesOf.set(c.id, [...after].sort());
+      // Already just in this theme: it stays where it was put.
+      if (after.size === c.themeIds.length && c.themeIds.every(x => after.has(x))) { if (lay.codes.get(c.id)) taken.push([lay.codes.get(c.id), c]); continue; }
+      changing.push(c);
       const p = outsideBubbles(placeNear(themeId, c, taken), c, themeId);
       codes.set(c.id, p);
       taken.push([p, c]);
     }
     if (!ties.length && !unties.length) { fx.toast(toasts, `Already in ${q(t.name)}`); return; }
-    const fixed = new Set(list.map(c => c.id));
+    const fixed = new Set(changing.map(c => c.id));
     const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: fixed });
     for (const [id, p] of st.codes) codes.set(id, p);
-    const moves = [...fixed, ...st.codes.keys()].map(id => ({ kind: 'code', id, pos: storedPos('code', id, codes.get(id), ctx) }));
+    const moves = [...[...fixed].map(id => ({ kind: 'code', id, pos: storedPos('code', id, codes.get(id), ctx) })), ...[...st.codes.keys()].map(id => nudge(id, codes.get(id), ctx))];
     for (const id of fixed) if (!model.codeById.get(id).onMap) spawn.set(`c:${id}`, lay.themes.get(themeId));
     const names = list.length === 1 ? q(list[0].name) : `${list.length} codes`;
     const label = `${move ? 'Move' : 'Add'} ${names} ${move ? 'to' : 'to'} ${q(t.name)}`;
     const res = commit({ ties, unties, moves, label }, { toastText: label.replace(/^Move/, 'Moved').replace(/^Add/, 'Added'), freezeThemes: [themeId, ...list.flatMap(c => c.themeIds)], skipCodes: new Set(moves.map(m => m.id)) });
-    if (res?.rec) { rebuildNow(); fx.ripple(renderer.inner(`t:${themeId}`), reduced()); for (const c of list) fx.pop(renderer.inner(`c:${c.id}`), reduced()); }
+    if (res?.rec) { rebuildNow(); fx.ripple(renderer.inner(`t:${themeId}`), reduced()); for (const c of changing) fx.pop(renderer.inner(`c:${c.id}`), reduced()); }
   }
   function untieCode(themeId, codeId) {
     if (readOnly()) return;
@@ -944,8 +986,12 @@ export function initThemagic(state) {
     ctx.parentOf.set(themeId, parentId || null);
     let p = lay.themes.get(themeId);
     if (parentId) {
+      // Round its new parent, on the side it's on, clear of every other bubble.
       const pl = lay.themes.get(parentId), P = model.themeById.get(parentId);
-      p = { x: pl.x + 60 * ((P.childIds.length % 5) - 2), y: pl.y + P.r + t.r + RULES.branchRest };
+      const fam = new Set(familyOf(model, themeId));
+      const others = model.themes.filter(x => !fam.has(x.id)).map(x => ({ p: lay.themes.get(x.id), r: x.r })).filter(o => o.p);
+      const rr = bubbleRadius(t.name, t.codeIds.length, P.depth + 1);
+      p = clearSpot(p && dist(p, pl) > 1 ? p : { x: pl.x, y: pl.y + 1 }, rr, others, { around: { p: pl, dist: P.r + rr + RULES.branchRest } });
     }
     const label = parentId ? `Make ${q(t.name)} a subtheme of ${q(nameOf(parentId))}` : `Move ${q(t.name)} to the top level`;
     commit({ parents: [{ themeId, parentId: parentId || null }], moves: [{ kind: 'theme', id: themeId, pos: storedPos('theme', themeId, p, ctx) }], label },
@@ -962,7 +1008,14 @@ export function initThemagic(state) {
       const up = t.parentId ? `move ${n === 1 ? 'it' : 'them'} up into ${q(nameOf(t.parentId))}` : `keep ${n === 1 ? 'it as a theme' : 'them as themes'} of ${n === 1 ? 'its' : 'their'} own`;
       withSubthemes = confirm(`${q(t.name)} has ${n === 1 ? 'a subtheme' : `${n} subthemes`}. Delete ${n === 1 ? 'it' : 'them'} too?\n\nOK: delete ${n === 1 ? 'it' : 'them'} too. Cancel: ${up}.`);
     }
-    const r = session()?.ops.deleteTheme(themeId, { withSubthemes });
+    let moves = null;
+    if (!withSubthemes && t.childIds.length) {
+      // Kept subthemes move up a level and stay where they're shown.
+      const ctx = ctxNow();
+      for (const c of t.childIds) ctx.parentOf.set(c, t.parentId || null);
+      moves = t.childIds.filter(c => lay.themes.get(c)).map(c => ({ kind: 'theme', id: c, pos: storedPos('theme', c, lay.themes.get(c), ctx) }));
+    }
+    const r = session()?.ops.deleteTheme(themeId, { withSubthemes, moves });
     if (r) {
       const label = `Deleted ${q(t.name)}${withSubthemes ? ' and its subthemes' : ''}`;
       fx.toast(toasts, label, { action: 'Undo', onAction: () => undoIfLatest(r) });
@@ -1039,6 +1092,10 @@ export function initThemagic(state) {
     document.body.appendChild(ghostEl);
     const release = hold();
     document.body.classList.add('tm-gesture');
+    dockDragging = true;
+    // No menu in the middle of the drag (it would stay open after the drop, holding teammates' changes back).
+    const noMenu = (e) => { e.preventDefault(); e.stopPropagation(); };
+    document.addEventListener('contextmenu', noMenu, true);
     let hover = null;
     const pid = startEvent?.pointerId;
     const mine = (e) => pid == null || e?.pointerId == null || e.pointerId === pid;
@@ -1070,6 +1127,8 @@ export function initThemagic(state) {
       document.removeEventListener('keydown', esc, true);
       window.removeEventListener('blur', cancel);
       document.removeEventListener('visibilitychange', cancel);
+      document.removeEventListener('contextmenu', noMenu, true);
+      dockDragging = false;
       document.body.classList.remove('tm-gesture');
       ghostEl.remove();
       labelEl.classList.add('hidden');
@@ -1098,7 +1157,7 @@ export function initThemagic(state) {
         });
         const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: new Set(off.map(c => c.id)) });
         for (const c of off) moves.push({ kind: 'code', id: c.id, pos: storedPos('code', c.id, codes.get(c.id), ctx) });
-        for (const [id, p] of st.codes) moves.push({ kind: 'code', id, pos: storedPos('code', id, p, ctx) });
+        for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
         commit({ moves, label: off.length === 1 ? `Put ${q(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map(m => m.id)) });
         dock.clearSelection();
       } finally { release(); }
@@ -1193,12 +1252,18 @@ export function initThemagic(state) {
         const a = toWorld(cam, 0, 0), z = toWorld(cam, w, h);
         exportMapImage({ state, model, lay, project: state.get('project'), toast: (t) => fx.toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y } });
       } break;
-      case 'help': hintEl.classList.toggle('hidden'); break;
+      case 'help': hintEl.classList.toggle('hidden'); placeHint(); break;
       default:
     }
   });
   hintEl.querySelector('.tm-hint-ok').addEventListener('click', () => { hintEl.classList.add('hidden'); storeSet('koali-themagic-hint', '1'); });
-  function maybeHint() { if (!storeGet('koali-themagic-hint')) hintEl.classList.remove('hidden'); }
+  function maybeHint() { if (!storeGet('koali-themagic-hint')) { hintEl.classList.remove('hidden'); placeHint(); } }
+  /** The hint card sits just below the toolbar, however many rows the toolbar takes. */
+  function placeHint() {
+    if (hintEl.classList.contains('hidden')) return;
+    const tb = root.querySelector('.tm-toolbar');
+    hintEl.style.top = `${tb.offsetTop + tb.offsetHeight + 10}px`;
+  }
   function updateReadOnly() {
     const ro = readOnly();
     lockEl.classList.toggle('hidden', !ro);
@@ -1207,7 +1272,7 @@ export function initThemagic(state) {
   }
 
   // ── Gestures ──
-  attachGestures(stage, {
+  const gestures = attachGestures(stage, {
     hit: hitOf,
     dragStart: (hit, start, e) => beginDrag(hit, start, e),
     dragMove: (local, e) => { if (drag) { drag.client = { x: e.clientX, y: e.clientY }; drag.edge = isOverStage(drag.client) ? edgePan(local) : null; dockEl.classList.toggle('tm-dock-drop', drag.kind === 'code' && isOverDock(drag.client)); } dragMoveAt(local, e); },
@@ -1230,8 +1295,8 @@ export function initThemagic(state) {
   function edgePan(local) {
     const { w, h } = viewSize();
     const m = 36, s = 9;
-    // Not along the dock side: you may be about to drop on it.
-    const x = local.x < m && local.x > 24 ? s : local.x > w - m ? -s : 0;
+    // Over the dock itself there's no panning (dragMove only asks while over the map).
+    const x = local.x < m ? s : local.x > w - m ? -s : 0;
     const y = local.y < m ? s : local.y > h - m ? -s : 0;
     return x || y ? { x, y } : null;
   }
@@ -1267,12 +1332,15 @@ export function initThemagic(state) {
   }
   // A keyboard pick-up ends (cancelled) if focus leaves the map or the mouse is used.
   stage.addEventListener('focusout', (e) => {
-    if (drag?.keyboard && !stage.contains(e.relatedTarget)) cancelDrag();
+    const to = e.relatedTarget;
+    if (drag?.keyboard && !(to === stage || to?.closest?.('.tm-node'))) cancelDrag(); // e.g. Tab into the toolbar
   });
   document.addEventListener('pointerdown', () => { if (drag?.keyboard) cancelDrag(); }, true);
   stage.addEventListener('keydown', (e) => {
     if (e.target.closest('.tm-ui') || e.metaKey || e.ctrlKey) return;
+    if (gestures.active || (drag && !drag.keyboard) || dockDragging) return; // the mouse has it (Space mustn't take the drag over)
     const key = focusedKey();
+    if (key && !renderer.inner(key)) { e.preventDefault(); return; } // fading out
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (drag?.keyboard) {
       if (arrows[e.key]) {
@@ -1325,12 +1393,15 @@ export function initThemagic(state) {
 
   // ── State ──
   for (const p of ['codebook.codes', 'themes', 'themeMap', 'codings', 'sources.manifest']) state.subscribe(p, schedule);
-  state.subscribe('ui.activeTab', (t) => { if (t === 'themagic') { schedule(); } else { if (drag) cancelDrag(); pending?.cancel(); } });
+  state.subscribe('ui.activeTab', (t) => { if (t === 'themagic') { schedule(); } else { gestures.cancel(); if (drag) cancelDrag(); pending?.cancel(); } });
   state.subscribe('ui.sync', () => { if (model) updateReadOnly(); });
   state.subscribe('project', () => { const pid = state.get('project.projectId') || null; if (pid !== projectId && visible()) schedule(); });
-  window.addEventListener('resize', () => { if (visible()) applyCamera(); });
-  window.addEventListener('blur', () => { if (drag) cancelDrag(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && drag) cancelDrag(); });
+  window.addEventListener('resize', () => { if (visible()) { applyCamera(); placeHint(); } });
+  // The toolbar wraps when the map narrows (the inspector opening, say): the hint follows.
+  if (window.ResizeObserver) new ResizeObserver(() => placeHint()).observe(root.querySelector('.tm-toolbar'));
+  // Leaving the window mid-drag: the release happens elsewhere, so end the gesture here (or the next one is swallowed).
+  window.addEventListener('blur', () => { gestures.cancel(); if (drag) cancelDrag(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { gestures.cancel(); if (drag) cancelDrag(); } });
 
   const api = {
     /** For tests: finish every animation at once. */

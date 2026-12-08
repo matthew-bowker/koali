@@ -310,3 +310,32 @@ export function storedPos(kind, id, p, ctx) {
   const o = centroid(themeIds.map(t => ctx.themePos.get(t)));
   return { x: r0(p.x - o.x), y: r0(p.y - o.y), f: codeFrame(themeIds) };
 }
+
+/**
+ * The nearest spot to `want` where a bubble of radius `r` clears every other
+ * bubble by `gap`: for a theme made from a menu or the keyboard, which nobody
+ * aimed between the others. With `around` ({ p, dist }), a subtheme: it
+ * looks on rings round its parent first, starting from the side of `want`.
+ * @param others  [{ p, r }] the bubbles already there
+ */
+export function clearSpot(want, r, others, { gap = 28, around = null } = {}) {
+  const fits = (q) => others.every(o => Math.hypot(o.p.x - q.x, o.p.y - q.y) >= o.r + r + gap);
+  if (!around && fits(want)) return round(want);
+  if (around) {
+    const base = Math.atan2(want.y - around.p.y, want.x - around.p.x);
+    for (let ring = 0; ring < 6; ring++) {
+      const d = around.dist + ring * (r + gap);
+      for (let k = 0; k < 24; k++) {
+        const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
+        const q = { x: around.p.x + d * dcos(a), y: around.p.y + d * dsin(a) };
+        if (fits(q)) return round(q);
+      }
+    }
+  }
+  for (let k = 1; k < 600; k++) {
+    const a = k * GOLDEN, d = Math.sqrt(k) * (r + gap) * 0.6;
+    const q = { x: want.x + d * dcos(a), y: want.y + d * dsin(a) };
+    if (fits(q)) return round(q);
+  }
+  return round(want);
+}

@@ -8,7 +8,8 @@
  * sub-codes, themes only hold codes that exist, the lead alone switches
  * independent coding, and so on. Rejected operations return null.
  */
-import { keyOf } from './schema.js';
+import { keyOf, splitKey } from './schema.js';
+import { breakCycles } from './projection.js';
 import { uuid } from '../utils/uuid.js';
 import { nextColor } from '../models/codebook.js';
 import { nextThemeColor } from '../models/theme.js';
@@ -38,18 +39,44 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     return false;
   }
   /**
-   * A subtheme link dropped to break a loop is still stored: changing any
-   * parent could bring it back (and quietly re-nest a theme). Whenever parents
-   * change, write down the parents as they're shown now for those themes.
+   * Two people can nest themes inside each other at once; the loop is broken
+   * by hiding its newest link. That link is still stored, so a change that
+   * breaks the loop (a new parent, a deletion) would bring it back and quietly
+   * re-nest a theme. Work out from what's stored (the screen can lag behind
+   * while a dialog is open) which hidden links `wanted` would bring back, so
+   * they can be cleared first.
+   * @param wanted  theme id → its new parent id (null: top level)
+   * @returns theme ids whose stored parent should be cleared
    */
-  function pinHiddenParents(changes, changing) {
-    const themes = view().themes.themes;
-    const live = new Set(themes.map(t => t.id));
-    for (const t of themes) {
-      if (changing.has(t.id)) continue;
-      const raw = engine.store.field(keyOf('theme', t.id), 'parentId')?.v || null;
-      if (raw && live.has(raw) && raw !== (t.parentId || null)) changes.push(f('theme', t.id, 'parentId', t.parentId || null));
+  function revivedParents(wanted, { deleting = new Set(), created = new Set() } = {}) {
+    const store = engine.store;
+    const live = new Set(created);
+    for (const key of store.keys('theme')) {
+      const e = store.get(key);
+      const id = splitKey(key).id;
+      if (!e || deleting.has(id) || store.value(key, 'deleted') || !e.fields.has('name')) continue;
+      live.add(id);
     }
+    const stored = new Map();
+    for (const id of live) {
+      const r = store.field(keyOf('theme', id), 'parentId');
+      if (r && typeof r.v === 'string' && r.v !== id && live.has(r.v)) stored.set(id, { to: r.v, h: r.h || '' });
+    }
+    const shown = new Map(stored);
+    breakCycles(shown);
+    const hidden = [...stored.keys()].filter(id => !shown.has(id) && !wanted.has(id));
+    if (!hidden.length) return [];
+    const after = new Map(stored);
+    for (const [id, p] of wanted) {
+      if (p && p !== id && live.has(p)) after.set(id, { to: p, h: '\uffff' }); // newest of all
+      else after.delete(id);
+    }
+    breakCycles(after);
+    return hidden.filter(id => after.has(id));
+  }
+  /** Clear revived links in a record of their own, before the change and outside undo (undo must not bring them back). */
+  function clearRevived(ids) {
+    if (ids.length) write(ids.map(id => f('theme', id, 'parentId', null)), 'Keep subthemes as they are shown', { noUndo: true });
   }
   const nextOrder = () => liveCodes().reduce((m, c) => (typeof c.order === 'number' && c.order > m ? c.order : m), 0) + 1;
 
@@ -160,6 +187,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       const cur = view().themes.themes.find(t => t.id === id);
       if (!cur) return null;
       const out = [];
+      let revived = [];
       for (const k of ['name', 'description', 'color']) if (k in changes) out.push(f('theme', id, k, changes[k]));
       if ('parentId' in changes && (changes.parentId || null) !== (cur.parentId || null)) {
         // Refuse a parent that's missing or inside this theme (a loop).
@@ -167,7 +195,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const p = changes.parentId || null;
         let ok = !p || themes.some(t => t.id === p);
         for (let x = p, n = 0; ok && x && n < 1000; x = themes.find(t => t.id === x)?.parentId, n++) if (x === id) ok = false;
-        if (ok) { out.push(f('theme', id, 'parentId', p)); pinHiddenParents(out, new Set([id])); }
+        if (ok) { out.push(f('theme', id, 'parentId', p)); revived = revivedParents(new Map([[id, p]])); }
       }
       if ('codeIds' in changes) {
         const next = new Set(changes.codeIds.filter(c => codeById(c)));
@@ -176,6 +204,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const members = engine.store.prefixed(keyOf('theme', id), 'm.').filter(([, r]) => r.v === true).map(([c]) => c);
         for (const c of members) { const r = v.resolveCode ? v.resolveCode(c) : c; if (!r || !next.has(r)) out.push(f('theme', id, `m.${c}`, false)); }
       }
+      if (out.length) clearRevived(revived);
       return write(out, 'Edit theme');
     },
     addCodesToTheme(id, codeIds) {
@@ -194,16 +223,41 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     },
     /**
      * Delete a theme. Its subthemes are deleted too (withSubthemes) or move up
-     * to the top level; either way it's written out, so every version of Koali
-     * agrees and undo brings it all back.
+     * a level, into its parent (or to the top level); either way it's written
+     * out, so every version of Koali agrees and undo brings it all back. Kept
+     * subthemes stay where they are on the map: `moves` (from the map, which
+     * knows where everything is shown) or worked out from the stored places.
      */
-    deleteTheme(id, { withSubthemes = false, moves = [] } = {}) {
-      const themes = view().themes.themes;
+    deleteTheme(id, { withSubthemes = false, moves = null } = {}) {
+      const v = view();
+      const themes = v.themes.themes;
       const t = themes.find(x => x.id === id);
       if (!t) return write([f('theme', id, 'deleted', true)], 'Delete theme'); // already gone here: still record it
       const family = [];
       const stack = [id];
       while (stack.length) { const cur = stack.pop(); if (family.includes(cur)) continue; family.push(cur); stack.push(...(themes.find(x => x.id === cur)?.childIds || [])); }
+      if (!moves) {
+        // A kept subtheme's place was relative to this theme; this theme's is relative to the new frame.
+        moves = [];
+        const map = v.themeMap || {};
+        const placed = (tid, frame) => {
+          for (const src of [map.themes, map.autoThemes]) {
+            const p = src?.[tid];
+            if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && (p.f || '') === frame) return p;
+          }
+          return null;
+        };
+        const frame = t.parentId ? `t:${t.parentId}` : '';
+        const here = placed(id, frame);
+        for (const c of withSubthemes ? [] : t.childIds || []) {
+          const there = placed(c, `t:${id}`);
+          if (!here || !there) continue;
+          // Saved as a chosen place (part of this deliberate change): an older place in the new frame mustn't win.
+          const pos = { x: here.x + there.x, y: here.y + there.y };
+          if (frame) pos.f = frame;
+          moves.push({ kind: 'theme', id: c, pos });
+        }
+      }
       const r = ops.editMap({
         deletes: withSubthemes ? family : [id],
         // Kept subthemes move up a level (to its parent, or the top level).
@@ -250,6 +304,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       const parentOf = new Map(themeList.map(t => [t.id, t.parentId || null]));
       for (const c of creates) if (created.has(c.id)) parentOf.set(c.id, null);
       const wantParents = [...parents, ...creates.filter(c => created.has(c.id) && c.parentId).map(c => ({ themeId: c.id, parentId: c.parentId }))];
+      const parentChanges = new Map();
       for (const pc of wantParents) {
         const p = pc.parentId || null;
         if (!liveTheme(pc.themeId) || (p && !liveTheme(p))) { dropped.push({ kind: 'parent', id: pc.themeId, reason: 'gone' }); continue; }
@@ -257,10 +312,9 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         for (let cur = p, n = 0; cur && n < 1000; cur = parentOf.get(cur), n++) if (cur === pc.themeId) { loop = true; break; }
         if (loop) { dropped.push({ kind: 'parent', id: pc.themeId, reason: 'loop' }); continue; }
         parentOf.set(pc.themeId, p);
+        parentChanges.set(pc.themeId, p);
         changes.push(f('theme', pc.themeId, 'parentId', p));
       }
-      const parentChanged = changes.filter(c => c.field === 'parentId').map(c => c.key.slice(6));
-      if (parentChanged.length) pinHiddenParents(changes, new Set([...parentChanged, ...created]));
       for (const t of ties) {
         if (!liveTheme(t.themeId) || !codeById(t.codeId)) { dropped.push({ kind: 'tie', id: t.codeId, themeId: t.themeId, reason: 'gone' }); continue; }
         changes.push(f('theme', t.themeId, `m.${t.codeId}`, true));
@@ -283,12 +337,15 @@ export function createOps(engine, { view, onRecord = () => {} }) {
           const clamp = (n) => Math.max(-1e6, Math.min(1e6, Math.round(n)));
           pos = { x: clamp(x), y: clamp(y) };
           if (typeof m.pos.f === 'string' && m.pos.f) pos.f = m.pos.f.slice(0, 64);
+          // A nudge names the place it moves (see the projection); only automatic placements can.
+          if (m.auto && typeof m.pos.over === 'string' && m.pos.over && m.pos.over.length <= 128) pos.over = m.pos.over;
         }
         // `auto`: Koali's own placement (housekeeping), kept apart so it never beats a place someone chose.
         changes.push(f(m.kind, m.id, m.auto ? 'apos' : 'pos', pos));
       }
       for (const id of deleting) changes.push(f('theme', id, 'deleted', true));
       if (!changes.length) return { rec: null, dropped };
+      if (parentChanges.size || deleting.size) clearRevived(revivedParents(parentChanges, { deleting, created }));
       const rec = write(changes, label, { noUndo });
       return rec ? { rec, dropped } : null;
     },

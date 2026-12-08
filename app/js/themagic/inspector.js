@@ -16,6 +16,12 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
   let current = null; // { kind, id }
   let model = null;
   let release = null;
+  let arriving = false; // show() of another item while focus is in here: focus goes to the panel
+  root.tabIndex = -1;
+
+  // A control is known again after a redraw by its kind and data (a passage by its ids, a swatch by its colour…).
+  const FOCUSABLE = 'button, input, textarea, select';
+  const sigOf = (el) => `${el.tagName}|${el.classList[0] || ''}|${JSON.stringify({ ...el.dataset })}`;
 
   root.addEventListener('focusin', (e) => { if (e.target.matches('input, textarea, select') && !release) release = hold(); });
   root.addEventListener('focusout', (e) => {
@@ -60,9 +66,10 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     if (!current || !model) { root.classList.add('hidden'); return; }
     // Which control had focus, so it can have it back after the redraw.
     const ae = root.contains(document.activeElement) ? document.activeElement : null;
-    const focusSel = ae ? (ae.dataset.color ? `.color-swatch[data-color="${ae.dataset.color}"]`
-      : ae.dataset.untie ? `[data-untie="${ae.dataset.untie}"]` : ae.dataset.untieTheme ? `[data-untie-theme="${ae.dataset.untieTheme}"]`
-        : ae.classList.contains('tm-insp-close') ? '.tm-insp-close' : ae.classList.contains('tm-insp-add') ? '.tm-insp-add' : null) : null;
+    const focusSig = ae && ae !== root ? sigOf(ae) : null;
+    const focusIdx = ae ? [...root.querySelectorAll(FOCUSABLE)].indexOf(ae) : -1;
+    const moving = arriving;
+    arriving = false;
     const ro = readOnly();
     const dis = ro ? 'disabled' : '';
     const moved = movedBy(current.kind, current.id);
@@ -119,7 +126,12 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     }
     root.classList.remove('hidden');
     wire();
-    if (focusSel) (root.querySelector(focusSel) || root.querySelector('.tm-insp-name'))?.focus({ preventScroll: true });
+    if (ae) {
+      const all = [...root.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled);
+      // The same control if it's still here; after following a link, the panel itself; else whatever is in its place.
+      const back = moving ? root : (focusSig && all.find(el => sigOf(el) === focusSig)) || all[Math.min(Math.max(focusIdx, 0), all.length - 1)] || root;
+      back.focus({ preventScroll: true });
+    }
   }
 
   function wire() {
@@ -149,7 +161,12 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     root.querySelectorAll('.tm-passage').forEach(b => b.addEventListener('click', () => actions.openPassage(b.dataset)));
   }
 
-  function show(kind, id) { current = { kind, id }; render(); actions.focusItem?.(kind, id); }
+  function show(kind, id) {
+    arriving = root.contains(document.activeElement) && (current?.kind !== kind || current?.id !== id);
+    current = { kind, id };
+    render();
+    actions.focusItem?.(kind, id);
+  }
   function close() {
     release?.(); release = null;
     current = null;

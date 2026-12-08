@@ -22,8 +22,10 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
 
   function render() {
     if (!model) return;
-    // Keep keyboard focus on the same row across a redraw (teammates' changes redraw the list).
-    const focusedId = body.contains(document.activeElement) ? document.activeElement.closest('.tm-dock-row')?.dataset.codeId : null;
+    // Keep keyboard focus on the same row or heading across a redraw (teammates' changes redraw the list).
+    const ae = body.contains(document.activeElement) ? document.activeElement : null;
+    const focusedId = ae?.closest('.tm-dock-row')?.dataset.codeId || null;
+    const focusedSection = ae?.closest('.tm-dock-section')?.dataset.section || null;
     const q = search.value.trim().toLowerCase();
     const rows = model.dock.map(d => ({ ...d, c: model.codeById.get(d.id) })).filter(r => r.c && (!q || r.c.name.toLowerCase().includes(q)));
     const off = rows.filter(r => !r.c.onMap), on = rows.filter(r => r.c.onMap);
@@ -41,11 +43,14 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
       <div class="tm-dock-list${closed.has(key) ? ' hidden' : ''}">${list.length ? list.map(row).join('') : `<div class="tm-dock-empty">${empty}</div>`}</div>`;
     body.innerHTML = section('off', 'Not on the map', off, q ? 'No matches.' : model.dock.length ? 'Every code is on the map.' : 'No codes yet. Make codes in the Workspace, then sort them here.')
       + section('on', 'On the map', on, q ? 'No matches.' : 'Nothing yet.');
-    const rowsNow = [...body.querySelectorAll('.tm-dock-row')];
+    // One Tab stop for the list, always on a row you can see (a closed section's rows can't take it).
+    const rowsNow = shownRows();
     const stop = rowsNow.find(r => r.dataset.codeId === (focusedId || current)) || rowsNow[0];
     if (stop) stop.tabIndex = 0;
     if (focusedId && stop?.dataset.codeId === focusedId) stop.focus({ preventScroll: true });
+    else if (focusedSection) body.querySelector(`.tm-dock-section[data-section="${focusedSection}"]`)?.focus({ preventScroll: true });
   }
+  const shownRows = () => [...body.querySelectorAll('.tm-dock-list:not(.hidden) .tm-dock-row')];
 
   search.addEventListener('input', render);
   body.addEventListener('click', (e) => {
@@ -55,7 +60,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     if (!r) return;
     const id = r.dataset.codeId;
     if (e.shiftKey && lastClicked) {
-      const ids = [...body.querySelectorAll('.tm-dock-row')].map(x => x.dataset.codeId);
+      const ids = shownRows().map(x => x.dataset.codeId);
       const a = ids.indexOf(lastClicked), b = ids.indexOf(id);
       if (a >= 0 && b >= 0) for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(x);
     } else if (e.metaKey || e.ctrlKey) {
@@ -79,7 +84,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate?.(r.dataset.codeId, { keyboard: true }); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const rows = [...body.querySelectorAll('.tm-dock-row')];
+      const rows = shownRows();
       rows[rows.indexOf(r) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
     }
   });

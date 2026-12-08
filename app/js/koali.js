@@ -2555,6 +2555,27 @@
     const o = centroid(themeIds.map((t) => ctx.themePos.get(t)));
     return { x: r0(p.x - o.x), y: r0(p.y - o.y), f: codeFrame(themeIds) };
   }
+  function clearSpot(want, r, others, { gap = 28, around = null } = {}) {
+    const fits = (q3) => others.every((o) => Math.hypot(o.p.x - q3.x, o.p.y - q3.y) >= o.r + r + gap);
+    if (!around && fits(want)) return round(want);
+    if (around) {
+      const base = Math.atan2(want.y - around.p.y, want.x - around.p.x);
+      for (let ring = 0; ring < 6; ring++) {
+        const d = around.dist + ring * (r + gap);
+        for (let k = 0; k < 24; k++) {
+          const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
+          const q3 = { x: around.p.x + d * dcos(a), y: around.p.y + d * dsin(a) };
+          if (fits(q3)) return round(q3);
+        }
+      }
+    }
+    for (let k = 1; k < 600; k++) {
+      const a = k * GOLDEN, d = Math.sqrt(k) * (r + gap) * 0.6;
+      const q3 = { x: want.x + d * dcos(a), y: want.y + d * dsin(a) };
+      if (fits(q3)) return round(q3);
+    }
+    return round(want);
+  }
 
   // app/js/text/canonical.js
   var TEXT_VERSION = 1;
@@ -6201,7 +6222,7 @@ ${serializeElement(root)}
   var str2 = (v) => typeof v === "string";
   var bool = (v) => typeof v === "boolean";
   var num = (v) => typeof v === "number" && Number.isFinite(v);
-  var isMapPos = (v) => isObj2(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || str2(v.f) && v.f.length <= 64);
+  var isMapPos = (v) => isObj2(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || str2(v.f) && v.f.length <= 64) && (v.over == null || str2(v.over) && v.over.length <= 128);
   var FIELD_TYPES = {
     name: str2,
     title: str2,
@@ -6224,7 +6245,8 @@ ${serializeElement(root)}
     // A place on the Themagic map: whole numbers, relative to the frame `f` names
     // (a subtheme's parent, or a code's themes); absolute when there's no `f`.
     pos: isMapPos,
-    // Where Koali placed it automatically, kept so it doesn't jump; any `pos` (placed by someone) wins.
+    // Where Koali placed it automatically, kept so it doesn't jump; any `pos` (placed by someone) wins,
+    // except over a nudge: an `apos` whose `over` names the clock of the very `pos` it moved.
     apos: isMapPos
   };
   var PREFIX_TYPES = { "m.": bool, "t.": bool, "l.": bool, "a.": (v) => str2(v) || num(v) || bool(v) };
@@ -7828,16 +7850,21 @@ ${serializeElement(root)}
         return [...out];
       };
       for (const t of themes) if (t.childIds.length) t.allCodeIds = rollup(t).sort((x3, y) => codeOrder.get(x3) - codeOrder.get(y));
+      const placed = (e) => {
+        const p = val(e, "pos", null), a = val(e, "apos", null);
+        if (isPos2(p) && isPos2(a) && typeof a.over === "string" && a.over === fieldH(e, "pos")) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
+        return p;
+      };
       const mapThemes = {}, mapCodes = {}, autoThemes = {}, autoCodes = {};
       for (const t of themes) {
         const e = liveThemes.get(t.id);
-        const p = val(e, "pos", null), a = val(e, "apos", null);
+        const p = placed(e), a = val(e, "apos", null);
         if (isPos2(p)) mapThemes[t.id] = p;
         if (isPos2(a)) autoThemes[t.id] = a;
       }
       for (const c of codes) {
         const e = rawCodes.get(c.id);
-        const p = val(e, "pos", null), a = val(e, "apos", null);
+        const p = placed(e), a = val(e, "apos", null);
         if (isPos2(p)) mapCodes[c.id] = p;
         if (isPos2(a)) autoCodes[c.id] = a;
       }
@@ -7963,14 +7990,34 @@ ${serializeElement(root)}
       }
       return false;
     }
-    function pinHiddenParents(changes, changing) {
-      const themes = view().themes.themes;
-      const live = new Set(themes.map((t) => t.id));
-      for (const t of themes) {
-        if (changing.has(t.id)) continue;
-        const raw = engine.store.field(keyOf("theme", t.id), "parentId")?.v || null;
-        if (raw && live.has(raw) && raw !== (t.parentId || null)) changes.push(f("theme", t.id, "parentId", t.parentId || null));
+    function revivedParents(wanted, { deleting = /* @__PURE__ */ new Set(), created = /* @__PURE__ */ new Set() } = {}) {
+      const store = engine.store;
+      const live = new Set(created);
+      for (const key of store.keys("theme")) {
+        const e = store.get(key);
+        const id = splitKey(key).id;
+        if (!e || deleting.has(id) || store.value(key, "deleted") || !e.fields.has("name")) continue;
+        live.add(id);
       }
+      const stored = /* @__PURE__ */ new Map();
+      for (const id of live) {
+        const r = store.field(keyOf("theme", id), "parentId");
+        if (r && typeof r.v === "string" && r.v !== id && live.has(r.v)) stored.set(id, { to: r.v, h: r.h || "" });
+      }
+      const shown = new Map(stored);
+      breakCycles(shown);
+      const hidden = [...stored.keys()].filter((id) => !shown.has(id) && !wanted.has(id));
+      if (!hidden.length) return [];
+      const after = new Map(stored);
+      for (const [id, p] of wanted) {
+        if (p && p !== id && live.has(p)) after.set(id, { to: p, h: "￿" });
+        else after.delete(id);
+      }
+      breakCycles(after);
+      return hidden.filter((id) => after.has(id));
+    }
+    function clearRevived(ids2) {
+      if (ids2.length) write(ids2.map((id) => f("theme", id, "parentId", null)), "Keep subthemes as they are shown", { noUndo: true });
     }
     const nextOrder = () => liveCodes().reduce((m, c) => typeof c.order === "number" && c.order > m ? c.order : m, 0) + 1;
     const ops2 = {
@@ -8089,6 +8136,7 @@ ${serializeElement(root)}
         const cur = view().themes.themes.find((t) => t.id === id);
         if (!cur) return null;
         const out = [];
+        let revived = [];
         for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("theme", id, k, changes[k]));
         if ("parentId" in changes && (changes.parentId || null) !== (cur.parentId || null)) {
           const themes = view().themes.themes;
@@ -8097,7 +8145,7 @@ ${serializeElement(root)}
           for (let x3 = p, n = 0; ok && x3 && n < 1e3; x3 = themes.find((t) => t.id === x3)?.parentId, n++) if (x3 === id) ok = false;
           if (ok) {
             out.push(f("theme", id, "parentId", p));
-            pinHiddenParents(out, /* @__PURE__ */ new Set([id]));
+            revived = revivedParents(/* @__PURE__ */ new Map([[id, p]]));
           }
         }
         if ("codeIds" in changes) {
@@ -8110,6 +8158,7 @@ ${serializeElement(root)}
             if (!r || !next.has(r)) out.push(f("theme", id, `m.${c}`, false));
           }
         }
+        if (out.length) clearRevived(revived);
         return write(out, "Edit theme");
       },
       addCodesToTheme(id, codeIds) {
@@ -8127,11 +8176,14 @@ ${serializeElement(root)}
       },
       /**
        * Delete a theme. Its subthemes are deleted too (withSubthemes) or move up
-       * to the top level; either way it's written out, so every version of Koali
-       * agrees and undo brings it all back.
+       * a level, into its parent (or to the top level); either way it's written
+       * out, so every version of Koali agrees and undo brings it all back. Kept
+       * subthemes stay where they are on the map: `moves` (from the map, which
+       * knows where everything is shown) or worked out from the stored places.
        */
-      deleteTheme(id, { withSubthemes = false, moves = [] } = {}) {
-        const themes = view().themes.themes;
+      deleteTheme(id, { withSubthemes = false, moves = null } = {}) {
+        const v = view();
+        const themes = v.themes.themes;
         const t = themes.find((x3) => x3.id === id);
         if (!t) return write([f("theme", id, "deleted", true)], "Delete theme");
         const family = [];
@@ -8141,6 +8193,26 @@ ${serializeElement(root)}
           if (family.includes(cur)) continue;
           family.push(cur);
           stack.push(...themes.find((x3) => x3.id === cur)?.childIds || []);
+        }
+        if (!moves) {
+          moves = [];
+          const map = v.themeMap || {};
+          const placed = (tid, frame2) => {
+            for (const src of [map.themes, map.autoThemes]) {
+              const p = src?.[tid];
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && (p.f || "") === frame2) return p;
+            }
+            return null;
+          };
+          const frame = t.parentId ? `t:${t.parentId}` : "";
+          const here = placed(id, frame);
+          for (const c of withSubthemes ? [] : t.childIds || []) {
+            const there = placed(c, `t:${id}`);
+            if (!here || !there) continue;
+            const pos2 = { x: here.x + there.x, y: here.y + there.y };
+            if (frame) pos2.f = frame;
+            moves.push({ kind: "theme", id: c, pos: pos2 });
+          }
         }
         const r = ops2.editMap({
           deletes: withSubthemes ? family : [id],
@@ -8191,6 +8263,7 @@ ${serializeElement(root)}
         const parentOf = new Map(themeList.map((t) => [t.id, t.parentId || null]));
         for (const c of creates) if (created.has(c.id)) parentOf.set(c.id, null);
         const wantParents = [...parents, ...creates.filter((c) => created.has(c.id) && c.parentId).map((c) => ({ themeId: c.id, parentId: c.parentId }))];
+        const parentChanges = /* @__PURE__ */ new Map();
         for (const pc of wantParents) {
           const p = pc.parentId || null;
           if (!liveTheme(pc.themeId) || p && !liveTheme(p)) {
@@ -8207,10 +8280,9 @@ ${serializeElement(root)}
             continue;
           }
           parentOf.set(pc.themeId, p);
+          parentChanges.set(pc.themeId, p);
           changes.push(f("theme", pc.themeId, "parentId", p));
         }
-        const parentChanged = changes.filter((c) => c.field === "parentId").map((c) => c.key.slice(6));
-        if (parentChanged.length) pinHiddenParents(changes, /* @__PURE__ */ new Set([...parentChanged, ...created]));
         for (const t of ties) {
           if (!liveTheme(t.themeId) || !codeById(t.codeId)) {
             dropped.push({ kind: "tie", id: t.codeId, themeId: t.themeId, reason: "gone" });
@@ -8242,11 +8314,13 @@ ${serializeElement(root)}
             const clamp2 = (n) => Math.max(-1e6, Math.min(1e6, Math.round(n)));
             pos2 = { x: clamp2(x3), y: clamp2(y) };
             if (typeof m.pos.f === "string" && m.pos.f) pos2.f = m.pos.f.slice(0, 64);
+            if (m.auto && typeof m.pos.over === "string" && m.pos.over && m.pos.over.length <= 128) pos2.over = m.pos.over;
           }
           changes.push(f(m.kind, m.id, m.auto ? "apos" : "pos", pos2));
         }
         for (const id of deleting) changes.push(f("theme", id, "deleted", true));
         if (!changes.length) return { rec: null, dropped };
+        if (parentChanges.size || deleting.size) clearRevived(revivedParents(parentChanges, { deleting, created }));
         const rec = write(changes, label, { noUndo });
         return rec ? { rec, dropped } : null;
       },
@@ -13508,8 +13582,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         console.error("Themagic frame failed:", e);
         more = true;
       }
-      if (more) raf = requestAnimationFrame(tick2);
-      else last = 0;
+      if (more) {
+        if (!raf) raf = requestAnimationFrame(tick2);
+      } else if (!raf) last = 0;
     };
     return {
       wake() {
@@ -13715,7 +13790,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY };
     };
     function onDown(e) {
-      if (press) return;
+      if (press) {
+        if (e.pointerId == null || e.pointerId !== press.pointerId) return;
+        onCancel();
+      }
       if (e.button !== void 0 && e.button !== 0) return;
       if (e.target.closest(".tm-ui")) return;
       const hit = h.hit(e.target);
@@ -13794,14 +13872,16 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     stage.addEventListener("contextmenu", (e) => {
       if (e.target.closest(".tm-ui")) return;
       e.preventDefault();
-      if (press) return;
+      if (press?.started) return;
+      if (press) finish();
       h.context(h.hit(e.target), e);
     });
     return {
       get active() {
         return !!press?.started;
       },
-      cancel: onCancel
+      /** End whatever is in progress, as if cancelled (the window lost focus mid-drag). */
+      cancel: () => onCancel()
     };
   }
 
@@ -13972,7 +14052,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const closed = /* @__PURE__ */ new Set();
     function render() {
       if (!model) return;
-      const focusedId = body.contains(document.activeElement) ? document.activeElement.closest(".tm-dock-row")?.dataset.codeId : null;
+      const ae = body.contains(document.activeElement) ? document.activeElement : null;
+      const focusedId = ae?.closest(".tm-dock-row")?.dataset.codeId || null;
+      const focusedSection = ae?.closest(".tm-dock-section")?.dataset.section || null;
       const q3 = search.value.trim().toLowerCase();
       const rows = model.dock.map((d) => ({ ...d, c: model.codeById.get(d.id) })).filter((r) => r.c && (!q3 || r.c.name.toLowerCase().includes(q3)));
       const off = rows.filter((r) => !r.c.onMap), on = rows.filter((r) => r.c.onMap);
@@ -13989,11 +14071,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       <button type="button" class="tm-dock-section${closed.has(key) ? " closed" : ""}" data-section="${key}" aria-expanded="${!closed.has(key)}">${title} <span>${list3.length}</span></button>
       <div class="tm-dock-list${closed.has(key) ? " hidden" : ""}">${list3.length ? list3.map(row).join("") : `<div class="tm-dock-empty">${empty}</div>`}</div>`;
       body.innerHTML = section("off", "Not on the map", off, q3 ? "No matches." : model.dock.length ? "Every code is on the map." : "No codes yet. Make codes in the Workspace, then sort them here.") + section("on", "On the map", on, q3 ? "No matches." : "Nothing yet.");
-      const rowsNow = [...body.querySelectorAll(".tm-dock-row")];
+      const rowsNow = shownRows();
       const stop = rowsNow.find((r) => r.dataset.codeId === (focusedId || current)) || rowsNow[0];
       if (stop) stop.tabIndex = 0;
       if (focusedId && stop?.dataset.codeId === focusedId) stop.focus({ preventScroll: true });
+      else if (focusedSection) body.querySelector(`.tm-dock-section[data-section="${focusedSection}"]`)?.focus({ preventScroll: true });
     }
+    const shownRows = () => [...body.querySelectorAll(".tm-dock-list:not(.hidden) .tm-dock-row")];
     search.addEventListener("input", render);
     body.addEventListener("click", (e) => {
       const sec = e.target.closest(".tm-dock-section");
@@ -14008,7 +14092,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (!r) return;
       const id = r.dataset.codeId;
       if (e.shiftKey && lastClicked) {
-        const ids2 = [...body.querySelectorAll(".tm-dock-row")].map((x3) => x3.dataset.codeId);
+        const ids2 = shownRows().map((x3) => x3.dataset.codeId);
         const a = ids2.indexOf(lastClicked), b = ids2.indexOf(id);
         if (a >= 0 && b >= 0) for (const x3 of ids2.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(x3);
       } else if (e.metaKey || e.ctrlKey) {
@@ -14036,7 +14120,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         onActivate?.(r.dataset.codeId, { keyboard: true });
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const rows = [...body.querySelectorAll(".tm-dock-row")];
+        const rows = shownRows();
         rows[rows.indexOf(r) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
       }
     });
@@ -14110,6 +14194,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     let current = null;
     let model = null;
     let release = null;
+    let arriving = false;
+    root.tabIndex = -1;
+    const FOCUSABLE = "button, input, textarea, select";
+    const sigOf = (el2) => `${el2.tagName}|${el2.classList[0] || ""}|${JSON.stringify({ ...el2.dataset })}`;
     root.addEventListener("focusin", (e) => {
       if (e.target.matches("input, textarea, select") && !release) release = hold();
     });
@@ -14162,7 +14250,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         return;
       }
       const ae = root.contains(document.activeElement) ? document.activeElement : null;
-      const focusSel = ae ? ae.dataset.color ? `.color-swatch[data-color="${ae.dataset.color}"]` : ae.dataset.untie ? `[data-untie="${ae.dataset.untie}"]` : ae.dataset.untieTheme ? `[data-untie-theme="${ae.dataset.untieTheme}"]` : ae.classList.contains("tm-insp-close") ? ".tm-insp-close" : ae.classList.contains("tm-insp-add") ? ".tm-insp-add" : null : null;
+      const focusSig = ae && ae !== root ? sigOf(ae) : null;
+      const focusIdx = ae ? [...root.querySelectorAll(FOCUSABLE)].indexOf(ae) : -1;
+      const moving = arriving;
+      arriving = false;
       const ro = readOnly();
       const dis = ro ? "disabled" : "";
       const moved = movedBy(current.kind, current.id);
@@ -14231,7 +14322,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
       root.classList.remove("hidden");
       wire();
-      if (focusSel) (root.querySelector(focusSel) || root.querySelector(".tm-insp-name"))?.focus({ preventScroll: true });
+      if (ae) {
+        const all = [...root.querySelectorAll(FOCUSABLE)].filter((el2) => !el2.disabled);
+        const back = moving ? root : focusSig && all.find((el2) => sigOf(el2) === focusSig) || all[Math.min(Math.max(focusIdx, 0), all.length - 1)] || root;
+        back.focus({ preventScroll: true });
+      }
     }
     function wire() {
       const { kind, id } = current;
@@ -14287,6 +14382,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       root.querySelectorAll(".tm-passage").forEach((b) => b.addEventListener("click", () => actions.openPassage(b.dataset)));
     }
     function show2(kind, id) {
+      arriving = root.contains(document.activeElement) && (current?.kind !== kind || current?.id !== id);
       current = { kind, id };
       render();
       actions.focusItem?.(kind, id);
@@ -14408,6 +14504,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (!el2.contains(e.relatedTarget)) setTimeout(() => {
           if (!el2.contains(document.activeElement) && document.hasFocus()) finish(null);
         }, 0);
+      });
+      el2.addEventListener("mousedown", (e) => {
+        if (!e.target.closest("button, input")) e.preventDefault();
       });
       const outside = (e) => {
         if (!el2.contains(e.target)) finish(null);
@@ -14699,6 +14798,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const pins = /* @__PURE__ */ new Map();
     const spawn = /* @__PURE__ */ new Map();
     let pending = null;
+    let dockDragging = false;
     let queued = false;
     const visible = () => state2.get("ui.activeTab") === "themagic" && document.getElementById("tab-themagic")?.classList.contains("active");
     const disp = (key) => springs.get(key) || null;
@@ -14729,6 +14829,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       });
       lay = layout(model);
       pins.clear();
+      const focusGone = layer.contains(document.activeElement) ? document.activeElement.closest(".tm-node")?.dataset.key || null : null;
+      const focusAt = focusGone ? disp(focusGone) : null;
       const { added, removed } = renderer.sync(model);
       const now = performance.now();
       for (const id of added.themes) {
@@ -14748,7 +14850,20 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       spawn.clear();
       for (const r of [...removed.themes, ...removed.codes]) {
         springs.remove(`${removed.themes.includes(r) ? "t" : "c"}:${r.id}`);
+        r.el.inert = true;
         vanish(r.el, reduced());
+      }
+      if (focusGone && !renderer.nodes.has(focusGone)) {
+        let best = null, bestD = Infinity;
+        if (focusAt) for (const [k] of renderer.nodes) {
+          const it = springs.get(k);
+          const d = it ? dist(it, focusAt) : Infinity;
+          if (d < bestD) {
+            bestD = d;
+            best = k;
+          }
+        }
+        (best && renderer.inner(best) || stage).focus({ preventScroll: true });
       }
       for (const s of removed.strings) s.el.remove();
       for (const b of removed.branches) b.el.remove();
@@ -15035,6 +15150,12 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
       if (moves.length) session()?.ops.editMap({ moves, label: "Fix the map layout", noUndo: true });
     }
+    function nudge(id, p, ctx) {
+      const pos2 = storedPos("code", id, p, ctx);
+      const r = session()?.engine.store.field(`code:${id}`, "pos");
+      if (r?.h && r.v && typeof r.v === "object") pos2.over = r.h;
+      return { kind: "code", id, auto: true, pos: pos2 };
+    }
     const ctxNow = (themePos = lay.themes) => ({
       themePos,
       parentOf: new Map(model.themes.map((t) => [t.id, t.parentId])),
@@ -15077,6 +15198,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     function beginDrag(hit, startLocal, mods, keyboard = false) {
       if (readOnly() || !model || pending) return false;
+      if (keyboard && (gestures.active || drag && !drag.keyboard || dockDragging)) return false;
       if (drag) cancelDrag();
       const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
       if (hit.kind === "chip") {
@@ -15193,6 +15315,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       labelEl.classList.toggle("tm-label-warn", ["untie", "refused", "dock", "unnest"].includes(d.result?.outcome));
       const sp = d.keyboard ? toScreen(cam, d.at.x, d.at.y) : d.screen;
       labelEl.style.transform = `translate(${Math.round(sp.x + 16)}px, ${Math.round(sp.y + 20)}px)`;
+      loop.wake();
     }
     function updateDwell(now) {
       const d = drag;
@@ -15329,7 +15452,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const ctx = ctxNow();
       ctx.themesOf.set(c.id, [...themesAfter].sort());
       const moves = [{ kind: "code", id: c.id, pos: storedPos("code", c.id, final, ctx) }];
-      for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+      for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
       for (const tid of r.untie) {
         const p = renderer.strings.get(`${tid}|${c.id}`);
         if (p) {
@@ -15414,7 +15537,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const ctx = ctxNow(themes);
       ctx.parentOf.set(t.id, parentAfter);
       const moves = [{ kind: "theme", id: t.id, pos: storedPos("theme", t.id, finalPos, ctx) }];
-      for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+      for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
       const parents = r.nest || r.unnest ? [{ themeId: t.id, parentId: parentAfter }] : [];
       if (r.unnest) {
         const p = renderer.branches.get(`${t.parentId}>${t.id}`);
@@ -15457,14 +15580,17 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         }
         p = { x: x3 / codes.length, y: y / codes.length - 90 };
       }
+      const others = () => model.themes.map((t) => ({ p: lay.themes.get(t.id), r: t.r })).filter((o) => o.p);
+      const aroundOf = (rr) => parentId && lay.themes.get(parentId) ? { p: lay.themes.get(parentId), dist: model.themeById.get(parentId).r + rr + RULES.branchRest } : null;
+      const depthOf = () => parentId ? model.themeById.get(parentId).depth + 1 : 0;
       if (!p && parentId) {
         const pp = lay.themes.get(parentId);
-        const P = model.themeById.get(parentId);
-        p = { x: pp.x + 40 * (model.themeById.get(parentId).childIds.length % 5 - 2), y: pp.y + P.r + 64 + RULES.branchRest };
+        p = { x: pp.x, y: pp.y + 1 };
       }
       if (!p) p = centreWorld();
+      const r = bubbleRadius("", codes.length, depthOf());
+      p = clearSpot(p, r, others(), { around: aroundOf(r) });
       if (dropAt) pins.set(`c:${dropAt.id}`, dropAt.p);
-      const r = bubbleRadius("", codes.length, parentId ? model.themeById.get(parentId).depth + 1 : 0);
       const node = document.createElement("div");
       node.className = "tm-node tm-provisional";
       node.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
@@ -15493,26 +15619,31 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         }
         node.remove();
         freshen();
+        const live2 = codes.filter((cid) => model.codeById.has(cid));
+        if (live2.length < codes.length) toast(toasts, "A teammate has just removed one of its codes, so that one wasn’t added.");
+        if (parentId && !model.themeById.has(parentId)) parentId = null;
+        const rr = bubbleRadius(name, live2.length, depthOf());
+        const at2 = clearSpot(p, rr, others(), { around: aroundOf(rr) });
         const creates = [{ id, name, color: color2, parentId }];
         const themePos = new Map(lay.themes);
-        themePos.set(id, p);
+        themePos.set(id, at2);
         const parentOf = new Map(model.themes.map((t) => [t.id, t.parentId]));
         parentOf.set(id, parentId);
         const themesOf = new Map(model.codes.map((c) => [c.id, c.themeIds]));
-        for (const cid of codes) themesOf.set(cid, [...model.codeById.get(cid)?.themeIds || [], id].sort());
+        for (const cid of live2) themesOf.set(cid, [...model.codeById.get(cid)?.themeIds || [], id].sort());
         const ctx = { themePos, parentOf, themesOf };
-        const moves = [{ kind: "theme", id, pos: storedPos("theme", id, p, ctx) }];
-        for (const cid of codes) {
+        const moves = [{ kind: "theme", id, pos: storedPos("theme", id, at2, ctx) }];
+        for (const cid of live2) {
           const c = model.codeById.get(cid);
           const cp = outsideBubbles(codePos.get(cid), c);
-          const placed = dist(cp, p) < r + 30 ? restOutside(p, r, cp, c.w, c.h) : cp;
+          const placed = dist(cp, at2) < rr + 30 ? restOutside(at2, rr, cp, c.w, c.h) : cp;
           moves.push({ kind: "code", id: cid, pos: storedPos("code", cid, placed, ctx) });
           pins.set(`c:${cid}`, placed);
         }
         spawn.set(`t:${id}`, p);
         const res = commit(
-          { creates, ties: codes.map((cid) => ({ themeId: id, codeId: cid })), moves, label: `Create theme ${q2(name)}` },
-          { toastText: `Made the theme ${q2(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(codes) }
+          { creates, ties: live2.map((cid) => ({ themeId: id, codeId: cid })), moves, label: `Create theme ${q2(name)}` },
+          { toastText: `Made the theme ${q2(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(live2) }
         );
         if (!res?.rec) vanish(node, reduced());
         stage.focus({ preventScroll: true });
@@ -15608,6 +15739,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const ties = [], unties = [];
       const batch = new Set(list3.map((c) => c.id));
       const taken = model.codes.filter((o) => o.onMap && !batch.has(o.id) && lay.codes.get(o.id)).map((o) => [lay.codes.get(o.id), o]);
+      const changing = [];
       for (const c of list3) {
         const after = new Set(c.themeIds);
         if (move) {
@@ -15621,6 +15753,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           after.add(themeId);
         }
         ctx.themesOf.set(c.id, [...after].sort());
+        if (after.size === c.themeIds.length && c.themeIds.every((x3) => after.has(x3))) {
+          if (lay.codes.get(c.id)) taken.push([lay.codes.get(c.id), c]);
+          continue;
+        }
+        changing.push(c);
         const p = outsideBubbles(placeNear(themeId, c, taken), c, themeId);
         codes.set(c.id, p);
         taken.push([p, c]);
@@ -15629,10 +15766,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         toast(toasts, `Already in ${q2(t.name)}`);
         return;
       }
-      const fixed = new Set(list3.map((c) => c.id));
+      const fixed = new Set(changing.map((c) => c.id));
       const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: fixed });
       for (const [id, p] of st.codes) codes.set(id, p);
-      const moves = [...fixed, ...st.codes.keys()].map((id) => ({ kind: "code", id, pos: storedPos("code", id, codes.get(id), ctx) }));
+      const moves = [...[...fixed].map((id) => ({ kind: "code", id, pos: storedPos("code", id, codes.get(id), ctx) })), ...[...st.codes.keys()].map((id) => nudge(id, codes.get(id), ctx))];
       for (const id of fixed) if (!model.codeById.get(id).onMap) spawn.set(`c:${id}`, lay.themes.get(themeId));
       const names = list3.length === 1 ? q2(list3[0].name) : `${list3.length} codes`;
       const label = `${move ? "Move" : "Add"} ${names} ${move ? "to" : "to"} ${q2(t.name)}`;
@@ -15640,7 +15777,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (res?.rec) {
         rebuildNow();
         ripple(renderer.inner(`t:${themeId}`), reduced());
-        for (const c of list3) pop(renderer.inner(`c:${c.id}`), reduced());
+        for (const c of changing) pop(renderer.inner(`c:${c.id}`), reduced());
       }
     }
     function untieCode(themeId, codeId) {
@@ -15697,7 +15834,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       let p = lay.themes.get(themeId);
       if (parentId) {
         const pl = lay.themes.get(parentId), P = model.themeById.get(parentId);
-        p = { x: pl.x + 60 * (P.childIds.length % 5 - 2), y: pl.y + P.r + t.r + RULES.branchRest };
+        const fam = new Set(familyOf(model, themeId));
+        const others = model.themes.filter((x3) => !fam.has(x3.id)).map((x3) => ({ p: lay.themes.get(x3.id), r: x3.r })).filter((o) => o.p);
+        const rr = bubbleRadius(t.name, t.codeIds.length, P.depth + 1);
+        p = clearSpot(p && dist(p, pl) > 1 ? p : { x: pl.x, y: pl.y + 1 }, rr, others, { around: { p: pl, dist: P.r + rr + RULES.branchRest } });
       }
       const label = parentId ? `Make ${q2(t.name)} a subtheme of ${q2(nameOf(parentId))}` : `Move ${q2(t.name)} to the top level`;
       commit(
@@ -15718,7 +15858,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
 
 OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
-      const r = session()?.ops.deleteTheme(themeId, { withSubthemes });
+      let moves = null;
+      if (!withSubthemes && t.childIds.length) {
+        const ctx = ctxNow();
+        for (const c of t.childIds) ctx.parentOf.set(c, t.parentId || null);
+        moves = t.childIds.filter((c) => lay.themes.get(c)).map((c) => ({ kind: "theme", id: c, pos: storedPos("theme", c, lay.themes.get(c), ctx) }));
+      }
+      const r = session()?.ops.deleteTheme(themeId, { withSubthemes, moves });
       if (r) {
         const label = `Deleted ${q2(t.name)}${withSubthemes ? " and its subthemes" : ""}`;
         toast(toasts, label, { action: "Undo", onAction: () => undoIfLatest(r) });
@@ -15798,6 +15944,12 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       document.body.appendChild(ghostEl);
       const release = hold();
       document.body.classList.add("tm-gesture");
+      dockDragging = true;
+      const noMenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      document.addEventListener("contextmenu", noMenu, true);
       let hover = null;
       const pid = startEvent?.pointerId;
       const mine = (e) => pid == null || e?.pointerId == null || e.pointerId === pid;
@@ -15834,6 +15986,8 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         document.removeEventListener("keydown", esc2, true);
         window.removeEventListener("blur", cancel);
         document.removeEventListener("visibilitychange", cancel);
+        document.removeEventListener("contextmenu", noMenu, true);
+        dockDragging = false;
         document.body.classList.remove("tm-gesture");
         ghostEl.remove();
         labelEl.classList.add("hidden");
@@ -15868,7 +16022,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           });
           const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: new Set(off.map((c) => c.id)) });
           for (const c of off) moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, codes.get(c.id), ctx) });
-          for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+          for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
           commit({ moves, label: off.length === 1 ? `Put ${q2(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map((m) => m.id)) });
           dock.clearSelection();
         } finally {
@@ -15994,6 +16148,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           break;
         case "help":
           hintEl.classList.toggle("hidden");
+          placeHint();
           break;
         default:
       }
@@ -16003,7 +16158,15 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       storeSet("koali-themagic-hint", "1");
     });
     function maybeHint() {
-      if (!storeGet("koali-themagic-hint")) hintEl.classList.remove("hidden");
+      if (!storeGet("koali-themagic-hint")) {
+        hintEl.classList.remove("hidden");
+        placeHint();
+      }
+    }
+    function placeHint() {
+      if (hintEl.classList.contains("hidden")) return;
+      const tb = root.querySelector(".tm-toolbar");
+      hintEl.style.top = `${tb.offsetTop + tb.offsetHeight + 10}px`;
     }
     function updateReadOnly() {
       const ro = readOnly();
@@ -16011,7 +16174,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       root.classList.toggle("tm-readonly", ro);
       for (const act of ["new-theme", "arrange"]) root.querySelector(`[data-act="${act}"]`).disabled = ro;
     }
-    attachGestures(stage, {
+    const gestures = attachGestures(stage, {
       hit: hitOf,
       dragStart: (hit, start, e) => beginDrag(hit, start, e),
       dragMove: (local, e) => {
@@ -16075,7 +16238,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     function edgePan(local) {
       const { w, h } = viewSize();
       const m = 36, s = 9;
-      const x3 = local.x < m && local.x > 24 ? s : local.x > w - m ? -s : 0;
+      const x3 = local.x < m ? s : local.x > w - m ? -s : 0;
       const y = local.y < m ? s : local.y > h - m ? -s : 0;
       return x3 || y ? { x: x3, y } : null;
     }
@@ -16111,14 +16274,20 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (s.x < 60 || s.y < 60 || s.x > w - 60 || s.y > h - 60) flyTo(centreOn(cam, p, w, h), 260);
     }
     stage.addEventListener("focusout", (e) => {
-      if (drag?.keyboard && !stage.contains(e.relatedTarget)) cancelDrag();
+      const to = e.relatedTarget;
+      if (drag?.keyboard && !(to === stage || to?.closest?.(".tm-node"))) cancelDrag();
     });
     document.addEventListener("pointerdown", () => {
       if (drag?.keyboard) cancelDrag();
     }, true);
     stage.addEventListener("keydown", (e) => {
       if (e.target.closest(".tm-ui") || e.metaKey || e.ctrlKey) return;
+      if (gestures.active || drag && !drag.keyboard || dockDragging) return;
       const key = focusedKey();
+      if (key && !renderer.inner(key)) {
+        e.preventDefault();
+        return;
+      }
       const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (drag?.keyboard) {
         if (arrows[e.key]) {
@@ -16223,6 +16392,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (t === "themagic") {
         schedule();
       } else {
+        gestures.cancel();
         if (drag) cancelDrag();
         pending?.cancel();
       }
@@ -16235,13 +16405,21 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (pid !== projectId && visible()) schedule();
     });
     window.addEventListener("resize", () => {
-      if (visible()) applyCamera();
+      if (visible()) {
+        applyCamera();
+        placeHint();
+      }
     });
+    if (window.ResizeObserver) new ResizeObserver(() => placeHint()).observe(root.querySelector(".tm-toolbar"));
     window.addEventListener("blur", () => {
+      gestures.cancel();
       if (drag) cancelDrag();
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && drag) cancelDrag();
+      if (document.hidden) {
+        gestures.cancel();
+        if (drag) cancelDrag();
+      }
     });
     const api = {
       /** For tests: finish every animation at once. */

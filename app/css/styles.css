@@ -1248,7 +1248,8 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 
 /* Floating controls */
 .tm-toolbar {
-  position: absolute; top: 12px; left: 50%; translate: -50% 0; z-index: 6;
+  /* Centred by margins, not a 50% shift: a shift caps its width at half the map and wraps it far too early. */
+  position: absolute; top: 12px; left: 12px; right: 12px; margin-inline: auto; width: max-content; z-index: 6;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; padding: 4px; max-width: calc(100% - 24px); box-sizing: border-box;
   background: rgba(255, 255, 255, 0.78); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
   border: 1px solid rgba(30, 43, 31, 0.08); border-radius: 12px; box-shadow: var(--shadow-lg);
@@ -1303,6 +1304,8 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-dock-more { margin: 4px 0 0 -10px; font-size: 12px; font-weight: 600; color: var(--primary); }
 
 /* The inspector */
+.tm-inspector:focus { outline: none; }
+.tm-inspector:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
 .tm-inspector { width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: #fff; box-shadow: -8px 0 24px -16px rgba(30, 43, 31, 0.25); }
 .tm-insp-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px; border-top: 5px solid var(--c); background: linear-gradient(180deg, color-mix(in srgb, var(--c) 12%, white), #fff); }
 .tm-insp-swatch { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px #fff, 0 0 0 4px color-mix(in srgb, var(--c) 40%, transparent); }

@@ -15,7 +15,11 @@ export function attachGestures(stage, h) {
   const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY }; };
 
   function onDown(e) {
-    if (press) return;
+    if (press) {
+      // The same pointer pressing again means its release was missed (it happened outside the window): start afresh.
+      if (e.pointerId == null || e.pointerId !== press.pointerId) return;
+      onCancel();
+    }
     if (e.button !== undefined && e.button !== 0) return;
     if (e.target.closest('.tm-ui')) return; // toolbar, toasts, name fields
     const hit = h.hit(e.target);
@@ -94,12 +98,15 @@ export function attachGestures(stage, h) {
   stage.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.tm-ui')) return;
     e.preventDefault();
-    if (press) return; // no menu in the middle of a drag
+    if (press?.started) return; // no menu in the middle of a drag
+    // A press that hasn't moved is the menu itself (Ctrl+click on a Mac, a long touch): no click after it.
+    if (press) finish();
     h.context(h.hit(e.target), e);
   });
 
   return {
     get active() { return !!press?.started; },
-    cancel: onCancel,
+    /** End whatever is in progress, as if cancelled (the window lost focus mid-drag). */
+    cancel: () => onCancel(),
   };
 }

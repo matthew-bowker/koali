@@ -90,6 +90,8 @@ export function pickTheme({ title, themes, x, y, hold, allowNone = null, returnF
     };
     openPicker = finish;
     el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget)) setTimeout(() => { if (!el.contains(document.activeElement) && document.hasFocus()) finish(null); }, 0); });
+    // Pressing on the picker's own title, padding or "no themes" text mustn't take focus away (and close it).
+    el.addEventListener('mousedown', (e) => { if (!e.target.closest('button, input')) e.preventDefault(); });
     const outside = (e) => { if (!el.contains(e.target)) finish(null); };
     setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
     search.addEventListener('input', render);

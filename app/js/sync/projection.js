@@ -334,16 +334,24 @@ export function createProjector() {
 
     // ── Where things are on the Themagic map (stored positions of live items) ──
     // `pos` was set by someone; `apos` is where Koali placed it automatically (used only without a `pos`).
+    // A nudge (Koali moving a chip out of the way of a drop) is an `apos` that names the place it
+    // moved (`over`: that `pos`'s clock). It stands only while that place does: anyone placing the
+    // item since, or at the same time, wins.
+    const placed = (e) => {
+      const p = val(e, 'pos', null), a = val(e, 'apos', null);
+      if (isPos(p) && isPos(a) && typeof a.over === 'string' && a.over === fieldH(e, 'pos')) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
+      return p;
+    };
     const mapThemes = {}, mapCodes = {}, autoThemes = {}, autoCodes = {};
     for (const t of themes) {
       const e = liveThemes.get(t.id);
-      const p = val(e, 'pos', null), a = val(e, 'apos', null);
+      const p = placed(e), a = val(e, 'apos', null);
       if (isPos(p)) mapThemes[t.id] = p;
       if (isPos(a)) autoThemes[t.id] = a;
     }
     for (const c of codes) {
       const e = rawCodes.get(c.id);
-      const p = val(e, 'pos', null), a = val(e, 'apos', null);
+      const p = placed(e), a = val(e, 'apos', null);
       if (isPos(p)) mapCodes[c.id] = p;
       if (isPos(a)) autoCodes[c.id] = a;
     }
@@ -414,7 +422,7 @@ const sameMembers = (a, b) => {
 const ord = (o) => (typeof o === 'number' && Number.isFinite(o) ? o : Number.MAX_SAFE_INTEGER);
 
 /** Remove the newest edge of every cycle in a map id → { to, h }. */
-function breakCycles(edges) {
+export function breakCycles(edges) {
   const state = new Map(); // id → 1 visiting, 2 done
   for (const start of [...edges.keys()]) {
     if (state.get(start) === 2) continue;

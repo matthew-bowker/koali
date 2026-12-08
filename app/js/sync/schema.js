@@ -40,7 +40,7 @@ export const isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && isHlc(t[
 const str = (v) => typeof v === 'string';
 const bool = (v) => typeof v === 'boolean';
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
-const isMapPos = (v) => isObj(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || (str(v.f) && v.f.length <= 64));
+const isMapPos = (v) => isObj(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || (str(v.f) && v.f.length <= 64)) && (v.over == null || (str(v.over) && v.over.length <= 128));
 const FIELD_TYPES = {
   name: str, title: str, description: str, color: str, type: str, content: str,
   deleted: bool, checked: bool, independentCoding: bool,
@@ -51,7 +51,8 @@ const FIELD_TYPES = {
   // A place on the Themagic map: whole numbers, relative to the frame `f` names
   // (a subtheme's parent, or a code's themes); absolute when there's no `f`.
   pos: isMapPos,
-  // Where Koali placed it automatically, kept so it doesn't jump; any `pos` (placed by someone) wins.
+  // Where Koali placed it automatically, kept so it doesn't jump; any `pos` (placed by someone) wins,
+  // except over a nudge: an `apos` whose `over` names the clock of the very `pos` it moved.
   apos: isMapPos,
 };
 const PREFIX_TYPES = { 'm.': bool, 't.': bool, 'l.': bool, 'a.': (v) => str(v) || num(v) || bool(v) };

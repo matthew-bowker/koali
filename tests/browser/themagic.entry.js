@@ -290,7 +290,7 @@ async function run() {
   await settle(ann);
   const ip = at(ann, `t:${ident.id}`);
   label = await drag(ann, ip, { x: ip.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 40 : stageRect.left + 40, y: stageRect.bottom - 40 });
-  check('pulling a subtheme far away makes it a theme again', !t0('Identity').parentId, `${label} | hit ${ann.lastHit}`);
+  check('pulling a subtheme far away makes it a theme again', !t0('Identity').parentId, `${label} | hit ${ann.lastHit} at ${JSON.stringify(ip)} stage ${JSON.stringify(stageRect)} cam ${JSON.stringify(ann.tm().camera)} disp ${JSON.stringify(ann.tm().displayOf(`t:${ident.id}`))}`);
   undo(ann); await settle(ann);
   check('undo hangs it back', t0('Identity').parentId === sup.id);
   ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
@@ -412,8 +412,14 @@ async function run() {
     ptr(ann, 'pointerup', onto.x + 30, onto.y + 30);
     await settle(ann);
     check('a theme vanishing mid-drag doesn’t break the map', ann.errors.length === errs && !ann.tm().dragging, ann.errors.slice(errs).join(' | '));
-    const sp = ann.tm().displayOf(`c:${ids.marking}`);
-    check('…and it still animates afterwards', !!sp && Number.isFinite(sp.x));
+    // The animation loop is still alive: a zoom glides over several frames (nothing here finishes it at once).
+    const k0 = ann.tm().camera.k;
+    ann.d.querySelector('[data-act="zoom-in"]').click();
+    await sleep(500);
+    const k1 = ann.tm().camera.k;
+    check('…and it still animates afterwards', Math.abs(k1 - k0 * 1.25) < 0.01, `${k0} → ${k1}`);
+    ann.d.querySelector('[data-act="zoom-out"]').click();
+    await sleep(500);
   }
   {
     // A keyboard pick-up ends when the mouse is used, and nothing stays held.
@@ -490,6 +496,296 @@ async function run() {
     await settle(ann);
     check('holding a code over the dock doesn’t scroll the map', Math.abs(camAfter - camBefore) < 1, `${camBefore} → ${camAfter}`);
   }
+
+  // ── Regressions from the second review ──
+  clearUi(ann);
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  const chip = (id) => ann.d.querySelector(`.tm-chip[data-code-id="${id}"]`);
+  const bubble = (id) => ann.d.querySelector(`.tm-bubble[data-theme-id="${id}"]`);
+  const menuOpen = () => !ann.d.querySelector('#context-menu').classList.contains('hidden');
+  const closeMenu = () => { ann.d.querySelector('#context-menu').classList.add('hidden'); };
+  const supId = themeNamed(ann, 'Support at work').id;
+  {
+    // A keyboard pick-up: the strings follow the code even after everything has come to rest.
+    await centre(ann, `c:${ids.head}`);
+    const ch = chip(ids.head);
+    ch.focus();
+    press(ann, ch, ' ');
+    await sleep(1500); // springs settle; the loop goes to sleep
+    const path = () => ann.d.querySelector(`.tm-string[data-theme="${supId}"][data-code="${ids.head}"]`)?.getAttribute('d');
+    const before = path();
+    for (let i = 0; i < 3; i++) press(ann, ch, 'ArrowRight', { shiftKey: true });
+    await sleep(150);
+    check('during a keyboard pick-up the strings follow the code', !!before && path() !== before, before);
+    press(ann, ch, 'Escape');
+    await settle(ann);
+  }
+  {
+    // Ctrl+click (a Mac's right-click) opens the menu, and isn't also a click.
+    ann.d.querySelector('.tm-insp-close')?.click();
+    const ch = chip(ids.head);
+    const r = ch.getBoundingClientRect();
+    const x = r.left + 8, y = r.top + 8;
+    const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, ctrlKey: true };
+    ch.dispatchEvent(new ann.w.PointerEvent('pointerdown', { ...opts, buttons: 1 }));
+    ch.dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, ctrlKey: true }));
+    ch.dispatchEvent(new ann.w.PointerEvent('pointerup', { ...opts, buttons: 0 }));
+    await settle(ann);
+    check('Ctrl+click on a Mac opens the menu', menuOpen());
+    check('…and doesn’t open the details as well', ann.d.querySelector('.tm-inspector').classList.contains('hidden'));
+    closeMenu();
+  }
+  const holidays = ann.ops().createCode({ name: 'Holidays' });
+  await settle(ann);
+  {
+    // With a dock section closed, Tab still reaches a row you can see.
+    const head = ann.d.querySelector('.tm-dock-section[data-section="off"]');
+    head.click();
+    await settle(ann);
+    const stop = ann.d.querySelector('.tm-dock-row[tabindex="0"]');
+    check('a closed dock section doesn’t take the Tab stop away from the rows you can see', !!stop && !!stop.offsetParent, stop ? stop.textContent.trim().slice(0, 30) : 'no stop');
+    const head2 = ann.d.querySelector('.tm-dock-section[data-section="off"]'); // redrawn
+    head2.focus();
+    head2.click();
+    await settle(ann);
+    check('…and its heading keeps focus when clicked', ann.d.activeElement === ann.d.querySelector('.tm-dock-section[data-section="off"]'), ann.d.activeElement?.className);
+  }
+  {
+    // Space in the middle of a mouse drag doesn't hand the drag to the focused code.
+    await centre(ann, `c:${ids.workload}`);
+    chip(ids.head).focus({ preventScroll: true });
+    const from = at(ann, `c:${ids.workload}`);
+    clearUi(ann);
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 4; i++) { ptr(ann, 'pointermove', from.x + i * 12, from.y + i * 8); await sleep(16); }
+    const grabbed = ann.d.querySelector('.tm-node.tm-held')?.dataset.key;
+    press(ann, chip(ids.head), ' ');
+    const held = ann.d.querySelector('.tm-node.tm-held')?.dataset.key;
+    check('Space mid-drag leaves the drag with the code under the mouse', !!grabbed && grabbed !== `c:${ids.head}` && held === grabbed, `${grabbed} → ${held} (head c:${ids.head}, workload c:${ids.workload}, hit ${what(ann, from)})`);
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', from.x + 48, from.y + 32);
+    await settle(ann);
+    check('…and changes nothing', themeNamed(ann, 'Support at work').codeIds.includes(ids.head) && !ann.tm().dragging && !ann.s().held, `${themeNamed(ann, 'Support at work').codeIds.includes(ids.head)} ${ann.tm().dragging} ${ann.s().held}`);
+  }
+  {
+    // Pressing on the picker's own title keeps it open.
+    const ch = chip(ids.head);
+    ch.focus();
+    press(ann, ch, 'a');
+    await waitFor(() => ann.d.querySelector('.tm-picker'));
+    const title = ann.d.querySelector('.tm-picker-title');
+    const ev = new ann.w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    title.dispatchEvent(ev);
+    if (!ev.defaultPrevented) ann.d.activeElement?.blur(); // what the browser does with an unprevented press
+    await sleep(40);
+    check('pressing on the picker’s title doesn’t close it', !!ann.d.querySelector('.tm-picker') && ann.d.activeElement === ann.d.querySelector('.tm-picker-search'));
+    press(ann, ann.d.querySelector('.tm-picker-search'), 'Escape');
+    await settle(ann);
+  }
+  {
+    // A keyboard pick-up ends when Tab takes focus into the toolbar.
+    const ch = chip(ids.head);
+    ch.focus();
+    press(ann, ch, ' ');
+    const ok0 = ann.tm().dragging;
+    ann.d.querySelector('[data-act="new-theme"]').focus();
+    await settle(ann);
+    check('Tab into the toolbar puts a keyboard pick-up back', ok0 && !ann.tm().dragging && !ann.s().held && !ann.d.body.classList.contains('tm-gesture'));
+  }
+  {
+    // The details panel keeps keyboard focus where it was when the map redraws.
+    await centre(ann, `t:${money.id}`);
+    const b = bubble(money.id).getBoundingClientRect();
+    ptr(ann, 'pointerdown', b.left + b.width / 2, b.top + b.height / 2);
+    ptr(ann, 'pointerup', b.left + b.width / 2, b.top + b.height / 2);
+    await settle(ann);
+    const insp = ann.d.querySelector('.tm-inspector');
+    const passage = insp.querySelector('.tm-passage');
+    passage.focus();
+    const seg = passage.dataset.segmentId;
+    ann.ops().updateCode(ids.marking, { description: 'Evenings and weekends' });
+    await settle(ann);
+    check('a passage keeps focus when the details redraw', ann.d.activeElement?.dataset?.segmentId === seg, ann.d.activeElement?.className);
+    const link = insp.querySelector('[data-inspect-code]');
+    link.focus();
+    link.click();
+    await settle(ann);
+    check('following a link in the details keeps focus in the panel', insp.contains(ann.d.activeElement), ann.d.activeElement?.tagName);
+    // With the panel open the map is narrower: the toolbar still fits on one row.
+    const tb = ann.d.querySelector('.tm-toolbar').getBoundingClientRect();
+    const st = stR();
+    check('the toolbar stays on one row when the map is narrower', tb.height < 50, `${Math.round(tb.height)}px high on a ${Math.round(st.width)}px map`);
+    ann.d.querySelector('[data-act="help"]').click();
+    await sleep(30);
+    const hint = ann.d.querySelector('.tm-hint').getBoundingClientRect();
+    check('…and the help card sits below it', hint.top >= ann.d.querySelector('.tm-toolbar').getBoundingClientRect().bottom, `${hint.top} vs ${tb.bottom}`);
+    ann.d.querySelector('.tm-hint').classList.add('hidden');
+    ann.d.querySelector('.tm-insp-close')?.click();
+  }
+  {
+    // A right-click while dragging a code in from the dock opens no menu.
+    const row = [...ann.d.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === holidays);
+    const rr2 = row.getBoundingClientRect();
+    const st = stR();
+    ptr(ann, 'pointerdown', rr2.left + 30, rr2.top + 8);
+    ptr(ann, 'pointermove', rr2.left + 40, rr2.top + 10);
+    ptr(ann, 'pointermove', st.left + st.width / 2, st.top + st.height / 2);
+    ann.d.querySelector('.tm-stage').dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: st.left + st.width / 2, clientY: st.top + st.height / 2 }));
+    check('right-clicking while dragging in from the dock opens no menu', !menuOpen());
+    press(ann, ann.d, 'Escape');
+    await settle(ann);
+    closeMenu();
+  }
+  {
+    // Delete on a loose code keeps keyboard focus on the map; a second key while it fades is harmless.
+    await centre(ann, `c:${ids.weekend}`);
+    const ch = chip(ids.weekend);
+    ch.focus();
+    const errs = ann.errors.length;
+    press(ann, ch, 'Delete');
+    await sleep(60);
+    press(ann, ch, 'x');
+    await settle(ann);
+    check('taking the focused code off the map leaves focus on the map', !!ann.d.activeElement?.closest('.tm-stage') && ann.d.activeElement !== ch, ann.d.activeElement?.tagName);
+    check('…and a key pressed while it fades out does no harm', ann.errors.length === errs, ann.errors.slice(errs).join(' | '));
+    undo(ann); await settle(ann);
+  }
+  {
+    // Dragging a code to the very left edge of the map scrolls it.
+    await centre(ann, `c:${ids.head}`);
+    const from = at(ann, `c:${ids.head}`);
+    const st = stR();
+    clearUi(ann);
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 6; i++) { ptr(ann, 'pointermove', from.x + (st.left + 8 - from.x) * i / 6, from.y); await sleep(16); }
+    const c0 = ann.tm().camera.x;
+    await sleep(300);
+    const c1 = ann.tm().camera.x;
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', st.left + 8, from.y);
+    await settle(ann);
+    check('holding a code at the map’s left edge scrolls the map', c1 - c0 > 10, `${c0} → ${c1}`);
+  }
+  {
+    // New themes from the toolbar and subthemes from the menu never land on another bubble.
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+    const made = [];
+    for (const name of ['Belonging', 'Burnout']) {
+      ann.d.querySelector('[data-act="new-theme"]').click();
+      await sleep(30);
+      const f = ann.d.querySelector('.tm-name-field input');
+      f.value = name; press(ann, f, 'Enter');
+      await settle(ann);
+      made.push(themeNamed(ann, name)?.id);
+    }
+    for (const name of ['Pay', 'Housing']) {
+      const bb = bubble(supId).getBoundingClientRect();
+      bubble(supId).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bb.left + 10, clientY: bb.top + 10 }));
+      [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Add subtheme/.test(i.textContent))?.click();
+      await sleep(30);
+      const f = ann.d.querySelector('.tm-name-field input');
+      f.value = `${name} worries`; press(ann, f, 'Enter');
+      await settle(ann);
+      made.push(themeNamed(ann, `${name} worries`)?.id);
+    }
+    const mm = ann.tm().model;
+    const clashes = [];
+    for (const id of made) {
+      const t = mm.themeById.get(id);
+      if (!t) { clashes.push('missing'); continue; }
+      const p = ann.tm().displayOf(`t:${id}`);
+      for (const o of mm.themes) {
+        if (o.id === id) continue;
+        const q = ann.tm().displayOf(`t:${o.id}`);
+        if (Math.hypot(p.x - q.x, p.y - q.y) < t.r + o.r) clashes.push(`${t.name} on ${o.name}`);
+      }
+    }
+    check('new themes and subthemes made without dragging land clear of other bubbles', !clashes.length, [...new Set(clashes)].join(', '));
+    for (let i = 0; i < made.length; i++) undo(ann);
+    await settle(ann);
+  }
+  {
+    // Naming a new theme while one of its codes is deleted: the theme is still made, without it.
+    const errs = ann.errors.length;
+    await ann.ops().editMap({ moves: [{ kind: 'code', id: holidays, pos: { x: b0.x + 600, y: b0.y + 300 } }, { kind: 'code', id: ids.weekend, pos: { x: b0.x + 840, y: b0.y + 300 } }] });
+    await settle(ann);
+    await centre(ann, `c:${holidays}`);
+    await drag(ann, at(ann, `c:${holidays}`), at(ann, `c:${ids.weekend}`), { holdMs: 450 });
+    const f = ann.d.querySelector('.tm-name-field input');
+    ann.ops().deleteCode(holidays);
+    await sleep(80);
+    if (f) { f.value = 'Time off'; press(ann, f, 'Enter'); }
+    await settle(ann);
+    const to = themeNamed(ann, 'Time off');
+    check('a code deleted while its new theme is named: the theme is still made', !!f && !!to && to.codeIds.length === 1 && to.codeIds[0] === ids.weekend && ann.errors.length === errs, `${!!f} ${JSON.stringify(to?.codeIds)} ${ann.errors.slice(errs).join(' | ')}`);
+    undo(ann); undo(ann); undo(ann); await settle(ann);
+    // …and a subtheme whose parent is deleted meanwhile is made at the top level.
+    const scratch = ann.ops().createTheme({ name: 'Scratch' });
+    await settle(ann);
+    await centre(ann, `t:${scratch}`);
+    const sb = bubble(scratch).getBoundingClientRect();
+    bubble(scratch).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: sb.left + 10, clientY: sb.top + 10 }));
+    [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Add subtheme/.test(i.textContent))?.click();
+    await sleep(30);
+    const f2 = ann.d.querySelector('.tm-name-field input');
+    ann.ops().deleteTheme(scratch);
+    await sleep(80); // the map has redrawn without it (a teammate's delete arrives the same way)
+    if (f2) { f2.value = 'Orphan'; press(ann, f2, 'Enter'); }
+    await settle(ann);
+    check('a subtheme whose parent is deleted while it’s named is made at the top level', !!f2 && !!themeNamed(ann, 'Orphan') && !themeNamed(ann, 'Orphan').parentId && ann.errors.length === errs, `${!!f2} ${JSON.stringify(themeNamed(ann, 'Orphan'))} ${ann.errors.slice(errs).join(' | ')}`);
+    undo(ann); undo(ann); undo(ann); await settle(ann);
+  }
+  {
+    // Leaving the window mid-drag: the next drag still works.
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+    const from = at(ann, `c:${ids.head}`);
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 4; i++) { ptr(ann, 'pointermove', from.x + i * 15, from.y + i * 10); await sleep(16); }
+    ann.w.dispatchEvent(new ann.w.Event('blur')); // the button is let go in another app
+    await settle(ann);
+    const time = themeNamed(ann, 'Never enough time') || themeNamed(ann, 'Time pressure');
+    await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { shift: true });
+    check('after leaving the window mid-drag, the next drag works', themeNamed(ann, time.name).codeIds.includes(ids.rent));
+    undo(ann); await settle(ann);
+  }
+  {
+    // Adding several codes to a theme leaves the ones already in it where they were.
+    const moneyNow = themeNamed(ann, 'Money worries and debt');
+    await ann.ops().editMap({ moves: [{ kind: 'code', id: ids.rent, pos: { x: 260, y: 200, f: ann.tm().model.codeById.get(ids.rent).frame } }] });
+    await settle(ann);
+    const rentAt = ann.tm().displayOf(`c:${ids.rent}`);
+    const rows = () => [...ann.d.querySelectorAll('.tm-dock-row')];
+    rows().find(r => r.dataset.codeId === ids.rent).click();
+    rows().find(r => r.dataset.codeId === ids.colleagues).dispatchEvent(new ann.w.MouseEvent('click', { bubbles: true, metaKey: true }));
+    await settle(ann);
+    await centre(ann, `t:${moneyNow.id}`);
+    const src = rows().find(r => r.dataset.codeId === ids.colleagues).getBoundingClientRect();
+    await drag(ann, { x: src.left + 40, y: src.top + 8 }, at(ann, `t:${moneyNow.id}`));
+    const rentNow = ann.tm().displayOf(`c:${ids.rent}`);
+    check('adding several codes leaves one already in the theme where it was', themeNamed(ann, 'Money worries and debt').codeIds.includes(ids.colleagues) && Math.hypot(rentNow.x - rentAt.x, rentNow.y - rentAt.y) < 2, `${JSON.stringify(rentAt)} → ${JSON.stringify(rentNow)}`);
+    undo(ann); undo(ann); await settle(ann);
+  }
+  {
+    // Deleting a theme but keeping its subtheme leaves the subtheme where it was.
+    const ident = themeNamed(ann, 'Identity');
+    if (ident.parentId !== supId) ann.ops().setThemeParent(ident.id, supId);
+    await settle(ann);
+    const before = ann.tm().displayOf(`t:${ident.id}`);
+    const conf = ann.w.confirm;
+    ann.w.confirm = () => false; // keep the subtheme
+    const bb = bubble(supId).getBoundingClientRect();
+    bubble(supId).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bb.left + 10, clientY: bb.top + 10 }));
+    [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Delete theme/.test(i.textContent))?.click();
+    await settle(ann);
+    ann.w.confirm = conf;
+    const after = ann.tm().displayOf(`t:${ident.id}`);
+    check('deleting a theme but keeping its subtheme leaves the subtheme in place', !themeNamed(ann, 'Support at work') && !themeNamed(ann, 'Identity').parentId && Math.hypot(after.x - before.x, after.y - before.y) < 2, `${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+    undo(ann); await settle(ann);
+    check('…and undo brings the theme back', !!themeNamed(ann, 'Support at work') && themeNamed(ann, 'Identity').parentId === supId);
+  }
+  ann.ops().deleteCode(holidays);
+  await settle(ann);
+  check('no errors in the second review’s checks', !ann.errors.length, ann.errors.join(' | '));
 
   // ── Read-only tab ──
   const ann2 = await computer('ann', 'Ann', folder, { reduced: true });

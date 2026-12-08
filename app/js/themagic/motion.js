@@ -100,7 +100,8 @@ export function createLoop(frame) {
     let more = false;
     try { more = frame(dt, now) !== false; }
     catch (e) { console.error('Themagic frame failed:', e); more = true; } // keep going: the next frame is usually fine
-    if (more) raf = requestAnimationFrame(tick); else last = 0;
+    // One frame pending at most: a wake() from inside this frame may have asked for it already.
+    if (more) { if (!raf) raf = requestAnimationFrame(tick); } else if (!raf) last = 0;
   };
   return {
     wake() { if (!raf) raf = requestAnimationFrame(tick); },
