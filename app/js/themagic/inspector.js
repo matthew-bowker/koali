@@ -58,6 +58,11 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
 
   function render() {
     if (!current || !model) { root.classList.add('hidden'); return; }
+    // Which control had focus, so it can have it back after the redraw.
+    const ae = root.contains(document.activeElement) ? document.activeElement : null;
+    const focusSel = ae ? (ae.dataset.color ? `.color-swatch[data-color="${ae.dataset.color}"]`
+      : ae.dataset.untie ? `[data-untie="${ae.dataset.untie}"]` : ae.dataset.untieTheme ? `[data-untie-theme="${ae.dataset.untieTheme}"]`
+        : ae.classList.contains('tm-insp-close') ? '.tm-insp-close' : ae.classList.contains('tm-insp-add') ? '.tm-insp-add' : null) : null;
     const ro = readOnly();
     const dis = ro ? 'disabled' : '';
     const moved = movedBy(current.kind, current.id);
@@ -114,6 +119,7 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     }
     root.classList.remove('hidden');
     wire();
+    if (focusSel) (root.querySelector(focusSel) || root.querySelector('.tm-insp-name'))?.focus({ preventScroll: true });
   }
 
   function wire() {
@@ -126,7 +132,15 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     const desc = root.querySelector('.tm-insp-desc');
     desc.addEventListener('change', () => actions.describe(kind, id, desc.value.trim()));
     root.querySelectorAll('.tm-insp-swatches .color-swatch').forEach(b => b.addEventListener('click', () => { if (!readOnly()) actions.recolour(kind, id, b.dataset.color); }));
-    root.querySelector('.tm-insp-parent')?.addEventListener('change', (e) => actions.setParent(id, e.target.value || null));
+    // Arrow keys on a closed select fire "change" on some systems: commit on a pick, Enter or leaving it.
+    const sel = root.querySelector('.tm-insp-parent');
+    if (sel) {
+      let viaKeys = false;
+      const commit = () => { viaKeys = false; const v = sel.value || null; if (v !== (model.themeById.get(id)?.parentId || null)) actions.setParent(id, v); };
+      sel.addEventListener('keydown', (e) => { if (e.key.startsWith('Arrow')) viaKeys = true; if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+      sel.addEventListener('change', () => { if (!viaKeys) commit(); });
+      sel.addEventListener('blur', () => { if (viaKeys) commit(); });
+    }
     root.querySelectorAll('[data-untie]').forEach(b => b.addEventListener('click', () => actions.untie(id, b.dataset.untie)));
     root.querySelectorAll('[data-untie-theme]').forEach(b => b.addEventListener('click', () => actions.untie(b.dataset.untieTheme, id)));
     root.querySelectorAll('[data-inspect-code]').forEach(b => b.addEventListener('click', () => show('code', b.dataset.inspectCode)));

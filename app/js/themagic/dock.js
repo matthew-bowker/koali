@@ -17,16 +17,19 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
   const selected = new Set();
   let model = null;
   let lastClicked = null;
+  let current = null; // the row that's in the Tab order (one stop for the whole list)
   const closed = new Set();
 
   function render() {
     if (!model) return;
+    // Keep keyboard focus on the same row across a redraw (teammates' changes redraw the list).
+    const focusedId = body.contains(document.activeElement) ? document.activeElement.closest('.tm-dock-row')?.dataset.codeId : null;
     const q = search.value.trim().toLowerCase();
     const rows = model.dock.map(d => ({ ...d, c: model.codeById.get(d.id) })).filter(r => r.c && (!q || r.c.name.toLowerCase().includes(q)));
     const off = rows.filter(r => !r.c.onMap), on = rows.filter(r => r.c.onMap);
     const row = (r) => {
       const dots = r.c.themeIds.slice(0, 4).map(t => `<span class="tm-dock-tdot" style="background:${safeColor(model.themeById.get(t)?.color, '#8B5CF6')}" title="${escapeAttr(model.themeById.get(t)?.name || '')}"></span>`).join('');
-      return `<div class="tm-dock-row${selected.has(r.c.id) ? ' selected' : ''}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="0" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q ? 0 : r.depth}">
+      return `<div class="tm-dock-row${selected.has(r.c.id) ? ' selected' : ''}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="-1" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q ? 0 : r.depth}">
         <span class="tm-chip-dot" style="background:${safeColor(r.c.color)}"></span>
         <span class="tm-dock-name">${escapeHtml(r.c.name)}</span>
         <span class="tm-dock-tdots">${dots}</span>
@@ -38,6 +41,10 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
       <div class="tm-dock-list${closed.has(key) ? ' hidden' : ''}">${list.length ? list.map(row).join('') : `<div class="tm-dock-empty">${empty}</div>`}</div>`;
     body.innerHTML = section('off', 'Not on the map', off, q ? 'No matches.' : model.dock.length ? 'Every code is on the map.' : 'No codes yet. Make codes in the Workspace, then sort them here.')
       + section('on', 'On the map', on, q ? 'No matches.' : 'Nothing yet.');
+    const rowsNow = [...body.querySelectorAll('.tm-dock-row')];
+    const stop = rowsNow.find(r => r.dataset.codeId === (focusedId || current)) || rowsNow[0];
+    if (stop) stop.tabIndex = 0;
+    if (focusedId && stop?.dataset.codeId === focusedId) stop.focus({ preventScroll: true });
   }
 
   search.addEventListener('input', render);
@@ -60,6 +67,12 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     lastClicked = id;
     render();
   });
+  body.addEventListener('focusin', (e) => {
+    const r = e.target.closest('.tm-dock-row');
+    if (!r) return;
+    current = r.dataset.codeId;
+    for (const x of body.querySelectorAll('.tm-dock-row')) x.tabIndex = x === r ? 0 : -1;
+  });
   body.addEventListener('keydown', (e) => {
     const r = e.target.closest('.tm-dock-row');
     if (!r) return;
@@ -77,20 +90,34 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     onContext?.(r.dataset.codeId, e);
   });
   // Drag: past 4px a press becomes a drag of the row (or of everything picked).
+  // With a finger, the list scrolls instead unless you hold the row for a moment first.
   body.addEventListener('pointerdown', (e) => {
     const r = e.target.closest('.tm-dock-row');
     if (!r || (e.button !== undefined && e.button !== 0) || e.shiftKey || e.metaKey || e.ctrlKey) return;
-    const sx = e.clientX, sy = e.clientY;
+    const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
+    const touch = e.pointerType === 'touch';
+    let armed = !touch;
+    const timer = touch ? setTimeout(() => { armed = true; r.classList.add('tm-dock-armed'); }, 380) : null;
     const move = (ev) => {
-      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
+      const d = Math.hypot(ev.clientX - sx, ev.clientY - sy);
+      if (!armed) { if (d > 8) cleanup(); return; } // a finger moving straight away is scrolling
+      if (d < 4) return;
       cleanup();
       const id = r.dataset.codeId;
       const ids = selected.has(id) ? [...selected] : [id];
       onDragStart(ids, ev);
     };
-    const cleanup = () => { document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', cleanup, true); };
+    const cleanup = () => {
+      clearTimeout(timer);
+      r.classList.remove('tm-dock-armed');
+      document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', cleanup, true);
+      document.removeEventListener('pointercancel', cleanup, true);
+    };
     document.addEventListener('pointermove', move, true);
     document.addEventListener('pointerup', cleanup, true);
+    document.addEventListener('pointercancel', cleanup, true);
   });
 
   return {

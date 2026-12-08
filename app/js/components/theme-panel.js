@@ -81,7 +81,7 @@ export function initThemePanel(state, storage) {
               <div class="theme-card-header">
                 <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
                 <span class="theme-name">${depth ? '<span class="theme-sub-mark" aria-hidden="true">\u21B3</span> ' : ''}${escapeHtml(theme.name)}</span>
-                <span class="theme-stats">${themeCodes.length} codes${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? '' : 's'}` : ''} &middot; ${segments.length} segments${hasSubs ? ' (incl. subthemes)' : ''}</span>
+                <span class="theme-stats">${themeCodes.length} code${themeCodes.length === 1 ? '' : 's'}${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? '' : 's'}` : ''} &middot; ${segments.length} segment${segments.length === 1 ? '' : 's'}${hasSubs ? ' (incl. subthemes)' : ''}</span>
                 ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ''}
@@ -295,7 +295,9 @@ export function initThemePanel(state, storage) {
         } else if (item.dataset.action === 'delete') {
           if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
           const subs = (theme.childIds || []).length;
-          const withSubthemes = subs > 0 && confirm(`"${theme.name}" has ${subs === 1 ? 'a subtheme' : `${subs} subthemes`}. Delete ${subs === 1 ? 'it' : 'them'} too?\n\nOK: delete ${subs === 1 ? 'it' : 'them'} too. Cancel: keep ${subs === 1 ? 'it as a theme' : 'them as themes'} of ${subs === 1 ? 'its' : 'their'} own.`);
+          const parentName = themes.find(x => x.id === theme.parentId)?.name;
+          const up = parentName ? `move ${subs === 1 ? 'it' : 'them'} up into "${parentName}"` : `keep ${subs === 1 ? 'it as a theme' : 'them as themes'} of ${subs === 1 ? 'its' : 'their'} own`;
+          const withSubthemes = subs > 0 && confirm(`"${theme.name}" has ${subs === 1 ? 'a subtheme' : `${subs} subthemes`}. Delete ${subs === 1 ? 'it' : 'them'} too?\n\nOK: delete ${subs === 1 ? 'it' : 'them'} too. Cancel: ${up}.`);
           ops().deleteTheme(themeId, { withSubthemes });
         }
       }, { once: true });

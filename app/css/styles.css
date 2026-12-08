@@ -1173,15 +1173,16 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
   position: absolute; box-sizing: border-box; border-radius: 50%;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; padding: 0 14%; color: var(--ink, #fff); cursor: grab; user-select: none;
-  background-color: var(--c);
-  background-image: radial-gradient(circle at 32% 26%, color-mix(in srgb, var(--c) 35%, white) 0%, color-mix(in srgb, var(--c) 88%, white) 30%, var(--c) 66%, color-mix(in srgb, var(--c) 78%, black) 100%);
+  /* The face (--fill) is the theme colour nudged just enough for its name to read at 4.5:1. */
+  background-color: var(--fill, var(--c));
+  background-image: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--fill, var(--c)) 90%, white) 0%, var(--fill, var(--c)) 42%, color-mix(in srgb, var(--fill, var(--c)) 80%, black) 100%);
   box-shadow: 0 16px 34px -14px color-mix(in srgb, var(--c) 75%, transparent), 0 2px 6px rgba(30, 43, 31, 0.12), inset 0 -10px 22px rgba(0, 0, 0, 0.13), inset 0 8px 16px rgba(255, 255, 255, 0.26);
   transition: scale var(--dur) var(--ease-back), box-shadow var(--dur) var(--ease-out), filter var(--dur);
 }
 .tm-bubble-gloss { position: absolute; left: 16%; top: 9%; width: 46%; height: 30%; border-radius: 50%; background: radial-gradient(ellipse at 50% 40%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 70%); pointer-events: none; }
-.tm-bubble-name { position: relative; font-weight: 650; font-size: 15px; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 1px 1px color-mix(in srgb, var(--c) 50%, transparent); transform-origin: center; }
+.tm-bubble-name { position: relative; font-weight: 650; font-size: 15px; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; transform-origin: center; }
 .tm-sub .tm-bubble-name { font-size: 13px; }
-.tm-bubble-meta { position: relative; margin-top: 5px; font-size: 10.5px; line-height: 1.35; opacity: 0.85; font-variant-numeric: tabular-nums; }
+.tm-bubble-meta { position: relative; margin-top: 5px; font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .tm-node:hover > .tm-bubble { scale: 1.04; filter: brightness(1.04) saturate(1.06); }
 .tm-held > .tm-bubble { cursor: grabbing; scale: 1.05; box-shadow: 0 26px 50px -16px color-mix(in srgb, var(--c) 80%, transparent), 0 4px 12px rgba(30, 43, 31, 0.18), inset 0 -10px 22px rgba(0, 0, 0, 0.13), inset 0 8px 16px rgba(255, 255, 255, 0.26); }
 .tm-target > .tm-bubble { scale: 1.08; box-shadow: 0 0 0 4px #fff, 0 0 0 8px color-mix(in srgb, var(--c) 60%, transparent), 0 18px 40px -12px color-mix(in srgb, var(--c) 80%, transparent); }
@@ -1242,13 +1243,13 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
   scale: min(2.4, calc(0.6 / var(--k, 1)));
   /* Bigger than its bubble now: give it its own label so white text stays readable. */
   display: block; width: max-content; max-width: 240px; white-space: nowrap; text-overflow: ellipsis;
-  padding: 2px 8px; border-radius: 8px; background: var(--c); box-shadow: 0 2px 8px rgba(30, 43, 31, 0.18);
+  padding: 2px 8px; border-radius: 8px; background: var(--fill, var(--c)); box-shadow: 0 2px 8px rgba(30, 43, 31, 0.18);
 }
 
 /* Floating controls */
 .tm-toolbar {
   position: absolute; top: 12px; left: 50%; translate: -50% 0; z-index: 6;
-  display: flex; align-items: center; gap: 2px; padding: 4px;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; padding: 4px; max-width: calc(100% - 24px); box-sizing: border-box;
   background: rgba(255, 255, 255, 0.78); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
   border: 1px solid rgba(30, 43, 31, 0.08); border-radius: 12px; box-shadow: var(--shadow-lg);
 }
@@ -1264,7 +1265,7 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .tm-empty > div { max-width: 340px; text-align: center; color: var(--text-secondary); font-size: 14px; padding: 22px 26px; border-radius: 16px; background: rgba(255, 255, 255, 0.6); border: 1px dashed var(--border); }
 .tm-empty strong { display: block; font-size: 16px; color: var(--text); margin-bottom: 6px; }
-.tm-hint { position: absolute; right: 16px; bottom: 16px; z-index: 6; width: 300px; padding: 14px 16px; font-size: 13px; color: var(--text); background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(30, 43, 31, 0.08); border-radius: 14px; box-shadow: var(--shadow-lg); }
+.tm-hint { position: absolute; right: 16px; top: 64px; z-index: 6; width: 300px; padding: 14px 16px; font-size: 13px; color: var(--text); background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(30, 43, 31, 0.08); border-radius: 14px; box-shadow: var(--shadow-lg); }
 .tm-hint ul { margin: 8px 0 12px 18px; padding: 0; line-height: 1.5; color: var(--text-secondary); }
 .tm-hint b { color: var(--text); font-weight: 600; }
 .tm-toasts { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; z-index: 9; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
@@ -1361,3 +1362,6 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .theme-card-sub { margin-left: calc(var(--depth, 0) * 28px); border-left: 3px solid var(--border); }
 .theme-sub-mark { color: var(--text-muted); font-weight: 400; }
 .themes-toolbar { display: flex; gap: 8px; }
+
+.tm-dock-row { touch-action: pan-y; }
+.tm-dock-row.tm-dock-armed { background: var(--primary-light); box-shadow: inset 0 0 0 2px var(--primary); }

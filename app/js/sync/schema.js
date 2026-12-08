@@ -40,6 +40,7 @@ export const isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && isHlc(t[
 const str = (v) => typeof v === 'string';
 const bool = (v) => typeof v === 'boolean';
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const isMapPos = (v) => isObj(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || (str(v.f) && v.f.length <= 64));
 const FIELD_TYPES = {
   name: str, title: str, description: str, color: str, type: str, content: str,
   deleted: bool, checked: bool, independentCoding: bool,
@@ -49,7 +50,9 @@ const FIELD_TYPES = {
   linkedTo: (v) => isObj(v) && str(v.type) && (v.id == null || str(v.id)),
   // A place on the Themagic map: whole numbers, relative to the frame `f` names
   // (a subtheme's parent, or a code's themes); absolute when there's no `f`.
-  pos: (v) => isObj(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || (str(v.f) && v.f.length <= 64)),
+  pos: isMapPos,
+  // Where Koali placed it automatically, kept so it doesn't jump; any `pos` (placed by someone) wins.
+  apos: isMapPos,
 };
 const PREFIX_TYPES = { 'm.': bool, 't.': bool, 'l.': bool, 'a.': (v) => str(v) || num(v) || bool(v) };
 const pos = (p) => p == null || (isObj(p) && num(p.offset));

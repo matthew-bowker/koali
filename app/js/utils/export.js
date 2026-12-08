@@ -31,28 +31,33 @@ export function themesToCSV(themes, codes, codings, nameOf = (id) => id) {
     }
   }
 
-  const header = 'Theme ID,Name,Parent Theme,Description,Color,Code Count,Segment Count,Codes,Codes incl. Subthemes,Created By,Created,Modified By,Modified';
+  // New columns go at the end, so spreadsheets that read columns by position still work.
+  const header = 'Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified,Parent Theme,Parent Theme ID,Codes incl. Subthemes,Segment Count incl. Subthemes';
   const active = (themes || []).filter(t => !t.deleted);
   const byId = new Map(active.map(t => [t.id, t]));
   const rows = active.map(t => {
     const codeNames = (t.codeIds || []).map(id => codeMap[id]?.name || '').filter(Boolean);
     const all = t.allCodeIds || t.codeIds || [];
     const allNames = all.map(id => codeMap[id]?.name || '').filter(Boolean);
-    const segCount = all.reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    const segAll = all.reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    const parent = byId.get(t.parentId);
     return [
       t.id,
       csvEscape(t.name || ''),
-      csvEscape(byId.get(t.parentId)?.name || ''),
       csvEscape(t.description || ''),
       t.color || '',
       (t.codeIds || []).length,
       segCount,
       csvEscape(codeNames.join('; ')),
-      csvEscape(allNames.join('; ')),
       csvEscape(nameOf(t.createdBy) || ''),
       t.created || '',
       csvEscape(nameOf(t.modifiedBy) || ''),
-      t.modified || ''
+      t.modified || '',
+      csvEscape(parent?.name || ''),
+      parent?.id || '',
+      csvEscape(allNames.join('; ')),
+      segAll,
     ].join(',');
   });
   return [header, ...rows].join('\n');

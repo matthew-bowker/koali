@@ -21,7 +21,7 @@ import { parseHlc } from './hlc.js';
 
 const hlcIso = (h) => { const p = parseHlc(h); return p && p.ms > 0 ? new Date(p.ms).toISOString() : null; };
 // The newest change to an entity (its "modified"). Moving it on the map doesn't count.
-const latest = (e) => { let best = null; for (const [name, r] of e.fields) if (name !== 'pos' && (!best || r.h > best.h)) best = r; return best; };
+const latest = (e) => { let best = null; for (const [name, r] of e.fields) if (name !== 'pos' && name !== 'apos' && (!best || r.h > best.h)) best = r; return best; };
 const isPos = (p) => p != null && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y);
 const val = (e, name, dflt = undefined) => { const r = e.fields.get(name); return r === undefined || r.v === null || r.v === undefined ? dflt : r.v; };
 const fieldH = (e, name) => e.fields.get(name)?.h || '';
@@ -333,9 +333,20 @@ export function createProjector() {
     for (const t of themes) if (t.childIds.length) t.allCodeIds = rollup(t).sort((x, y) => codeOrder.get(x) - codeOrder.get(y));
 
     // ── Where things are on the Themagic map (stored positions of live items) ──
-    const mapThemes = {}, mapCodes = {};
-    for (const t of themes) { const p = val(liveThemes.get(t.id), 'pos', null); if (isPos(p)) mapThemes[t.id] = p; }
-    for (const c of codes) { const p = val(rawCodes.get(c.id), 'pos', null); if (isPos(p)) mapCodes[c.id] = p; }
+    // `pos` was set by someone; `apos` is where Koali placed it automatically (used only without a `pos`).
+    const mapThemes = {}, mapCodes = {}, autoThemes = {}, autoCodes = {};
+    for (const t of themes) {
+      const e = liveThemes.get(t.id);
+      const p = val(e, 'pos', null), a = val(e, 'apos', null);
+      if (isPos(p)) mapThemes[t.id] = p;
+      if (isPos(a)) autoThemes[t.id] = a;
+    }
+    for (const c of codes) {
+      const e = rawCodes.get(c.id);
+      const p = val(e, 'pos', null), a = val(e, 'apos', null);
+      if (isPos(p)) mapCodes[c.id] = p;
+      if (isPos(a)) autoCodes[c.id] = a;
+    }
     const saved = [];
     for (const key of store.keys('query')) {
       const e = store.get(key);
@@ -362,7 +373,7 @@ export function createProjector() {
       notesManifest: notesShown.map(n => ({ id: n.id })), items,
       themes, saved,
       review, coders,
-      themeMap: { themes: mapThemes, codes: mapCodes },
+      themeMap: { themes: mapThemes, codes: mapCodes, autoThemes, autoCodes },
     };
     // Reuse identical parts so callers can compare by identity.
     for (const k of Object.keys(parts)) {

@@ -7,7 +7,7 @@
  * The renderer only draws; index.js decides where things are.
  */
 import { escapeHtml, safeColor } from '../utils/html-safety.js';
-import { readableText } from '../models/theme.js';
+import { bubblePaint } from '../models/theme.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -66,7 +66,7 @@ export function createRenderer({ layer, ink }) {
         want.add(key);
         let n = nodes.get(key);
         if (!n) {
-          n = makeNode(key, 'tm-bubble', { tabindex: '0', role: 'button', 'data-theme-id': t.id });
+          n = makeNode(key, 'tm-bubble', { tabindex: '-1', role: 'button', 'data-theme-id': t.id });
           nodes.set(key, n);
           added.themes.push(t.id);
         }
@@ -75,8 +75,10 @@ export function createRenderer({ layer, ink }) {
         if (n.sig !== sig) {
           n.sig = sig;
           n.inner.innerHTML = bubbleHtml(t);
+          const paint = bubblePaint(color);
           n.inner.style.setProperty('--c', color);
-          n.inner.style.setProperty('--ink', readableText(color));
+          n.inner.style.setProperty('--fill', paint.fill);
+          n.inner.style.setProperty('--ink', paint.ink);
           n.inner.style.width = n.inner.style.height = `${2 * t.r}px`;
           n.inner.style.margin = `${-t.r}px 0 0 ${-t.r}px`;
           n.inner.classList.toggle('tm-sub', t.depth > 0);
@@ -89,7 +91,7 @@ export function createRenderer({ layer, ink }) {
         want.add(key);
         let n = nodes.get(key);
         if (!n) {
-          n = makeNode(key, 'tm-chip', { tabindex: '0', role: 'button', 'data-code-id': c.id });
+          n = makeNode(key, 'tm-chip', { tabindex: '-1', role: 'button', 'data-code-id': c.id });
           nodes.set(key, n);
           added.codes.push(c.id);
         }

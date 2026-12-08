@@ -37,6 +37,20 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     }
     return false;
   }
+  /**
+   * A subtheme link dropped to break a loop is still stored: changing any
+   * parent could bring it back (and quietly re-nest a theme). Whenever parents
+   * change, write down the parents as they're shown now for those themes.
+   */
+  function pinHiddenParents(changes, changing) {
+    const themes = view().themes.themes;
+    const live = new Set(themes.map(t => t.id));
+    for (const t of themes) {
+      if (changing.has(t.id)) continue;
+      const raw = engine.store.field(keyOf('theme', t.id), 'parentId')?.v || null;
+      if (raw && live.has(raw) && raw !== (t.parentId || null)) changes.push(f('theme', t.id, 'parentId', t.parentId || null));
+    }
+  }
   const nextOrder = () => liveCodes().reduce((m, c) => (typeof c.order === 'number' && c.order > m ? c.order : m), 0) + 1;
 
   const ops = {
@@ -153,7 +167,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const p = changes.parentId || null;
         let ok = !p || themes.some(t => t.id === p);
         for (let x = p, n = 0; ok && x && n < 1000; x = themes.find(t => t.id === x)?.parentId, n++) if (x === id) ok = false;
-        if (ok) out.push(f('theme', id, 'parentId', p));
+        if (ok) { out.push(f('theme', id, 'parentId', p)); pinHiddenParents(out, new Set([id])); }
       }
       if ('codeIds' in changes) {
         const next = new Set(changes.codeIds.filter(c => codeById(c)));
@@ -192,7 +206,8 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       while (stack.length) { const cur = stack.pop(); if (family.includes(cur)) continue; family.push(cur); stack.push(...(themes.find(x => x.id === cur)?.childIds || [])); }
       const r = ops.editMap({
         deletes: withSubthemes ? family : [id],
-        parents: withSubthemes ? [] : (t.childIds || []).map(c => ({ themeId: c, parentId: null })),
+        // Kept subthemes move up a level (to its parent, or the top level).
+        parents: withSubthemes ? [] : (t.childIds || []).map(c => ({ themeId: c, parentId: t.parentId || null })),
         moves,
         label: `Delete theme \u201C${t.name}\u201D${withSubthemes && family.length > 1 ? ` and its subthemes` : ''}`,
       });
@@ -244,6 +259,8 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         parentOf.set(pc.themeId, p);
         changes.push(f('theme', pc.themeId, 'parentId', p));
       }
+      const parentChanged = changes.filter(c => c.field === 'parentId').map(c => c.key.slice(6));
+      if (parentChanged.length) pinHiddenParents(changes, new Set([...parentChanged, ...created]));
       for (const t of ties) {
         if (!liveTheme(t.themeId) || !codeById(t.codeId)) { dropped.push({ kind: 'tie', id: t.codeId, themeId: t.themeId, reason: 'gone' }); continue; }
         changes.push(f('theme', t.themeId, `m.${t.codeId}`, true));
@@ -267,7 +284,8 @@ export function createOps(engine, { view, onRecord = () => {} }) {
           pos = { x: clamp(x), y: clamp(y) };
           if (typeof m.pos.f === 'string' && m.pos.f) pos.f = m.pos.f.slice(0, 64);
         }
-        changes.push(f(m.kind, m.id, 'pos', pos));
+        // `auto`: Koali's own placement (housekeeping), kept apart so it never beats a place someone chose.
+        changes.push(f(m.kind, m.id, m.auto ? 'apos' : 'pos', pos));
       }
       for (const id of deleting) changes.push(f('theme', id, 'deleted', true));
       if (!changes.length) return { rec: null, dropped };

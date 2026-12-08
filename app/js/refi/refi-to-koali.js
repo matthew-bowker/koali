@@ -649,11 +649,21 @@ export function refiToKoali(pkg, opts = {}) {
     const parentId = typeof parentGuid === 'string' ? themeIdBySet.get(parentGuid) : null;
     if (parentId && parentId !== t.id) t.parentId = parentId;
   }
-  // No loops (a hand-edited file): drop the parent of anything that would be inside itself.
+  // No loops (a hand-edited file): break each one at the link that closes it,
+  // leaving every link that isn't part of a loop alone.
   const themeById = new Map(themes.map(t => [t.id, t]));
+  const done = new Set();
   for (const t of themes) {
-    const seen = new Set([t.id]);
-    for (let p = t.parentId; p; p = themeById.get(p)?.parentId) { if (seen.has(p)) { delete t.parentId; break; } seen.add(p); }
+    const path = [];
+    const onPath = new Set();
+    let cur = t;
+    while (cur && !done.has(cur.id)) {
+      if (onPath.has(cur.id)) { delete path[path.length - 1].parentId; break; } // the last one points back into the loop
+      onPath.add(cur.id);
+      path.push(cur);
+      cur = cur.parentId ? themeById.get(cur.parentId) : null;
+    }
+    for (const x of path) done.add(x.id);
   }
   attachMapPositions({ themes, codes, themeIdBySet, codeIdByGuid, extraFor, mapCodes: isObj(extras?.map) && isObj(extras.map.codes) ? extras.map.codes : {} });
 

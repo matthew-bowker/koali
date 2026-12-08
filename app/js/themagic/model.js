@@ -18,7 +18,8 @@ const isPos = (p) => p != null && typeof p === 'object' && Number.isFinite(p.x) 
  * @param {object} input.codings   the current view's codings (for passage counts)
  */
 export function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
-  const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {} };
+  // A place someone set (pos) wins; otherwise where Koali once placed it automatically (apos).
+  const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {}, autoThemes: themeMap?.autoThemes || {}, autoCodes: themeMap?.autoCodes || {} };
   const codeById = new Map(codes.map(c => [c.id, c]));
   const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
 
@@ -53,9 +54,10 @@ export function buildModel({ codes = [], themes = [], themeMap = null, codings =
   const themeList = themes.map((t, created) => {
     const parentId = parentOf.get(t.id) || null;
     const depth = depthOf(t.id);
-    const s = stored.themes[t.id];
     const frame = themeFrame(parentId);
-    const valid = isPos(s) && (s.f || '') === frame;
+    const fits = (p) => isPos(p) && (p.f || '') === frame;
+    const s = fits(stored.themes[t.id]) ? stored.themes[t.id] : fits(stored.autoThemes[t.id]) ? stored.autoThemes[t.id] : null;
+    const valid = !!s;
     return {
       id: t.id, name: t.name || 'Theme', description: t.description || '', color: t.color || '#8B5CF6',
       parentId, depth, childIds: childIds.get(t.id), codeIds: direct.get(t.id), allCodeIds: [...collect(t.id)],
@@ -77,11 +79,13 @@ export function buildModel({ codes = [], themes = [], themeMap = null, codings =
   const codeList = [];
   for (const c of codes) {
     const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
-    const s = stored.codes[c.id];
     const frame = codeFrame(themeIds);
+    let s = stored.codes[c.id];
     let onMap = themeIds.length > 0, valid = false, loose = false;
-    if (themeIds.length) valid = isPos(s) && s.f === frame;
-    else if (isPos(s) && !s.f) { onMap = true; valid = true; loose = true; }
+    if (themeIds.length) {
+      if (!(isPos(s) && s.f === frame)) s = stored.autoCodes[c.id];
+      valid = isPos(s) && s.f === frame;
+    } else if (isPos(s) && !s.f) { onMap = true; valid = true; loose = true; }
     codeList.push({
       id: c.id, name: c.name || 'Unnamed code', color: c.color || '#999999', description: c.description || '',
       parentId: c.parentId || null, order: codeOrder.get(c.id),

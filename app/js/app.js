@@ -196,7 +196,7 @@ function showHistoryResult(r, verb) {
   if (!r) return;
   const notes = [];
   // Places on the map don't count: you didn't set most of them by hand.
-  const skipped = r.skipped.filter(c => c.field !== 'pos');
+  const skipped = r.skipped.filter(c => c.field !== 'pos' && c.field !== 'apos');
   if (skipped.length) notes.push(`${skipped.length === 1 ? 'one change was' : `${skipped.length} changes were`} left as they are because a teammate changed ${skipped.length === 1 ? 'it' : 'them'} since`);
   if (r.refused.length) notes.push(`${r.refused.length === 1 ? 'something you created was' : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? 'it' : 'them'}`);
   state.set('ui.status', `${verb}: ${r.label}${notes.length ? ` \u2014 ${notes.join('; ')}` : ''}`, { trackDirty: false });

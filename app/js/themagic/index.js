@@ -68,7 +68,7 @@ const SKELETON = `
       <button type="button" class="btn btn-small btn-primary tm-hint-ok">Got it</button>
     </div>
     <div class="tm-toasts tm-ui"></div>
-    <div class="tm-live sr-only" aria-live="assertive"></div>
+    <div class="tm-live sr-only" aria-live="polite"></div>
   </div>
   <aside class="tm-inspector tm-ui hidden" aria-label="Details"></aside>
 </div>`;
@@ -124,6 +124,10 @@ export function initThemagic(state) {
   const disp = (key) => springs.get(key) || null;
   const themesDisplay = () => model.themes.map(t => ({ id: t.id, r: t.r, codeIds: t.codeIds, p: disp(`t:${t.id}`) || lay.themes.get(t.id) })).filter(t => t.p);
   const nameOf = (id) => model?.themeById.get(id)?.name || 'Theme';
+  // Far out, chips are drawn as 18px dots: strings end at the dot.
+  const far = () => cam.k < 0.55;
+  const chipW = (c) => (far() ? Math.min(18, c.w) : c.w);
+  const chipH = (c) => (far() ? Math.min(18, c.h) : c.h);
   const say = (text) => fx.announce(live, text);
 
   // ── Data → map ──
@@ -188,6 +192,12 @@ export function initThemagic(state) {
     emptyEl.classList.toggle('hidden', model.themes.length > 0 || model.codes.some(c => c.onMap));
     updateReadOnly();
     applyFocus();
+    if (drag) {
+      // A teammate (or an undo) changed things mid-drag: drop a gesture whose item is gone, else re-check what a drop would do.
+      const gone = drag.kind === 'code' ? !model.codeById.get(drag.id)?.onMap : !model.themeById.has(drag.id);
+      if (gone) { cancelDrag(); fx.toast(toasts, 'What you were moving was just removed.'); }
+      else preview(performance.now());
+    }
     loop.wake();
   }
 
@@ -269,7 +279,8 @@ export function initThemagic(state) {
     let plucking = false;
     for (const [id, p] of plucks) { if (now - p.t0 > 900) plucks.delete(id); else plucking = true; }
     if (moved.length || plucking || drag || camMoving) drawStrings(now);
-    return springs.busy() || plucking || !!drag || camMoving;
+    // A keyboard pick-up only needs frames while something moves; a pointer drag needs them for resting (dwell).
+    return springs.busy() || plucking || camMoving || (!!drag && !drag.keyboard);
   }
 
   function drawStrings(now) {
@@ -280,7 +291,7 @@ export function initThemagic(state) {
       if (!path || !tp || !cp) continue;
       const d = dist(tp, cp) || 1;
       const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
-      const b = rectEdgeToward(cp, c.w, c.h, tp);
+      const b = rectEdgeToward(cp, chipW(c), chipH(c), tp);
       const L = dist(a, b), rest = restLength(t);
       path.setAttribute('d', stringPath(a, b, sag(rest, L, plucks.get(s.id), now)));
       path.style.strokeWidth = String(Math.max(0.8, Math.min(2.2, 2.2 * rest / Math.max(L, 1))));
@@ -301,11 +312,11 @@ export function initThemagic(state) {
     }
     // The dotted string that reaches out from a theme you're about to drop on.
     const tie = drag?.kind === 'code' ? drag.result?.tie : null;
-    if (tie) {
-      const t = model.themeById.get(tie), tp = disp(`t:${tie}`), cp = disp(`c:${drag.id}`), c = model.codeById.get(drag.id);
+    const t = tie && model.themeById.get(tie), tp = tie && disp(`t:${tie}`), cp = tie && disp(`c:${drag.id}`), c = tie && model.codeById.get(drag.id);
+    if (t && tp && cp && c) {
       const d = dist(tp, cp) || 1;
       const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
-      ghost.setAttribute('d', stringPath(a, rectEdgeToward(cp, c.w, c.h, tp), 6));
+      ghost.setAttribute('d', stringPath(a, rectEdgeToward(cp, chipW(c), chipH(c), tp), 6));
       ghost.style.stroke = safeColor(t.color, '#8B5CF6');
       ghost.style.display = '';
     } else ghost.style.display = 'none';
@@ -392,10 +403,11 @@ export function initThemagic(state) {
     const affected = new Set(themeIds);
     const ctx = ctxNow();
     const moves = [];
-    for (const t of model.themes) if (lay.auto.themes.has(t.id)) moves.push({ kind: 'theme', id: t.id, pos: storedPos('theme', t.id, lay.themes.get(t.id), ctx) });
+    // Written as `apos`: a place anyone sets (`pos`) always wins over it, whatever the timing.
+    for (const t of model.themes) if (lay.auto.themes.has(t.id)) moves.push({ kind: 'theme', id: t.id, auto: true, pos: storedPos('theme', t.id, lay.themes.get(t.id), ctx) });
     for (const c of model.codes) {
       if (!c.onMap || skipCodes.has(c.id) || !lay.auto.codes.has(c.id) || !c.themeIds.some(t => affected.has(t))) continue;
-      moves.push({ kind: 'code', id: c.id, pos: storedPos('code', c.id, lay.codes.get(c.id), ctx) });
+      moves.push({ kind: 'code', id: c.id, auto: true, pos: storedPos('code', c.id, lay.codes.get(c.id), ctx) });
     }
     if (moves.length) session()?.ops.editMap({ moves, label: 'Fix the map layout', noUndo: true });
   }
@@ -409,6 +421,7 @@ export function initThemagic(state) {
   function commit(change, { toastText = null, announceText = null, freezeThemes = [], skipCodes = new Set() } = {}) {
     const s = session();
     if (!s) return null;
+    freshen();
     freeze(freezeThemes, skipCodes);
     const r = s.ops.editMap(change);
     if (!r) return null;
@@ -442,6 +455,7 @@ export function initThemagic(state) {
 
   function beginDrag(hit, startLocal, mods, keyboard = false) {
     if (readOnly() || !model || pending) return false;
+    if (drag) cancelDrag();
     const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
     if (hit.kind === 'chip') {
       const c = model.codeById.get(hit.id);
@@ -598,6 +612,8 @@ export function initThemagic(state) {
   }
 
   function rebuildNow() { queued = false; rebuild(); }
+  /** Bring in teammates' waiting changes before working anything out (a held-back view could overwrite them). */
+  function freshen() { const s = session(); if (s?.waiting) { s.refreshNow(); rebuildNow(); } }
 
   /** Where a chip comes to rest: never inside a bubble. */
   function outsideBubbles(p, c, prefer = null) {
@@ -765,6 +781,7 @@ export function initThemagic(state) {
       if (dropAt) pins.delete(`c:${dropAt.id}`);
       if (!save || !name) { fx.vanish(node, reduced()); loop.wake(); return; }
       node.remove();
+      freshen();
       const creates = [{ id, name, color, parentId }];
       const themePos = new Map(lay.themes);
       themePos.set(id, p);
@@ -801,7 +818,8 @@ export function initThemagic(state) {
       if (e.key === 'Enter') { e.preventDefault(); finish(true); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
     });
-    input.addEventListener('blur', () => setTimeout(() => finish(!!input.value.trim()), 0));
+    // Leaving the window (to look something up) keeps the field open.
+    input.addEventListener('blur', () => setTimeout(() => { if (document.hasFocus()) finish(!!input.value.trim()); }, 0));
     setTimeout(() => input.focus(), 0);
     loop.wake();
   }
@@ -831,7 +849,7 @@ export function initThemagic(state) {
       stage.focus({ preventScroll: true });
     };
     input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => setTimeout(() => { if (document.hasFocus()) finish(true); }, 0));
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
 
@@ -854,6 +872,7 @@ export function initThemagic(state) {
   }
   function tieCodes(themeId, codeIds, { move = false } = {}) {
     if (readOnly()) return;
+    freshen();
     const t = model.themeById.get(themeId);
     const list = codeIds.map(id => model.codeById.get(id)).filter(Boolean);
     if (!t || !list.length) return;
@@ -884,6 +903,7 @@ export function initThemagic(state) {
   }
   function untieCode(themeId, codeId) {
     if (readOnly()) return;
+    freshen();
     const c = model.codeById.get(codeId), t = model.themeById.get(themeId);
     if (!c || !t || !c.themeIds.includes(themeId)) return;
     const ctx = ctxNow();
@@ -898,7 +918,8 @@ export function initThemagic(state) {
       { toastText: `Took ${q(c.name)} out of ${q(t.name)}`, freezeThemes: c.themeIds, skipCodes: new Set([codeId]) });
   }
   function untieAll(codeId) {
-    const c = model.codeById.get(codeId);
+
+    freshen();    const c = model.codeById.get(codeId);
     if (!c || readOnly() || !c.themeIds.length) return;
     const ctx = ctxNow();
     ctx.themesOf.set(codeId, []);
@@ -909,13 +930,15 @@ export function initThemagic(state) {
       { toastText: `Took ${q(c.name)} out of all its themes`, freezeThemes: c.themeIds, skipCodes: new Set([codeId]) });
   }
   function takeOffMap(codeId) {
-    const c = model.codeById.get(codeId);
+
+    freshen();    const c = model.codeById.get(codeId);
     if (!c || readOnly()) return;
     if (c.themeIds.length) { fx.toast(toasts, `${q(c.name)} is in a theme. Take it out of its themes first.`); return; }
     commit({ moves: [{ kind: 'code', id: codeId, pos: null }], label: `Take ${q(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
   }
   function setParent(themeId, parentId) {
-    const t = model.themeById.get(themeId);
+
+    freshen();    const t = model.themeById.get(themeId);
     if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
     const ctx = ctxNow();
     ctx.parentOf.set(themeId, parentId || null);
@@ -929,13 +952,15 @@ export function initThemagic(state) {
       { toastText: label.replace(/^Make/, 'Made').replace(/^Move/, 'Moved'), freezeThemes: [themeId, ...(parentId ? [parentId] : []), ...(t.parentId ? [t.parentId] : [])] });
   }
   async function deleteThemeAsk(themeId) {
-    const t = model.themeById.get(themeId);
+
+    freshen();    const t = model.themeById.get(themeId);
     if (!t || readOnly()) return;
     const family = familyOf(model, themeId);
     let withSubthemes = false;
     if (family.length > 1) {
       const n = family.length - 1;
-      withSubthemes = confirm(`${q(t.name)} has ${n === 1 ? 'a subtheme' : `${n} subthemes`}. Delete ${n === 1 ? 'it' : 'them'} too?\n\nOK: delete them too. Cancel: keep ${n === 1 ? 'it' : 'them'} as ${n === 1 ? 'a theme' : 'themes'} of ${n === 1 ? 'its' : 'their'} own.`);
+      const up = t.parentId ? `move ${n === 1 ? 'it' : 'them'} up into ${q(nameOf(t.parentId))}` : `keep ${n === 1 ? 'it as a theme' : 'them as themes'} of ${n === 1 ? 'its' : 'their'} own`;
+      withSubthemes = confirm(`${q(t.name)} has ${n === 1 ? 'a subtheme' : `${n} subthemes`}. Delete ${n === 1 ? 'it' : 'them'} too?\n\nOK: delete ${n === 1 ? 'it' : 'them'} too. Cancel: ${up}.`);
     }
     const r = session()?.ops.deleteTheme(themeId, { withSubthemes });
     if (r) {
@@ -956,6 +981,7 @@ export function initThemagic(state) {
     if (id) tieCodes(id, codeIds, { move });
   }
   async function pickParent(themeId, { x, y }) {
+    if (readOnly()) return;
     const fam = new Set(familyOf(model, themeId));
     const id = await pickTheme({ title: `Make ${q(nameOf(themeId))} a subtheme of…`, themes: themeChoices(fam), x, y, hold, allowNone: model.themeById.get(themeId)?.parentId ? 'Top level (not a subtheme)' : null });
     if (id === null) return;
@@ -976,7 +1002,7 @@ export function initThemagic(state) {
         if (c.themeIds.length > 1) items.push({ label: 'Remove from all themes', run: () => untieAll(c.id) });
         if (!c.themeIds.length) items.push({ label: 'Take off the map', run: () => takeOffMap(c.id) });
       }
-      openMenu(items, x, y);
+      openMenu(items, x, y, { returnFocus: renderer.inner(`c:${c.id}`) });
     } else if (hit.kind === 'bubble') {
       const t = model.themeById.get(hit.id);
       if (!t) return;
@@ -989,13 +1015,13 @@ export function initThemagic(state) {
         if (t.parentId) items.push({ label: 'Move to top level', run: () => setParent(t.id, null) });
         items.push({ sep: true }, { label: 'Delete theme', danger: true, run: () => deleteThemeAsk(t.id) });
       }
-      openMenu(items, x, y);
+      openMenu(items, x, y, { returnFocus: renderer.inner(`t:${t.id}`) });
     } else {
       const local = { x: x - stage.getBoundingClientRect().left, y: y - stage.getBoundingClientRect().top };
       const items = [];
       if (!ro) items.push({ label: 'New theme here', run: () => startNewTheme({ at: toWorld(cam, local.x, local.y) }) }, { label: 'Arrange the map', run: arrange });
       items.push({ label: 'Fit the whole map', run: () => fitAll() });
-      openMenu(items, x, y);
+      openMenu(items, x, y, { returnFocus: stage });
     }
   }
 
@@ -1014,7 +1040,10 @@ export function initThemagic(state) {
     const release = hold();
     document.body.classList.add('tm-gesture');
     let hover = null;
+    const pid = startEvent?.pointerId;
+    const mine = (e) => pid == null || e?.pointerId == null || e.pointerId === pid;
     const move = (e) => {
+      if (!mine(e)) return;
       ghostEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
       const over = isOverStage({ x: e.clientX, y: e.clientY });
       ghostEl.classList.toggle('tm-over-map', over);
@@ -1031,10 +1060,16 @@ export function initThemagic(state) {
       labelEl.classList.remove('hidden', 'tm-label-warn');
       labelEl.style.transform = `translate(${Math.round(local.x + 16)}px, ${Math.round(local.y + 20)}px)`;
     };
+    let ended = false;
     const up = (e) => {
+      if (ended || (e && !mine(e))) return;
+      ended = true;
       document.removeEventListener('pointermove', move, true);
       document.removeEventListener('pointerup', up, true);
+      document.removeEventListener('pointercancel', cancel, true);
       document.removeEventListener('keydown', esc, true);
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', cancel);
       document.body.classList.remove('tm-gesture');
       ghostEl.remove();
       labelEl.classList.add('hidden');
@@ -1069,9 +1104,13 @@ export function initThemagic(state) {
       } finally { release(); }
     };
     const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); up(null); } };
+    const cancel = (e) => { if (e?.type !== 'pointercancel' || mine(e)) up(null); };
     document.addEventListener('pointermove', move, true);
     document.addEventListener('pointerup', up, true);
+    document.addEventListener('pointercancel', cancel, true);
     document.addEventListener('keydown', esc, true);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', cancel);
     move(startEvent);
   }
 
@@ -1131,6 +1170,7 @@ export function initThemagic(state) {
   // ── Toolbar ──
   function arrange() {
     if (readOnly() || !model) return;
+    freshen();
     const fresh = layout(model, { held: false });
     const ctx = { themePos: fresh.themes, parentOf: new Map(model.themes.map(t => [t.id, t.parentId])), themesOf: new Map(model.codes.map(c => [c.id, c.themeIds])) };
     const moves = [];
@@ -1170,7 +1210,7 @@ export function initThemagic(state) {
   attachGestures(stage, {
     hit: hitOf,
     dragStart: (hit, start, e) => beginDrag(hit, start, e),
-    dragMove: (local, e) => { if (drag) { drag.client = { x: e.clientX, y: e.clientY }; drag.edge = edgePan(local); dockEl.classList.toggle('tm-dock-drop', drag.kind === 'code' && isOverDock(drag.client)); } dragMoveAt(local, e); },
+    dragMove: (local, e) => { if (drag) { drag.client = { x: e.clientX, y: e.clientY }; drag.edge = isOverStage(drag.client) ? edgePan(local) : null; dockEl.classList.toggle('tm-dock-drop', drag.kind === 'code' && isOverDock(drag.client)); } dragMoveAt(local, e); },
     dragEnd: (local, e, cancelled) => { if (!drag) return; if (cancelled) { cancelDrag(); return; } if (e) drag.client = { x: e.clientX, y: e.clientY }; drag.edge = null; dragMoveAt(local, e); endDrag(); },
     dragModifiers: (e) => { if (drag) { drag.mods = { alt: e.altKey, shift: e.shiftKey }; preview(performance.now()); } },
     pan: (dx, dy) => { flight = null; camVel = null; cam = panBy(cam, dx, dy); applyCamera(); },
@@ -1190,12 +1230,14 @@ export function initThemagic(state) {
   function edgePan(local) {
     const { w, h } = viewSize();
     const m = 36, s = 9;
-    const x = local.x < m ? s : local.x > w - m ? -s : 0;
+    // Not along the dock side: you may be about to drop on it.
+    const x = local.x < m && local.x > 24 ? s : local.x > w - m ? -s : 0;
     const y = local.y < m ? s : local.y > h - m ? -s : 0;
     return x || y ? { x, y } : null;
   }
 
   // ── Keyboard ──
+  let sayTimer = null;
   const focusedKey = () => document.activeElement?.closest?.('.tm-node')?.dataset.key || null;
   function nearestInDirection(fromKey, dx, dy) {
     const from = disp(fromKey);
@@ -1223,6 +1265,11 @@ export function initThemagic(state) {
     const s = toScreen(cam, p.x, p.y);
     if (s.x < 60 || s.y < 60 || s.x > w - 60 || s.y > h - 60) flyTo(centreOn(cam, p, w, h), 260);
   }
+  // A keyboard pick-up ends (cancelled) if focus leaves the map or the mouse is used.
+  stage.addEventListener('focusout', (e) => {
+    if (drag?.keyboard && !stage.contains(e.relatedTarget)) cancelDrag();
+  });
+  document.addEventListener('pointerdown', () => { if (drag?.keyboard) cancelDrag(); }, true);
   stage.addEventListener('keydown', (e) => {
     if (e.target.closest('.tm-ui') || e.metaKey || e.ctrlKey) return;
     const key = focusedKey();
@@ -1239,6 +1286,8 @@ export function initThemagic(state) {
         if (drag.kind === 'theme') { const u = bubbleUnder(themesDisplay(), drag.pointer, new Set([drag.id])); drag.nestCand = u?.id || null; drag.nestOn = u && !drag.family.has(u.id) ? u.id : null; }
         else { drag.partner = null; }
         preview(performance.now());
+        clearTimeout(sayTimer);
+        sayTimer = setTimeout(() => { if (drag?.keyboard) say(drag.result?.label || 'Moving'); }, 350);
         return;
       }
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); endDrag(); focusKey(key || ''); return; }

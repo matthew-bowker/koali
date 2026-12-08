@@ -8,7 +8,7 @@
  * big for the browser).
  */
 import { escapeHtml, safeColor } from '../utils/html-safety.js';
-import { readableText } from '../models/theme.js';
+import { bubblePaint } from '../models/theme.js';
 import { downloadBlob } from '../utils/export.js';
 import { safeName } from '../components/refi-export.js';
 import { restLength } from './rules.js';
@@ -17,7 +17,11 @@ import { rectEdgeToward, dist } from './geometry.js';
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const MAX_SIDE = 8192, MAX_PIXELS = 40e6;
-const x = (s) => escapeHtml(s); // safe in SVG text and attributes too
+// Safe in SVG text and attributes; XML 1.0 forbids most control characters
+// (Word's soft line break U+000B survives a paste) and lone surrogates.
+const x = (s) => escapeHtml(String(s ?? '')
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+  .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ''));
 
 /** Split a name into up to `lines` lines of about `per` characters (words kept whole where possible). */
 function wrap(text, per, lines) {
@@ -86,7 +90,7 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
     const p = pos(`t:${t.id}`);
     if (!p) continue;
     const color = safeColor(t.color, '#8B5CF6');
-    const ink = readableText(color);
+    const { ink, fill } = bubblePaint(color);
     const fs = t.depth ? 13 : 15;
     const per = Math.max(6, Math.floor((t.r * 1.5) / (fs * 0.56)));
     const lines = wrap(t.name, per, 3);
@@ -94,7 +98,7 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
     const total = lines.length * fs * 1.2 + (meta ? 16 : 0);
     let ty = p.y - total / 2 + fs * 0.95;
     parts.push(`<g><circle cx="${p.x}" cy="${p.y + 4}" r="${t.r}" fill="#000" fill-opacity="0.08"/>`
-      + `<circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(color)})" stroke="${color}" stroke-width="1.5"/>`);
+      + `<circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(fill)})" stroke="${color}" stroke-width="1.5"/>`);
     for (const l of lines) { parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x(l)}</text>`); ty += fs * 1.2; }
     if (meta) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x(meta)}</text>`);
     parts.push('</g>');
@@ -112,7 +116,7 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
       + (counts && c.count ? `<text x="${left + c.w - 11}" y="${p.y + 4}" text-anchor="end" font-family="${FONT}" font-size="10.5" fill="#8A9A8C">${c.count}</text>` : '')
       + '</g>');
   }
-  const defs = [...grads].map(([color, id]) => `<radialGradient id="${id}" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.35" stop-color="${color}" stop-opacity="0.92"/><stop offset="1" stop-color="${color}"/></radialGradient>`).join('');
+  const defs = [...grads].map(([color, id]) => `<radialGradient id="${id}" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.3" stop-color="${color}"/><stop offset="1" stop-color="${color}"/></radialGradient>`).join('');
   const bg = background === 'transparent' ? '' : `<rect x="${vx}" y="${vy}" width="${width}" height="${height}" fill="#ffffff"/>`;
   const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x(title)}</title><defs>${defs}</defs>${bg}${parts.join('')}</svg>`;
   return { svg, width, height };

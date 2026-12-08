@@ -73,8 +73,9 @@ const sync = async (...cs) => { for (const c of cs) await c.s().flush(); for (co
 
 // ── Pointer helpers (iframe client coordinates) ──
 const ptr = (c, type, x, y, opts = {}) => {
-  const target = (type === 'pointerdown' ? c.d.elementFromPoint(x, y) : c.d.elementFromPoint(x, y)) || c.d.body;
-  target.dispatchEvent(new c.w.PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, altKey: !!opts.alt, shiftKey: !!opts.shift }));
+  const target = c.d.elementFromPoint(x, y) || c.d.body;
+  const id = opts.id || 1;
+  target.dispatchEvent(new c.w.PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: id, pointerType: opts.type || 'mouse', isPrimary: id === 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, altKey: !!opts.alt, shiftKey: !!opts.shift }));
 };
 const clearUi = (c) => { for (const t of c.d.querySelectorAll('.tm-toast')) t.remove(); c.d.querySelector('.tm-hint')?.classList.add('hidden'); };
 const what = (c, p) => { const e = c.d.elementFromPoint(p.x, p.y); return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : 'nothing'; };
@@ -388,6 +389,107 @@ async function run() {
   await waitFor(() => blobs.some(b => b.type === 'image/png'), 8000);
   const png = blobs.find(b => b.type === 'image/png');
   check('…and as a PNG', png && png.size > 2000, String(png?.size));
+
+  // ── Regressions from the review of the interface ──
+  ann.state.set('ui.modal', null);
+  ann.d.querySelector('.tm-insp-close')?.click();
+  clearUi(ann);
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  const stR = () => ann.d.querySelector('.tm-stage').getBoundingClientRect();
+  {
+    // A teammate's change (here: our own delete) mid-drag doesn't stop the map animating.
+    const tmp = ann.ops().createTheme({ name: 'Temporary' });
+    await settle(ann);
+    await centre(ann, `t:${tmp}`);
+    const errs = ann.errors.length;
+    const from = at(ann, `c:${ids.marking}`), onto = at(ann, `t:${tmp}`);
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 6; i++) { ptr(ann, 'pointermove', from.x + (onto.x - from.x) * i / 6, from.y + (onto.y - from.y) * i / 6); await sleep(16); }
+    ann.ops().deleteTheme(tmp);
+    await sleep(120);
+    ptr(ann, 'pointermove', onto.x + 30, onto.y + 30);
+    await sleep(60);
+    ptr(ann, 'pointerup', onto.x + 30, onto.y + 30);
+    await settle(ann);
+    check('a theme vanishing mid-drag doesn’t break the map', ann.errors.length === errs && !ann.tm().dragging, ann.errors.slice(errs).join(' | '));
+    const sp = ann.tm().displayOf(`c:${ids.marking}`);
+    check('…and it still animates afterwards', !!sp && Number.isFinite(sp.x));
+  }
+  {
+    // A keyboard pick-up ends when the mouse is used, and nothing stays held.
+    await centre(ann, `c:${ids.head}`);
+    const ch = ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`);
+    ch.focus();
+    press(ann, ch, ' ');
+    check('Space picks a code up', ann.tm().dragging);
+    const r = stR();
+    ptr(ann, 'pointerdown', r.left + 30, r.bottom - 30);
+    ptr(ann, 'pointerup', r.left + 30, r.bottom - 30);
+    await settle(ann);
+    check('using the mouse puts it back, and nothing is left held', !ann.tm().dragging && !ann.s().held && !ann.d.body.classList.contains('tm-gesture'));
+  }
+  {
+    // Menus closed with the mouse don't leave keyboard handlers behind.
+    const ch = ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`);
+    const r = ch.getBoundingClientRect();
+    const openMenuAt = () => ch.dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4 }));
+    for (let i = 0; i < 2; i++) { openMenuAt(); ann.d.querySelector('#context-menu .context-menu-item').click(); await settle(ann); }
+    ann.d.querySelector('.tm-insp-close')?.click();
+    openMenuAt();
+    press(ann, ann.d, 'ArrowDown');
+    const items = [...ann.d.querySelectorAll('#context-menu .context-menu-item')];
+    check('the arrow key moves one item down in a menu, however many menus came before', items.indexOf(ann.d.activeElement) === 1, String(items.indexOf(ann.d.activeElement)));
+    press(ann, ann.d, 'Escape');
+    check('Escape closes the menu and gives focus back to the code', ann.d.querySelector('#context-menu').classList.contains('hidden') && ann.d.activeElement === ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`));
+  }
+  {
+    // In "Make subtheme of…", Enter after typing picks that theme, not "Top level".
+    const ident = themeNamed(ann, 'Identity');
+    await centre(ann, `t:${ident.id}`);
+    const b = ann.d.querySelector(`.tm-bubble[data-theme-id="${ident.id}"]`);
+    b.focus();
+    press(ann, b, 'p');
+    await waitFor(() => ann.d.querySelector('.tm-picker'));
+    const search = ann.d.querySelector('.tm-picker-search');
+    search.value = 'Time';
+    search.dispatchEvent(new ann.w.Event('input', { bubbles: true }));
+    press(ann, search, 'Enter');
+    await settle(ann);
+    check('Enter in the picker chooses the theme you typed', themeNamed(ann, 'Identity').parentId === themeNamed(ann, 'Never enough time')?.id || themeNamed(ann, 'Identity').parentId === themeNamed(ann, 'Time pressure')?.id, themeNamed(ann, 'Identity').parentId);
+    undo(ann); await settle(ann);
+  }
+  {
+    // A second finger (or pointer) doesn't end the first one's drag; no menu mid-drag.
+    await centre(ann, `c:${ids.head}`);
+    const from = at(ann, `c:${ids.head}`);
+    ptr(ann, 'pointerdown', from.x, from.y, { type: 'touch' });
+    ptr(ann, 'pointermove', from.x + 30, from.y + 30, { type: 'touch' });
+    ptr(ann, 'pointermove', from.x + 50, from.y + 40, { type: 'touch' });
+    const r = stR();
+    ptr(ann, 'pointerdown', r.left + 60, r.bottom - 60, { id: 2, type: 'touch' });
+    ptr(ann, 'pointerup', r.left + 60, r.bottom - 60, { id: 2, type: 'touch' });
+    check('a second finger lifting doesn’t end the first finger’s drag', ann.tm().dragging);
+    ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: from.x + 50, clientY: from.y + 40 }));
+    check('right-clicking mid-drag opens no menu', ann.d.querySelector('#context-menu').classList.contains('hidden'));
+    ptr(ann, 'pointerup', from.x + 50, from.y + 40, { type: 'touch' });
+    await settle(ann);
+    check('the first finger ends it', !ann.tm().dragging);
+    undo(ann); await settle(ann);
+  }
+  {
+    // Resting a dragged code over the dock doesn't scroll the map.
+    await centre(ann, `c:${ids.head}`);
+    const from = at(ann, `c:${ids.head}`);
+    const dockR = ann.d.querySelector('.tm-dock').getBoundingClientRect();
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 6; i++) { ptr(ann, 'pointermove', from.x + (dockR.left + 80 - from.x) * i / 6, from.y); await sleep(16); }
+    const camBefore = ann.tm().camera.x;
+    await sleep(400);
+    const camAfter = ann.tm().camera.x;
+    press(ann, ann.d, 'Escape');
+    await settle(ann);
+    check('holding a code over the dock doesn’t scroll the map', Math.abs(camAfter - camBefore) < 1, `${camBefore} → ${camAfter}`);
+  }
 
   // ── Read-only tab ──
   const ann2 = await computer('ann', 'Ann', folder, { reduced: true });

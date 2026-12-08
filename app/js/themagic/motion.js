@@ -96,8 +96,11 @@ export function createLoop(frame) {
   const tick = (now) => {
     const dt = last ? (now - last) / 1000 : 1 / 60;
     last = now;
-    if (frame(dt, now) === false) { raf = 0; last = 0; return; }
-    raf = requestAnimationFrame(tick);
+    raf = 0;
+    let more = false;
+    try { more = frame(dt, now) !== false; }
+    catch (e) { console.error('Themagic frame failed:', e); more = true; } // keep going: the next frame is usually fine
+    if (more) raf = requestAnimationFrame(tick); else last = 0;
   };
   return {
     wake() { if (!raf) raf = requestAnimationFrame(tick); },

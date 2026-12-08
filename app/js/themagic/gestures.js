@@ -57,8 +57,10 @@ export function attachGestures(stage, h) {
     press = null;
   }
 
+  const other = (e) => press && press.pointerId != null && e?.pointerId != null && e.pointerId !== press.pointerId;
+
   function onUp(e) {
-    if (!press) return;
+    if (!press || other(e)) return; // a second finger lifting doesn't end the first one's drag
     const p = local(e);
     const pr = press;
     finish();
@@ -67,8 +69,8 @@ export function attachGestures(stage, h) {
     else h.panEnd(pr.vx * 16, pr.vy * 16);
   }
 
-  function onCancel() {
-    if (!press) return;
+  function onCancel(e) {
+    if (!press || other(e)) return;
     const pr = press;
     finish();
     if (pr.started && pr.mode === 'drag') h.dragEnd(pr.last, null, true);
@@ -92,6 +94,7 @@ export function attachGestures(stage, h) {
   stage.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.tm-ui')) return;
     e.preventDefault();
+    if (press) return; // no menu in the middle of a drag
     h.context(h.hit(e.target), e);
   });
 

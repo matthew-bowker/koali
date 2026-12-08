@@ -141,3 +141,33 @@ export function themesInTreeOrder(themes) {
   for (const t of themes) if (!seen.has(t.id)) out.push({ theme: t, depth: 0 });
   return out;
 }
+
+/**
+ * How to paint a theme bubble so its name reads well (WCAG AA, 4.5:1): the
+ * ink (white or near-black) and the face colour, nudged darker or lighter
+ * only as much as needed. The theme keeps its own colour for strings and rims.
+ */
+export function bubblePaint(color) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(color || '').trim());
+  const n = parseInt(m ? m[1] : '8B5CF6', 16);
+  const base = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
+  const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0], DARK = [0x1E, 0x2B, 0x1F];
+  const NEED = 4.6;
+  let white = null, dark = null;
+  for (let k = 0; k <= 0.8 && !white; k += 0.02) {
+    const face = mix(base, BLACK, k);
+    // The face gets a little lighter towards the gloss: check against that.
+    if (ratio(1, L(mix(face, WHITE, 0.1))) >= NEED) white = { k, face };
+  }
+  for (let k = 0; k <= 0.9 && !dark; k += 0.02) {
+    const face = mix(base, WHITE, k);
+    if (ratio(L(face), L(DARK)) >= NEED) dark = { k, face };
+  }
+  const pick = !dark || (white && white.k <= dark.k) ? { ink: '#FFFFFF', ...white } : { ink: '#1E2B1F', ...dark };
+  const hex = (c) => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+  return { ink: pick.ink, fill: hex(pick.face) };
+}

@@ -123,6 +123,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   let pendingRemote = false;
   let dragging = false;
   let holds = 0; // pointer drags and open name fields on the Themagic map (session.hold)
+  const holdTimers = new Set();
   const busy = () => {
     if (holds > 0) return true;
     if (typeof document === 'undefined') return false;
@@ -137,7 +138,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     return false;
   };
   function applyRemoteWhenFree() {
-    if (!pendingRemote || busy()) return;
+    if (closed || !pendingRemote || busy()) return;
     pendingRemote = false;
     project();
     applyToState();
@@ -175,7 +176,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     return Promise.all(todo.map(loadText)).then(() => {
       clearTimeout(textsTimer);
       // Projecting would also bring in teammates' changes, so wait while you're busy.
-      textsTimer = setTimeout(() => { if (busy()) { pendingRemote = true; return; } project(); applyToState(); }, 0);
+      textsTimer = setTimeout(() => { if (closed) return; if (busy()) { pendingRemote = true; return; } project(); applyToState(); }, 0);
     });
   }
 
@@ -375,16 +376,19 @@ export async function openSession({ root, state, format, user, confirmRestore = 
      * Returns a release function; holds also end by themselves after `ms`.
      */
     hold(ms = 15000) {
+      if (closed) return () => {};
       holds++;
       let done = false;
       const release = () => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        holdTimers.delete(timer);
         holds--;
         setTimeout(applyRemoteWhenFree, 0);
       };
       const timer = setTimeout(release, ms);
+      holdTimers.add(timer);
       return release;
     },
     get held() { return holds > 0; },
@@ -397,6 +401,9 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     flush, poll,
     async close() {
       closed = true;
+      for (const t of holdTimers) clearTimeout(t);
+      holdTimers.clear();
+      holds = 0;
       clearTimeout(pollTimer); clearInterval(flushTimer); clearInterval(heartbeatTimer); clearInterval(freeTimer); clearTimeout(textsTimer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
