@@ -1207,10 +1207,12 @@ async function run() {
     const mt = moneyT();
     await centre(ann, `t:${mt.id}`);
     tap(`t:${mt.id}`); await settle(ann);
+    check('one click shows no tick (its details are already showing)', ann.w.getComputedStyle(bubble(mt.id), '::after').content === 'none' && !stageEl.classList.contains('tm-multi'));
+    tap(`c:${ids.rent}`, { shift: true }); await settle(ann);
     const b = bubble(mt.id).getBoundingClientRect();
     const btn = ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).getBoundingClientRect();
     const tick = ann.w.getComputedStyle(bubble(mt.id), '::after');
-    check('a selected theme’s tick and its collapse button are on opposite corners', btn.right < b.left + b.width / 2 && tick.right !== 'auto' && /px/.test(tick.right), `${Math.round(btn.left)}-${Math.round(btn.right)} vs bubble ${Math.round(b.left)}-${Math.round(b.right)}; tick right ${tick.right}`);
+    check('with several picked, a theme’s tick and its collapse button are on opposite corners', btn.right < b.left + b.width / 2 && tick.content !== 'none' && /px/.test(tick.right), `${Math.round(btn.left)}-${Math.round(btn.right)} vs bubble ${Math.round(b.left)}-${Math.round(b.right)}; tick ${tick.content} ${tick.right}`);
     // Hover another theme: its family lights up, the rest dims, but not what's selected.
     const other = supT();
     bubble(other.id).dispatchEvent(new ann.w.PointerEvent('pointerover', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));

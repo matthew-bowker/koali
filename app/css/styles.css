@@ -1218,15 +1218,16 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-node:hover > .tm-chip { translate: 0 -2px; box-shadow: 0 2px 4px rgba(30, 43, 31, 0.08), 0 10px 22px -6px rgba(30, 43, 31, 0.24); }
 .tm-held > .tm-chip { cursor: grabbing; scale: 1.07; box-shadow: 0 6px 10px rgba(30, 43, 31, 0.1), 0 22px 40px -10px rgba(30, 43, 31, 0.35); }
 /* Selected: a tinted fill and a check badge (not the focus outline), sized for the screen at any zoom, never dimmed. */
-.tm-selected > .tm-chip { background: color-mix(in srgb, var(--primary) 13%, #fff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 65%, #fff), 0 4px 12px -4px rgba(30, 43, 31, 0.25); }
-.tm-selected > .tm-bubble { box-shadow: 0 0 0 4px #fff, 0 0 0 7px color-mix(in srgb, var(--primary) 75%, #fff), 0 18px 40px -14px color-mix(in srgb, var(--c) 70%, transparent); }
-.tm-selected > .tm-chip::after, .tm-selected > .tm-bubble::after {
+/* The selected look (fill, ring, tick) only when several are picked: one click already shows its details. */
+.tm-multi .tm-selected > .tm-chip { background: color-mix(in srgb, var(--primary) 13%, #fff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 65%, #fff), 0 4px 12px -4px rgba(30, 43, 31, 0.25); }
+.tm-multi .tm-selected > .tm-bubble { box-shadow: 0 0 0 4px #fff, 0 0 0 7px color-mix(in srgb, var(--primary) 75%, #fff), 0 18px 40px -14px color-mix(in srgb, var(--c) 70%, transparent); }
+.tm-multi .tm-selected > .tm-chip::after, .tm-multi .tm-selected > .tm-bubble::after {
   content: ''; position: absolute; top: -8px; right: -8px; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
   background: var(--primary) url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012.5l4.5%204.5L19%207.5%22%2F%3E%3C%2Fsvg%3E") center / 12px no-repeat;
   box-shadow: 0 0 0 2px #fff; scale: calc(1 / max(var(--k, 1), 0.3)); z-index: 3;
 }
-.tm-selected > .tm-bubble::after { top: 4%; right: 4%; }
-.tm-stage.tm-dim .tm-node.tm-selected { opacity: 1; } /* more specific than the dimming below */
+.tm-multi .tm-selected > .tm-bubble::after { top: 4%; right: 4%; }
+.tm-stage.tm-multi.tm-dim .tm-node.tm-selected { opacity: 1; } /* more specific than the dimming below */
 /* The lasso (drawn in screen pixels) and the Select tool. */
 .tm-lasso { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 7; }
 .tm-lasso path { fill: color-mix(in srgb, var(--primary) 8%, transparent); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 6 4; stroke-linejoin: round; }

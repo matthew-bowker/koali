@@ -1607,6 +1607,7 @@ export function initThemagic(state) {
   }
   const describeSel = ({ codes, themes }) => [codes.length ? plural(codes.length, 'code', 'codes') : '', themes.length ? plural(themes.length, 'theme', 'themes') : ''].filter(Boolean).join(', ') || 'nothing';
   function applySelection() {
+    stage.classList.toggle('tm-multi', selected.size > 1); // the selected look shows only for several
     for (const [k, n] of renderer.nodes) {
       const on = selected.has(k);
       n.el.classList.toggle('tm-selected', on);

@@ -17225,6 +17225,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     const describeSel = ({ codes, themes }) => [codes.length ? plural9(codes.length, "code", "codes") : "", themes.length ? plural9(themes.length, "theme", "themes") : ""].filter(Boolean).join(", ") || "nothing";
     function applySelection() {
+      stage.classList.toggle("tm-multi", selected.size > 1);
       for (const [k, n] of renderer.nodes) {
         const on = selected.has(k);
         n.el.classList.toggle("tm-selected", on);
