@@ -1,3 +1,4 @@
+import { icon } from '../utils/icons.js';
 import { uuid } from '../utils/uuid.js';
 
 const TYPE_MAP = {
@@ -11,15 +12,15 @@ const TYPE_MAP = {
 };
 
 const ICON_MAP = {
-  'pdf': '\u{1F4C4}',
-  'docx': '\u{1F4C4}',
-  'doc': '\u{1F4C4}',
-  'text': '\u{1F4DD}',
-  'transcript-vtt': '\u{1F399}',
-  'transcript-srt': '\u{1F399}',
-  'transcript-zoom-json': '\u{1F399}',
-  'transcript-teams-docx': '\u{1F399}',
-  'transcript-refi': '\u{1F399}'
+  'pdf': 'file-text',
+  'docx': 'file-text',
+  'doc': 'file-text',
+  'text': 'file',
+  'transcript-vtt': 'mic',
+  'transcript-srt': 'mic',
+  'transcript-zoom-json': 'mic',
+  'transcript-teams-docx': 'mic',
+  'transcript-refi': 'mic'
 };
 
 export function detectSourceType(filename) {
@@ -28,7 +29,7 @@ export function detectSourceType(filename) {
 }
 
 export function getSourceIcon(type) {
-  return ICON_MAP[type] || '\u{1F4C4}';
+  return icon(ICON_MAP[type] || 'file-text', { size: 15 });
 }
 
 export function createSourceEntry(filename, originalName, type, userId, extra = {}) {

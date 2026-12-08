@@ -11,7 +11,7 @@
 const SET_FIELD = /^(m|t|l)\./;
 const defaultFor = (field) => (field === 'deleted' || field === 'checked' || SET_FIELD.test(field) ? false : null);
 
-export function createHistory(engine, { usedByOthers = () => false, limit = 100 } = {}) {
+export function createHistory(engine, { usedByOthers = () => false, beforeWrite = () => {}, limit = 100 } = {}) {
   const undoStack = [];
   const redoStack = [];
 
@@ -44,6 +44,7 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
         changes.push({ key: c.key, field: c.field, value: c.after });
       }
     }
+    if (changes.length) beforeWrite(changes); // e.g. keep subtheme loops broken the way they're shown
     const applied = changes.length ? engine.write(changes, { label: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${record.label}`, history: true }) : null;
     return { applied, skipped, refused };
   }
@@ -74,6 +75,8 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
       redoStack.length = 0;
     },
     get canUndo() { return undoStack.length > 0; },
+    /** The step Ctrl+Z would undo now (so an Undo button can check it's still the latest). */
+    get last() { return undoStack[undoStack.length - 1] || null; },
     get canRedo() { return redoStack.length > 0; },
     undo() {
       const record = undoStack.pop();
@@ -98,5 +101,19 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
       return { label: record.label, ...out };
     },
     clear() { undoStack.length = 0; redoStack.length = 0; },
+    /**
+     * Housekeeping that belongs to an earlier step (e.g. a nudged chip's place,
+     * saved when it's later moved on purpose): each change joins the latest
+     * undoable step with a change `belongs` to, so undoing that step undoes it too.
+     */
+    adopt(changes, belongs) {
+      for (const c of changes) {
+        for (let i = undoStack.length - 1; i >= 0; i--) {
+          if (!undoStack[i].changes.some(x => belongs(x, c))) continue;
+          undoStack[i].changes.push({ ...c });
+          break;
+        }
+      }
+    },
   };
 }

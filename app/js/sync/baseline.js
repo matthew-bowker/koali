@@ -16,6 +16,9 @@ import { keyOf } from './schema.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const B = (value) => [value === undefined ? null : value, BASELINE_HLC, null];
+/** A Themagic position, if it's a valid one. */
+const mapPos = (p) => (p && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6
+  ? { x: Math.round(p.x), y: Math.round(p.y), ...(typeof p.f === 'string' && p.f ? { f: p.f.slice(0, 64) } : {}) } : null);
 // Old files can hold numbers where text belongs: store what journals accept
 // (see validField in schema.js), so nothing is dropped when it's read back.
 const S = (v, dflt) => (v == null || v === '' ? dflt : typeof v === 'string' ? v : String(v));
@@ -69,6 +72,7 @@ export function shapeToBaseline(shape) {
       name: B(S(c.name, 'Unnamed code')), description: B(S(c.description, '')), color: B(S(c.color, '#999999')),
       parentId: B(parentId), order: B(typeof c.order === 'number' && Number.isFinite(c.order) ? c.order : index + 1), deleted: B(!!c.deleted),
       ...(c.mergedInto ? { mergedInto: B(String(c.mergedInto)) } : {}),
+      ...(mapPos(c.pos) ? { pos: B(mapPos(c.pos)) } : {}),
     });
   });
 
@@ -133,11 +137,16 @@ export function shapeToBaseline(shape) {
     for (const l of new Set(arr(n.linkedNotes))) if (typeof l === 'string' && l !== n.id) fields[`l.${l}`] = B(true);
     put('note', n.id, fields);
   }
-  for (const t of dedupe(shape.themes, report)) {
+  const themeList = dedupe(shape.themes, report);
+  const themeIds = new Set(themeList.filter(t => !t.deleted).map(t => String(t.id)));
+  for (const t of themeList) {
+    const parent = Sn(t.parentId);
     const fields = {
       _i: { created: t.created || null, createdBy: t.createdBy || null, modified: t.modified || null, modifiedBy: t.modifiedBy || null }, _ic: BASELINE_HLC,
       name: B(S(t.name, 'Theme')), description: B(S(t.description, '')), color: B(S(t.color, '#8B5CF6')),
       noteId: B(Sn(t.noteId)), deleted: B(!!t.deleted),
+      ...(parent && parent !== String(t.id) && themeIds.has(parent) ? { parentId: B(parent) } : {}),
+      ...(mapPos(t.pos) ? { pos: B(mapPos(t.pos)) } : {}),
     };
     for (const c of new Set(arr(t.codeIds).filter(x => x != null).map(String))) fields[`m.${c}`] = B(true);
     put('theme', t.id, fields);

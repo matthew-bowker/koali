@@ -3,6 +3,7 @@ import { countSegmentsByCode } from '../models/coding.js';
 import { ops, readOnlyStop } from '../project/active.js';
 import { getThemesForCode } from '../models/theme.js';
 import { printCodebookPDF } from '../utils/export.js';
+import { renderWhenShown } from '../utils/visible.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 const LEAD_ONLY = 'While independent coding is on, only the lead can merge or delete codes.';
@@ -451,9 +452,11 @@ export function initCodePanel(state, storage) {
   searchEl.addEventListener('input', renderTree);
 
   // ── Subscribe ──
-  state.subscribe('codebook.codes', renderTree);
-  state.subscribe('codings', renderTree);
-  state.subscribe('themes', renderTree);
+  // Rebuilt only while the Workspace is shown (and caught up when it's opened).
+  const renderTreeSoon = renderWhenShown(state, 'workspace', renderTree);
+  state.subscribe('codebook.codes', renderTreeSoon);
+  state.subscribe('codings', renderTreeSoon);
+  state.subscribe('themes', renderTreeSoon);
 
   // Allow dropping codes to root (panel body)
   treeEl.addEventListener('dragover', (e) => e.preventDefault());

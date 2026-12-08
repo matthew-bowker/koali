@@ -1,6 +1,18 @@
-import { getThemeSegments, getThemesForCode, THEME_COLORS, nextThemeColor } from '../models/theme.js';
-import { ops, readOnlyStop } from '../project/active.js';
+import { getThemeSegments, getThemesForCode, THEME_COLORS, nextThemeColor, themePath, themesInTreeOrder } from '../models/theme.js';
+import { ops, readOnlyStop, active } from '../project/active.js';
+import { pickTheme } from '../themagic/menus.js';
+import { codesToTree } from '../models/codebook.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
+import { openPassage } from '../utils/navigate.js';
+import { renderWhenShown } from '../utils/visible.js';
+
+/** Every theme under `id` (any depth), for "can't go inside itself". */
+function familyIds(themes, id) {
+  const out = new Set([id]);
+  let grew = true;
+  while (grew) { grew = false; for (const t of themes) if (t.parentId && out.has(t.parentId) && !out.has(t.id)) { out.add(t.id); grew = true; } }
+  return out;
+}
 
 export function initThemePanel(state, storage) {
   const container = document.getElementById('themes-panel');
@@ -18,15 +30,18 @@ export function initThemePanel(state, storage) {
     container.innerHTML = `
       <div class="themes-toolbar">
         <button id="btn-new-theme" class="btn btn-small btn-primary">+ New Theme</button>
+        <button id="btn-open-themagic" class="btn btn-small btn-secondary" title="Build themes on a map">Open in Themagic \u2726</button>
       </div>
       <div class="themes-list">
         ${themes.length === 0 ? '<div class="empty-state" style="height:80px;font-size:13px;">No themes yet. Create a theme to group codes into higher-order patterns.</div>' : ''}
-        ${themes.map(theme => {
-          const segments = getThemeSegments(theme, codings);
+        ${themesInTreeOrder(themes).map(({ theme, depth }) => {
+          // A theme's passages include its subthemes' (its own codes are listed on the card).
+          const hasSubs = (theme.childIds || []).length > 0;
+          const segments = getThemeSegments({ ...theme, codeIds: theme.allCodeIds || theme.codeIds }, codings);
           const themeCodes = codes.filter(c => theme.codeIds.includes(c.id));
           const isExpanded = expandedThemes.has(theme.id);
           const codeMap = {};
-          for (const c of themeCodes) codeMap[c.id] = c;
+          for (const c of codes) if ((theme.allCodeIds || theme.codeIds).includes(c.id)) codeMap[c.id] = c;
 
           // Group segments by code for expanded view
           let segmentsHTML = '';
@@ -49,7 +64,7 @@ export function initThemePanel(state, storage) {
                     const src = sourceMap[seg.sourceId];
                     const text = (seg.text || '').slice(0, 150) + ((seg.text || '').length > 150 ? '...' : '');
                     return `
-                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}">
+                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}" data-segment-id="${escapeAttr(seg.id)}">
                         <div class="theme-segment-text">&ldquo;${escapeHtml(text)}&rdquo;</div>
                         <div class="theme-segment-meta">
                           ${seg.speaker ? `<span class="theme-segment-speaker">${escapeHtml(seg.speaker)}</span> &middot; ` : ''}
@@ -64,11 +79,11 @@ export function initThemePanel(state, storage) {
           }
 
           return `
-            <div class="theme-card${isExpanded ? ' expanded' : ''}" data-theme-id="${escapeAttr(theme.id)}">
+            <div class="theme-card${isExpanded ? ' expanded' : ''}${depth ? ' theme-card-sub' : ''}" data-theme-id="${escapeAttr(theme.id)}" style="--depth:${depth}">
               <div class="theme-card-header">
                 <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
-                <span class="theme-name">${escapeHtml(theme.name)}</span>
-                <span class="theme-stats">${themeCodes.length} codes &middot; ${segments.length} segments</span>
+                <span class="theme-name">${depth ? '<span class="theme-sub-mark" aria-hidden="true">\u21B3</span> ' : ''}${escapeHtml(theme.name)}</span>
+                <span class="theme-stats">${themeCodes.length} code${themeCodes.length === 1 ? '' : 's'}${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? '' : 's'}` : ''} &middot; ${segments.length} segment${segments.length === 1 ? '' : 's'}${hasSubs ? ' (incl. subthemes)' : ''}</span>
                 ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ''}
@@ -91,6 +106,7 @@ export function initThemePanel(state, storage) {
 
     // New theme button
     container.querySelector('#btn-new-theme')?.addEventListener('click', () => showThemeDialog());
+    container.querySelector('#btn-open-themagic')?.addEventListener('click', () => document.querySelector('.tab-btn[data-tab="themagic"]')?.click());
 
     // Theme card context menus
     container.querySelectorAll('.theme-card').forEach(card => {
@@ -102,7 +118,7 @@ export function initThemePanel(state, storage) {
 
     // Add code buttons
     container.querySelectorAll('.theme-add-code-btn').forEach(btn => {
-      btn.addEventListener('click', () => showAddCodeDialog(btn.dataset.themeId));
+      btn.addEventListener('click', () => showAddCodeDialog(btn.dataset.themeId, btn));
     });
 
     // Remove code buttons
@@ -144,14 +160,7 @@ export function initThemePanel(state, storage) {
 
     // Segment click → navigate to source and code
     container.querySelectorAll('.theme-segment-item').forEach(item => {
-      item.addEventListener('click', () => {
-        const sourceId = item.dataset.sourceId;
-        const codeId = item.dataset.codeId;
-        // Switch to coding tab and open source
-        document.querySelector('[data-tab="coding"]')?.click();
-        state.set('sources.activeSourceId', sourceId, { trackDirty: false });
-        state.set('ui.activeCodeId', codeId, { trackDirty: false });
-      });
+      item.addEventListener('click', () => openPassage(state, { sourceId: item.dataset.sourceId, codeId: item.dataset.codeId, segmentId: item.dataset.segmentId }));
     });
   }
 
@@ -177,6 +186,14 @@ export function initThemePanel(state, storage) {
         <div class="form-group">
           <label>Description</label>
           <textarea id="theme-desc-input" rows="3" placeholder="Describe the pattern this theme represents...">${escapeHtml(existingTheme?.description || '')}</textarea>
+        </div>
+        <div class="form-group">
+          <label for="theme-parent-input">Part of theme</label>
+          <select id="theme-parent-input">
+            <option value="">\u2014 none (a top-level theme) \u2014</option>
+            ${themesInTreeOrder((state.get('themes.themes') || []).filter(t => !existingTheme || !familyIds(state.get('themes.themes') || [], existingTheme.id).has(t.id)))
+              .map(({ theme: t }) => `<option value="${escapeAttr(t.id)}"${t.id === existingTheme?.parentId ? ' selected' : ''}>${escapeHtml(themePath(t, state.get('themes.themes') || []))}</option>`).join('')}
+          </select>
         </div>
         <div class="form-group">
           <label>Color</label>
@@ -232,28 +249,35 @@ export function initThemePanel(state, storage) {
       if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const description = modal.querySelector('#theme-desc-input').value.trim();
       const checkedCodes = [...modal.querySelectorAll('#theme-code-selector input:checked')].map(cb => cb.value);
+      const parentId = modal.querySelector('#theme-parent-input').value || null;
 
-      if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes });
-      else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes });
+      if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes, parentId });
+      else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes, parentId });
 
       state.set('ui.modal', null, { trackDirty: false });
     });
   }
 
-  function showAddCodeDialog(themeId) {
-    const themes = state.get('themes.themes') || [];
-    const theme = themes.find(t => t.id === themeId);
+  /** Pick a code to add from a searchable list of the codes not in the theme yet (in codebook order). */
+  async function showAddCodeDialog(themeId, anchor) {
+    const theme = (state.get('themes.themes') || []).find(t => t.id === themeId);
     if (!theme) return;
-
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted && !theme.codeIds.includes(c.id));
-    if (codes.length === 0) { alert('All codes are already in this theme.'); return; }
-
-    const name = prompt('Add code to theme. Enter code name:\n' + codes.map(c => `  - ${c.name}`).join('\n'));
-    if (!name) return;
-    const code = codes.find(c => c.name.toLowerCase() === name.toLowerCase());
-    if (!code) { alert('Code not found.'); return; }
-
-    ops().addCodesToTheme(themeId, [code.id]);
+    const choices = [];
+    const walk = (nodes, depth, path) => {
+      for (const n of nodes) {
+        const p = path ? `${path} \u203A ${n.name}` : n.name;
+        if (!theme.codeIds.includes(n.id)) choices.push({ id: n.id, name: n.name, path: p, color: n.color, depth });
+        walk(n.childNodes, depth + 1, p);
+      }
+    };
+    walk(codesToTree(state.get('codebook.codes') || []), 0, '');
+    if (!choices.length) { alert('All codes are already in this theme.'); return; }
+    const r = anchor?.getBoundingClientRect();
+    const id = await pickTheme({
+      title: `Add a code to \u201C${theme.name}\u201D`, themes: choices, noun: 'code', nouns: 'codes',
+      x: r ? r.left : 200, y: r ? r.bottom + 4 : 120, hold: () => active.session?.hold?.() || (() => {}), returnFocus: anchor,
+    });
+    if (id) ops().addCodesToTheme(themeId, [id]);
   }
 
   function showThemeContextMenu(e, themeId) {
@@ -278,16 +302,22 @@ export function initThemePanel(state, storage) {
           showThemeDialog(theme);
         } else if (item.dataset.action === 'delete') {
           if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
-          ops().deleteTheme(themeId);
+          const subs = (theme.childIds || []).length;
+          const parentName = themes.find(x => x.id === theme.parentId)?.name;
+          const up = parentName ? `move ${subs === 1 ? 'it' : 'them'} up into "${parentName}"` : `keep ${subs === 1 ? 'it as a theme' : 'them as themes'} of ${subs === 1 ? 'its' : 'their'} own`;
+          const withSubthemes = subs > 0 && confirm(`"${theme.name}" has ${subs === 1 ? 'a subtheme' : `${subs} subthemes`}. Delete ${subs === 1 ? 'it' : 'them'} too?\n\nOK: delete ${subs === 1 ? 'it' : 'them'} too. Cancel: ${up}.`);
+          ops().deleteTheme(themeId, { withSubthemes });
         }
       }, { once: true });
     });
   }
 
   // Subscribe to state changes
-  state.subscribe('themes', render);
-  state.subscribe('codebook.codes', render);
-  state.subscribe('codings', render);
+  // Rebuilt only while the Themes tab is shown (and caught up when it's opened).
+  const renderSoon = renderWhenShown(state, 'themes', render);
+  state.subscribe('themes', renderSoon);
+  state.subscribe('codebook.codes', renderSoon);
+  state.subscribe('codings', renderSoon);
 
   render();
 }

@@ -9,7 +9,7 @@
  * (sync/ops.js), never with set(); a set() on those paths from anywhere else
  * is a bug and is reported (and throws in tests).
  */
-const PROJECT_ROOTS = new Set(['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']);
+const PROJECT_ROOTS = new Set(['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'themeMap', 'queries']);
 // UI choices that happen to live under a project path.
 const UI_PATHS = new Set(['sources.activeSourceId']);
 
@@ -23,6 +23,7 @@ export class KoaliState {
       codings: {},
       notes: { manifest: [], items: {} },
       themes: { version: 1, themes: [] },
+      themeMap: { themes: {}, codes: {} },
       queries: { saved: [] },
       review: { unplaced: [], toCheck: [] },
       coders: [],
@@ -122,6 +123,7 @@ export class KoaliState {
       this.set('codings', {});
       this.set('notes', { manifest: [], items: {} });
       this.set('themes', { version: 1, themes: [] });
+      this.set('themeMap', { themes: {}, codes: {} });
       this.set('queries', { saved: [] });
     });
   }

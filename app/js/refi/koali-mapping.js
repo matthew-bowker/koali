@@ -18,6 +18,7 @@
 import { positionMapper, toRefiRange } from '../text/positions.js';
 import { uuidv5, normalizeGuid } from '../utils/uuid.js';
 import { safeColor } from '../utils/html-safety.js';
+import { bubbleRadius, chipWidth, CHIP_H } from '../themagic/geometry.js';
 
 export const EXTRAS_PATH = 'koali/extras.json';
 export const renderPath = (sourceGuid) => `koali/render/${sourceGuid}.json`;
@@ -64,7 +65,8 @@ function dedupeById(items, prefer = () => false) {
  *   sources   [{ id, title, type, description, attributes, imported, importedBy, text, render, originalBytes, speakers }]
  *   codings   { [sourceId]: { segments: [{ id, codeId, start:{offset}, end:{offset}, selectionId, created, createdBy, unplaced }] } }
  *   notes     [{ id, title, type, content, linkedTo, linkedNotes, tags, created, createdBy, modified, modifiedBy, deleted }]
- *   themes    [{ id, name, description, color, codeIds, deleted }]
+ *   themes    [{ id, name, description, color, codeIds, parentId, deleted }]
+ *   map       { themes: {id: {x,y}}, codes: {id: {x,y}} }  Themagic positions (absolute), optional
  *   groups    [{ id, name, sourceIds }]
  *   queries   [...]
  * @param {object} opts
@@ -329,13 +331,24 @@ export function koaliToRefi(input, opts = {}) {
   const sets = [];
   const extrasSets = {};
   const [themesIn] = dedupeById(input.themes, t => !t.deleted);
-  for (const t of themesIn) {
-    if (t.deleted) continue;
+  // Subthemes are separate sets with their own codes (REFI-QDA sets can't
+  // nest); which theme each one is part of, and the map, go in Koali's extras
+  // and in a graph other programs can show.
+  const liveThemes = themesIn.filter(t => !t.deleted);
+  const themeGuid = new Map(liveThemes.map(t => [t.id, guids.claim(t.id, `theme:${t.id}`)]));
+  const mapIn = input.map && typeof input.map === 'object' ? input.map : null;
+  const posOf = (kind, id) => { const p = mapIn?.[kind]?.[id]; return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: Math.round(p.x), y: Math.round(p.y) } : null; };
+  for (const t of liveThemes) {
     const members = [...new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map(c => codeGuid.get(c.id)))];
-    const guid = guids.claim(t.id, `theme:${t.id}`);
+    const guid = themeGuid.get(t.id);
     sets.push({ guid, name: t.name || 'Theme', description: t.description || undefined, memberCodes: members });
-    extrasSets[guid] = { kind: 'theme', color: safeColor(t.color, null) };
+    const parent = t.parentId && t.parentId !== t.id ? themeGuid.get(t.parentId) : null;
+    const pos = posOf('themes', t.id);
+    extrasSets[guid] = { kind: 'theme', color: safeColor(t.color, null), ...(parent ? { parent } : {}), ...(pos ? { pos } : {}) };
   }
+  const mapCodes = {};
+  for (const c of liveCodes) { const pos = posOf('codes', c.id); if (pos) mapCodes[codeGuid.get(c.id)] = pos; }
+  const graphs = mapIn ? mapGraph({ liveThemes, themeGuid, liveCodes, codeGuid, resolveCode, posOf, projectId }) : [];
   const [groupsIn] = dedupeById(input.groups, g => !g.deleted);
   for (const g of groupsIn) {
     if (g.deleted) continue;
@@ -363,6 +376,7 @@ export function koaliToRefi(input, opts = {}) {
     notes,
     links,
     sets,
+    graphs,
   };
 
   const extras = {
@@ -374,10 +388,57 @@ export function koaliToRefi(input, opts = {}) {
     sets: extrasSets,
     notes: Object.fromEntries(liveNotes.map(n => [noteGuid.get(n.id), { type: n.type || null, tags: arr(n.tags), html: n.content || '' }])),
     queries: arr(input.queries),
+    ...(Object.keys(mapCodes).length || graphs.length ? { map: { version: 1, codes: mapCodes, graph: graphs[0]?.guid || null } } : {}),
   };
   files.push({ path: EXTRAS_PATH, data: JSON.stringify(extras, null, 2) });
 
   return { model, files, extras, report, exportedSegmentIds, deletedCodeSegmentIds, unplacedSegmentIds };
+}
+
+/**
+ * The Themagic map as a REFI-QDA graph: a vertex per theme (an oval) and per
+ * code on the map (a rounded rectangle), an edge per string (theme–code,
+ * associative) and per branch (parent → subtheme). Coordinates are whole
+ * numbers, shifted so none is negative; first = top-left, second =
+ * bottom-right, y downwards. GUIDs are derived from Koali ids, so re-exporting
+ * gives the same graph.
+ */
+function mapGraph({ liveThemes, themeGuid, liveCodes, codeGuid, resolveCode, posOf, projectId }) {
+  const vertices = [], edges = [];
+  const vOfTheme = new Map(), vOfCode = new Map();
+  const byId = new Map(liveThemes.map(t => [t.id, t]));
+  const depth = (t) => { let d = 0; const seen = new Set(); for (let p = t.parentId; p && byId.has(p) && !seen.has(p) && d < 10; p = byId.get(p).parentId) { seen.add(p); d++; } return d; };
+  for (const t of liveThemes) {
+    const p = posOf('themes', t.id);
+    if (!p) continue;
+    const r = bubbleRadius(t.name, arr(t.codeIds).length, depth(t));
+    const guid = uuidv5(`graph-vertex:theme:${t.id}`);
+    vOfTheme.set(t.id, guid);
+    vertices.push({ guid, representedGUID: themeGuid.get(t.id), name: t.name || 'Theme', firstX: p.x - r, firstY: p.y - r, secondX: p.x + r, secondY: p.y + r, shape: 'Oval', color: safeColor(t.color, null) });
+  }
+  for (const c of liveCodes) {
+    const p = posOf('codes', c.id);
+    if (!p) continue;
+    const w = chipWidth(c.name), h = CHIP_H;
+    const guid = uuidv5(`graph-vertex:code:${c.id}`);
+    vOfCode.set(c.id, guid);
+    vertices.push({ guid, representedGUID: codeGuid.get(c.id), name: c.name || 'Code', firstX: p.x - Math.round(w / 2), firstY: p.y - h / 2, secondX: p.x + Math.round(w / 2), secondY: p.y + h / 2, shape: 'RoundedRectangle', color: safeColor(c.color, null) });
+  }
+  if (!vertices.length) return [];
+  for (const t of liveThemes) {
+    const tv = vOfTheme.get(t.id);
+    if (!tv) continue;
+    for (const cid of new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map(c => c.id))) {
+      const cv = vOfCode.get(cid);
+      if (cv) edges.push({ guid: uuidv5(`graph-edge:${t.id}:${cid}`), sourceVertex: tv, targetVertex: cv, direction: 'Associative', lineStyle: 'solid', color: safeColor(t.color, null) });
+    }
+    const pv = t.parentId ? vOfTheme.get(t.parentId) : null;
+    if (pv) edges.push({ guid: uuidv5(`graph-branch:${t.parentId}:${t.id}`), sourceVertex: pv, targetVertex: tv, direction: 'OneWay', lineStyle: 'solid', color: safeColor(byId.get(t.parentId)?.color, null) });
+  }
+  const minX = Math.min(...vertices.map(v => v.firstX)), minY = Math.min(...vertices.map(v => v.firstY));
+  const dx = 20 - minX, dy = 20 - minY;
+  for (const v of vertices) { v.firstX = Math.round(v.firstX + dx); v.secondX = Math.round(v.secondX + dx); v.firstY = Math.round(v.firstY + dy); v.secondY = Math.round(v.secondY + dy); }
+  return [{ guid: uuidv5(`graph:${projectId}`), name: 'Thematic map', vertices, edges }];
 }
 
 function createsCycle(code, byId) {

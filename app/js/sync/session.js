@@ -63,10 +63,25 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     const segs = Object.values(v.codingsAll).flatMap(c => c.segments);
     if (kind === 'code') return segs.some(s => s.codeId === id && s.createdBy !== me) || v.codebook.codes.some(c => c.parentId === id && c.createdBy !== me);
     if (kind === 'source') return (v.codingsAll[id]?.segments || []).some(s => s.createdBy !== me);
+    if (kind === 'theme') {
+      // Teammates tied codes to it, or hung their own themes under it.
+      const byOther = (r) => r && r.v != null && r.v !== false && v.canon(r.u) !== me;
+      if (engine.store.prefixed(key, 'm.').some(([, r]) => r.v === true && byOther(r))) return true;
+      for (const k of engine.store.keys('theme')) {
+        const fs = engine.store.get(k)?.fields, r = fs?.get('parentId');
+        if (r?.v === id && byOther(r) && fs.get('parentOff')?.v !== r.h) return true; // a link switched off doesn't count
+      }
+    }
     return false;
   };
-  const history = createHistory(engine, { usedByOthers });
-  const ops = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => { if (!meta.history) history.push(rec); } });
+  const history = createHistory(engine, { usedByOthers, beforeWrite: (changes) => ops.guardLoops(changes) });
+  // Undo/redo's own writes and housekeeping (meta.noUndo) don't become undo steps.
+  const ops = createOps(engine, {
+    view: () => view || project(),
+    onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); },
+    // A nudged chip's place, saved when it's moved on purpose, belongs to the step that nudged it.
+    onSettle: (rec, overOf) => history.adopt(rec.changes, (x, c) => x.key === c.key && x.field === 'apos' && x.after?.over === overOf.get(c.key)),
+  });
 
   let last = {};
   function applyToState() {
@@ -88,6 +103,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       if (documentsChanged || changed.length > 1) state.set('codings', v.codings);
       else if (changed.length === 1) state.set(`codings.${changed[0]}`, v.codings[changed[0]]);
       if (v.themes.themes !== last.themes) state.set('themes', v.themes);
+      if (v.themeMap !== last.themeMap) state.set('themeMap', v.themeMap);
       if (v.queries.saved !== last.queries) state.set('queries', v.queries);
       if (v.review !== last.review) state.set('review', v.review);
       if (v.coders !== last.coders) state.set('coders', v.coders);
@@ -95,7 +111,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     last = {
       project: v.project, codes: v.codebook.codes, manifest: v.sources.manifest, groups: v.sources.groups,
       codings: v.codings, notesManifest: v.notes.manifest, notesItems: v.notes.items, themes: v.themes.themes,
-      queries: v.queries.saved, review: v.review, coders: v.coders,
+      queries: v.queries.saved, review: v.review, coders: v.coders, themeMap: v.themeMap,
     };
   }
 
@@ -114,7 +130,10 @@ export async function openSession({ root, state, format, user, confirmRestore = 
   // ── Teammates' changes wait while you're busy ──
   let pendingRemote = false;
   let dragging = false;
+  let holds = 0; // pointer drags and open name fields on the Themagic map (session.hold)
+  const holdTimers = new Set();
   const busy = () => {
+    if (holds > 0) return true;
     if (typeof document === 'undefined') return false;
     if (dragging) return true;
     if (!document.getElementById('modal-overlay')?.classList.contains('hidden')) return true;
@@ -127,7 +146,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     return false;
   };
   function applyRemoteWhenFree() {
-    if (!pendingRemote || busy()) return;
+    if (closed || !pendingRemote || busy()) return;
     pendingRemote = false;
     project();
     applyToState();
@@ -164,7 +183,8 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     if (!todo.length) return Promise.resolve();
     return Promise.all(todo.map(loadText)).then(() => {
       clearTimeout(textsTimer);
-      textsTimer = setTimeout(() => { project(); applyToState(); }, 0);
+      // Projecting would also bring in teammates' changes, so wait while you're busy.
+      textsTimer = setTimeout(() => { if (closed) return; if (busy()) { pendingRemote = true; return; } project(); applyToState(); }, 0);
     });
   }
 
@@ -265,6 +285,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     document.addEventListener('dragend', onDragEnd, true);
     document.addEventListener('drop', onDragEnd, true);
     document.addEventListener('mouseup', onFree, true);
+    document.addEventListener('pointerup', onFree, true);
     document.addEventListener('keyup', onFree, true);
   }
   schedulePoll();
@@ -358,9 +379,39 @@ export async function openSession({ root, state, format, user, confirmRestore = 
     /** Passages for exports: everyone's, unless you're coding independently and aren't the lead. */
     exportCodings() { const v = view || project(); return v.project.independentForMe ? v.codings : v.codingsAll; },
     refresh() { project(); applyToState(); },
+    /**
+     * Hold teammates' changes back (a drag on the map, a name being typed).
+     * Returns a release function; holds also end by themselves after `ms`.
+     */
+    hold(ms = 15000) {
+      if (closed) return () => {};
+      holds++;
+      let done = false;
+      const release = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        holdTimers.delete(timer);
+        holds--;
+        setTimeout(applyRemoteWhenFree, 0);
+      };
+      const timer = setTimeout(release, ms);
+      holdTimers.add(timer);
+      return release;
+    },
+    get held() { return holds > 0; },
+    /** Bring in teammates' changes that were waiting, now (before acting on what's on screen). Returns the view. */
+    refreshNow() {
+      if (pendingRemote) { pendingRemote = false; project(); applyToState(); loadMissingTexts(); }
+      return view || project();
+    },
+    get waiting() { return pendingRemote; },
     flush, poll,
     async close() {
       closed = true;
+      for (const t of holdTimers) clearTimeout(t);
+      holdTimers.clear();
+      holds = 0;
       clearTimeout(pollTimer); clearInterval(flushTimer); clearInterval(heartbeatTimer); clearInterval(freeTimer); clearTimeout(textsTimer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
@@ -369,6 +420,7 @@ export async function openSession({ root, state, format, user, confirmRestore = 
         document.removeEventListener('dragend', onDragEnd, true);
         document.removeEventListener('drop', onDragEnd, true);
         document.removeEventListener('mouseup', onFree, true);
+        document.removeEventListener('pointerup', onFree, true);
         document.removeEventListener('keyup', onFree, true);
       }
       await flush();
