@@ -10238,6 +10238,21 @@ Put your changes back?`),
     }
   }
 
+  // app/js/utils/icons.js
+  var PATHS = {
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+    settings: '<path d="M19.2 9.4 L21.8 10.1 L21.8 13.9 L19.2 14.6 L18.9 15.2 L20.3 17.6 L17.6 20.3 L15.2 18.9 L14.6 19.2 L13.9 21.8 L10.1 21.8 L9.4 19.2 L8.8 18.9 L6.4 20.3 L3.7 17.6 L5.1 15.2 L4.8 14.6 L2.2 13.9 L2.2 10.1 L4.8 9.4 L5.1 8.8 L3.7 6.4 L6.4 3.7 L8.8 5.1 L9.4 4.8 L10.1 2.2 L13.9 2.2 L14.6 4.8 L15.2 5.1 L17.6 3.7 L20.3 6.4 L18.9 8.8Z"/><circle cx="12" cy="12" r="3"/>',
+    note: '<path d="M5 3.5h10.5L19 7v13.5H5z"/><path d="M15 3.5V7.5h4"/><path d="M8.5 11.5h7M8.5 15h7M8.5 18.5h4"/>',
+    file: '<path d="M6 3h8.5L18.5 7v14H6z"/><path d="M14 3v4.5h4.5"/>',
+    "file-text": '<path d="M6 3h8.5L18.5 7v14H6z"/><path d="M14 3v4.5h4.5"/><path d="M9 12h6M9 15.5h6M9 19h3.5"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21M9 21h6"/>',
+    pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M13.5 7l3.5 3.5"/>'
+  };
+  function icon(name, { size = 16, className = "" } = {}) {
+    const body = PATHS[name] || PATHS.file;
+    return `<svg class="icon${className ? ` ${className}` : ""}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
+  }
+
   // app/js/models/source.js
   var TYPE_MAP = {
     ".pdf": "pdf",
@@ -10249,22 +10264,22 @@ Put your changes back?`),
     ".json": "transcript-zoom-json"
   };
   var ICON_MAP = {
-    "pdf": "📄",
-    "docx": "📄",
-    "doc": "📄",
-    "text": "📝",
-    "transcript-vtt": "🎙",
-    "transcript-srt": "🎙",
-    "transcript-zoom-json": "🎙",
-    "transcript-teams-docx": "🎙",
-    "transcript-refi": "🎙"
+    "pdf": "file-text",
+    "docx": "file-text",
+    "doc": "file-text",
+    "text": "file",
+    "transcript-vtt": "mic",
+    "transcript-srt": "mic",
+    "transcript-zoom-json": "mic",
+    "transcript-teams-docx": "mic",
+    "transcript-refi": "mic"
   };
   function detectSourceType(filename) {
     const ext = "." + filename.split(".").pop().toLowerCase();
     return TYPE_MAP[ext] || "text";
   }
   function getSourceIcon(type) {
-    return ICON_MAP[type] || "📄";
+    return icon(ICON_MAP[type] || "file-text", { size: 15 });
   }
 
   // app/js/project/add-documents.js
@@ -10415,7 +10430,7 @@ Put your changes back?`),
         const author = coderName(state2, note.createdBy);
         const meta = [date, author].filter(Boolean).join(" · ");
         return `<div class="note-item" data-id="${escapeAttr(note.id)}">
-        <div>📝 ${escapeHtml(note.title)}</div>
+        <div>${icon("note", { size: 13 })} ${escapeHtml(note.title)}</div>
         ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ""}
       </div>`;
       }).join("");
@@ -11897,7 +11912,7 @@ Put your changes back?`),
             ${savedQueries.map((sq) => `
               <span style="display:inline-flex;align-items:center;gap:2px;">
                 <button class="btn btn-small saved-query-btn" data-query-id="${escapeAttr(sq.id)}">${escapeHtml(sq.name)}</button>
-                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" style="padding:2px 4px;">&#9998;</button>
+                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" aria-label="Rename" style="padding:2px 4px;">${icon("pencil", { size: 13 })}</button>
                 <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${escapeAttr(sq.id)}" title="Delete" style="padding:2px 4px;">&times;</button>
               </span>
             `).join("")}

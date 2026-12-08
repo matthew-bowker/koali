@@ -1,3 +1,4 @@
+import { icon } from '../utils/icons.js';
 import { executeQuery } from '../models/query.js';
 import { themePath } from '../models/theme.js';
 import { ops, readOnlyStop } from '../project/active.js';
@@ -74,7 +75,7 @@ export function initQueryBuilder(state, storage) {
             ${savedQueries.map(sq => `
               <span style="display:inline-flex;align-items:center;gap:2px;">
                 <button class="btn btn-small saved-query-btn" data-query-id="${escapeAttr(sq.id)}">${escapeHtml(sq.name)}</button>
-                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" style="padding:2px 4px;">&#9998;</button>
+                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" aria-label="Rename" style="padding:2px 4px;">${icon('pencil', { size: 13 })}</button>
                 <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${escapeAttr(sq.id)}" title="Delete" style="padding:2px 4px;">&times;</button>
               </span>
             `).join('')}
