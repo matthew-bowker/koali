@@ -9,7 +9,7 @@
  */
 import { buildModel, familyOf, pathName, hiddenBy } from './model.js';
 import { layout, settle, storedPos, restOutside, bounds, clearSpot, groupPlaces, frameImplied } from './placement.js';
-import { codeDrop, themeDrop, groupDrop, restLength, branchBreak, themeUnder, bubbleUnder, RULES } from './rules.js';
+import { codeDrop, themeDrop, groupDrop, restLength, themeUnder, bubbleUnder, RULES } from './rules.js';
 import { createSprings, createLoop, sag, stringPath } from './motion.js';
 import { toWorld, toScreen, zoomAt, panBy, fit, wheel, centreOn, lerpCamera } from './camera.js';
 import { createRenderer } from './render.js';
@@ -387,8 +387,7 @@ export function initThemagic(state) {
       const a = { x: pp.x + (cp.x - pp.x) / d * P.r, y: pp.y + (cp.y - pp.y) / d * P.r };
       const e = { x: cp.x - (cp.x - pp.x) / d * C.r, y: cp.y - (cp.y - pp.y) / d * C.r };
       path.setAttribute('d', stringPath(a, e, 0.5 * sag(RULES.branchRest, dist(a, e))));
-      const snapping = drag?.kind === 'theme' && drag.id === b.childId && drag.result?.unnest;
-      path.classList.toggle('tm-breaking', !!snapping);
+      // (a branch never breaks by dragging)
     }
     // The dotted string that reaches out from a theme you're about to drop on.
     const tie = drag?.kind === 'code' ? drag.result?.tie : null;
@@ -634,11 +633,9 @@ export function initThemagic(state) {
       const t = model.themeById.get(hit.id);
       const tp = disp(`t:${hit.id}`);
       if (!t || !tp) return false;
-      const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
       drag = {
         kind: 'theme', id: t.id, keyboard, from: { ...tp }, at: { ...tp }, grab: w ? { x: w.x - tp.x, y: w.y - tp.y } : { x: 0, y: 0 },
-        pointer: w || { ...tp }, family: new Set(familyOf(model, t.id)), parent,
-        branchInReach: parent ? dist(parent.p, tp) - parent.r - t.r <= branchBreak(parent) : false,
+        pointer: w || { ...tp }, family: new Set(familyOf(model, t.id)),
         nestCand: null, nestSince: 0, nestOn: null, mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey }, result: null, release: hold(), screen: startLocal,
       };
     } else return false;
@@ -723,8 +720,7 @@ export function initThemagic(state) {
     } else {
       const t = model.themeById.get(d.id);
       if (!t) return;
-      const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
-      d.result = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+      d.result = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, nestOn: d.nestOn, nameOf });
       for (const x of model.themes) {
         const el = renderer.nodes.get(`t:${x.id}`)?.el;
         el?.classList.toggle('tm-nest', x.id === d.nestCand && !d.family.has(x.id) && !d.nestOn);
@@ -901,12 +897,10 @@ export function initThemagic(state) {
   function dropTheme(d) {
     const t = model.themeById.get(d.id);
     if (!t) { fx.toast(toasts, 'That theme was just removed by a teammate.'); return; }
-    const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
-    const r = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+    const r = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, nestOn: d.nestOn, nameOf });
     if (r.outcome === 'refused') { fx.shake(renderer.inner(`t:${t.id}`), reduced()); fx.toast(toasts, r.label); return; }
     let parentAfter = t.parentId;
     if (r.nest) parentAfter = r.nest;
-    if (r.unnest) parentAfter = null;
     let final = d.at;
     if (r.nest) {
       const pl = lay.themes.get(r.nest), P = model.themeById.get(r.nest);
@@ -938,11 +932,7 @@ export function initThemagic(state) {
     ctx.parentOf.set(t.id, parentAfter);
     const moves = [{ kind: 'theme', id: t.id, pos: storedPos('theme', t.id, finalPos, ctx) }];
     for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
-    const parents = r.nest || r.unnest ? [{ themeId: t.id, parentId: parentAfter }] : [];
-    if (r.unnest) {
-      const p = renderer.branches.get(`${t.parentId}>${t.id}`);
-      if (p) { fx.snap(fxLayer, p.getAttribute('d'), safeColor(model.themeById.get(t.parentId)?.color), reduced()); p.style.opacity = '0'; }
-    }
+    const parents = r.nest ? [{ themeId: t.id, parentId: parentAfter }] : [];
     for (const id of d.family) { const p = themes.get(id); if (p) pins.set(`t:${id}`, p); }
     const label = r.nest ? `Make ${q(t.name)} a subtheme of ${q(nameOf(r.nest))}` : r.unnest ? `Move ${q(t.name)} to the top level` : `Move ${q(t.name)}`;
     const res = commit({ moves, parents, label }, {

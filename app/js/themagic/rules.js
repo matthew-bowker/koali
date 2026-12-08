@@ -10,8 +10,9 @@
  *    Alt/Option-dropping on a theme, which moves the code there (untying the
  *    others). Shift only ever selects;
  *  - a move of under 20px never changes anything;
- *  - a theme becomes a subtheme only after resting inside another bubble,
- *    and leaves its parent only when its branch is pulled far.
+ *  - a theme becomes a subtheme only after resting inside another bubble;
+ *    like a code's string, its branch never breaks by dragging, however far
+ *    (Move to top level, or "Part of" in its details, does that).
  */
 import { dist } from './geometry.js';
 
@@ -25,8 +26,6 @@ export const RULES = {
 
 /** Slack string length: from the bubble's edge to the chip's edge. Grows with the theme. */
 export const restLength = (theme) => 64 + 14 * Math.sqrt(theme.codeIds?.length || 0);
-/** Past this, a subtheme's branch snaps. */
-export const branchBreak = (parent) => 420 + parent.r;
 
 /** Gap between a bubble's edge and a chip's edge, along the line between their centres. */
 export function stringGap(themePos, r, chipPos, w, h) {
@@ -130,20 +129,16 @@ export function groupDrop(ctx) {
  * @param ctx.from, ctx.at, ctx.pointer
  * @param ctx.themes    [{ id, r, p }] with display positions
  * @param ctx.family    Set: the theme and its subthemes (can't nest into these)
- * @param ctx.parent    { id, r, p } or null
- * @param ctx.branchInReach  whether its branch was within reach at pickup
  * @param ctx.nestOn    id of a bubble the pointer has rested inside long enough, or null
- * @param ctx.alt
- * @returns { nest, unnest, refused, outcome, label }   outcome: 'none' | 'nest' | 'unnest' | 'refused'
+ * @returns { nest, unnest (always false: dragging never un-nests), refused, outcome, label }   outcome: 'none' | 'nest' | 'hover-nest' | 'refused'
  */
 export function themeDrop(ctx) {
-  const { theme, from, at, pointer, themes, family, parent = null, branchInReach = true, nestOn = null, alt = false, nameOf = (id) => id } = ctx;
+  const { theme, from, at, pointer, themes, family, nestOn = null, nameOf = (id) => id } = ctx;
   const none = { nest: null, unnest: false, refused: false, outcome: 'none', label: '' };
   if (dist(from, at) < RULES.smallMove) return none;
   const under = bubbleUnder(themes, pointer, new Set([theme.id]));
   if (under && family.has(under.id)) return { ...none, refused: true, outcome: 'refused', label: 'A theme can’t go inside its own subtheme' };
   if (nestOn && under && under.id === nestOn && nestOn !== theme.parentId) return { ...none, nest: nestOn, outcome: 'nest', label: `Make subtheme of ${q(nameOf(nestOn))}` };
   if (under && under.id !== theme.parentId) return { ...none, outcome: 'hover-nest', label: `Hold here to make it a subtheme of ${q(nameOf(under.id))}` };
-  if (parent && !alt && branchInReach && dist(parent.p, at) - parent.r - theme.r > branchBreak(parent)) return { ...none, unnest: true, outcome: 'unnest', label: 'Move to top level' };
   return none;
 }

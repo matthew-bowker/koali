@@ -274,7 +274,7 @@ test('rules: a move of under 20px never changes membership, whatever the state (
   }
 });
 
-test('rules: nesting needs a rest inside the bubble; never into its own subtheme; pulling far un-nests', () => {
+test('rules: nesting needs a rest inside the bubble; never into its own subtheme; pulling far never un-nests', () => {
   const money = T('money', 0, 0, 90), debt = T('debt', 0, 300, 60), other = T('other', 800, 0, 80);
   const themes = [money, debt, other];
   const base = { theme: { id: 'money', parentId: null, r: 90 }, from: { x: 0, y: 0 }, themes, family: new Set(['money', 'debt']) };
@@ -284,10 +284,10 @@ test('rules: nesting needs a rest inside the bubble; never into its own subtheme
   const nest = themeDrop({ ...base, at: { x: 790, y: 0 }, pointer: { x: 800, y: 0 }, nestOn: 'other' });
   assert.equal(nest.nest, 'other');
   const sub = { theme: { id: 'debt', parentId: 'money', r: 60 }, from: { x: 0, y: 300 }, themes, family: new Set(['debt']), parent: money };
-  const far = { x: -900, y: 600 };
-  assert.equal(themeDrop({ ...sub, at: far, pointer: far }).unnest, true);
-  assert.equal(themeDrop({ ...sub, at: far, pointer: far, alt: true }).unnest, false);
-  assert.equal(themeDrop({ ...sub, at: { x: 0, y: 420 }, pointer: { x: 0, y: 420 } }).unnest, false, 'a short pull keeps it');
+  for (const far of [{ x: -900, y: 600 }, { x: 5000, y: -4000 }]) {
+    const r = themeDrop({ ...sub, at: far, pointer: far });
+    assert.equal(r.unnest, false); assert.equal(r.outcome, 'none', 'a subtheme stays a subtheme however far it goes');
+  }
 });
 
 test('rules: dropping a loose code on another starts a theme', () => {

@@ -13921,7 +13921,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     branchRest: 150
   };
   var restLength = (theme) => 64 + 14 * Math.sqrt(theme.codeIds?.length || 0);
-  var branchBreak = (parent) => 420 + parent.r;
   function themeUnder(themes, pointer, margin = RULES.catchMargin, exclude = null) {
     let best = null, bestGap = Infinity;
     for (const t of themes) {
@@ -13987,14 +13986,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     return { tie: under.id, adds, unties: [], outcome: "add", label: `${label}${codes.some((c) => c.themeIds.length) ? " (Alt: move)" : ""}` };
   }
   function themeDrop(ctx) {
-    const { theme, from, at, pointer, themes, family, parent = null, branchInReach = true, nestOn = null, alt = false, nameOf = (id) => id } = ctx;
+    const { theme, from, at, pointer, themes, family, nestOn = null, nameOf = (id) => id } = ctx;
     const none = { nest: null, unnest: false, refused: false, outcome: "none", label: "" };
     if (dist(from, at) < RULES.smallMove) return none;
     const under = bubbleUnder(themes, pointer, /* @__PURE__ */ new Set([theme.id]));
     if (under && family.has(under.id)) return { ...none, refused: true, outcome: "refused", label: "A theme can’t go inside its own subtheme" };
     if (nestOn && under && under.id === nestOn && nestOn !== theme.parentId) return { ...none, nest: nestOn, outcome: "nest", label: `Make subtheme of ${q(nameOf(nestOn))}` };
     if (under && under.id !== theme.parentId) return { ...none, outcome: "hover-nest", label: `Hold here to make it a subtheme of ${q(nameOf(under.id))}` };
-    if (parent && !alt && branchInReach && dist(parent.p, at) - parent.r - theme.r > branchBreak(parent)) return { ...none, unnest: true, outcome: "unnest", label: "Move to top level" };
     return none;
   }
 
@@ -15744,8 +15742,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const a = { x: pp.x + (cp2.x - pp.x) / d * P.r, y: pp.y + (cp2.y - pp.y) / d * P.r };
         const e = { x: cp2.x - (cp2.x - pp.x) / d * C.r, y: cp2.y - (cp2.y - pp.y) / d * C.r };
         path.setAttribute("d", stringPath(a, e, 0.5 * sag(RULES.branchRest, dist(a, e))));
-        const snapping = drag?.kind === "theme" && drag.id === b.childId && drag.result?.unnest;
-        path.classList.toggle("tm-breaking", !!snapping);
       }
       const tie = drag?.kind === "code" ? drag.result?.tie : null;
       const t = tie && model.themeById.get(tie), tp = tie && disp(`t:${tie}`), cp = tie && disp(`c:${drag.id}`), c = tie && model.codeById.get(drag.id);
@@ -16032,7 +16028,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const t = model.themeById.get(hit.id);
         const tp = disp(`t:${hit.id}`);
         if (!t || !tp) return false;
-        const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
         drag = {
           kind: "theme",
           id: t.id,
@@ -16042,8 +16037,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           grab: w ? { x: w.x - tp.x, y: w.y - tp.y } : { x: 0, y: 0 },
           pointer: w || { ...tp },
           family: new Set(familyOf(model, t.id)),
-          parent,
-          branchInReach: parent ? dist(parent.p, tp) - parent.r - t.r <= branchBreak(parent) : false,
           nestCand: null,
           nestSince: 0,
           nestOn: null,
@@ -16147,8 +16140,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       } else {
         const t = model.themeById.get(d.id);
         if (!t) return;
-        const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
-        d.result = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+        d.result = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, nestOn: d.nestOn, nameOf });
         for (const x3 of model.themes) {
           const el2 = renderer.nodes.get(`t:${x3.id}`)?.el;
           el2?.classList.toggle("tm-nest", x3.id === d.nestCand && !d.family.has(x3.id) && !d.nestOn);
@@ -16363,8 +16355,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         toast(toasts, "That theme was just removed by a teammate.");
         return;
       }
-      const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
-      const r = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+      const r = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, nestOn: d.nestOn, nameOf });
       if (r.outcome === "refused") {
         shake(renderer.inner(`t:${t.id}`), reduced());
         toast(toasts, r.label);
@@ -16372,7 +16363,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
       let parentAfter = t.parentId;
       if (r.nest) parentAfter = r.nest;
-      if (r.unnest) parentAfter = null;
       let final = d.at;
       if (r.nest) {
         const pl = lay.themes.get(r.nest), P = model.themeById.get(r.nest);
@@ -16412,14 +16402,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       ctx.parentOf.set(t.id, parentAfter);
       const moves = [{ kind: "theme", id: t.id, pos: storedPos("theme", t.id, finalPos, ctx) }];
       for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
-      const parents = r.nest || r.unnest ? [{ themeId: t.id, parentId: parentAfter }] : [];
-      if (r.unnest) {
-        const p = renderer.branches.get(`${t.parentId}>${t.id}`);
-        if (p) {
-          snap(fxLayer, p.getAttribute("d"), safeColor(model.themeById.get(t.parentId)?.color), reduced());
-          p.style.opacity = "0";
-        }
-      }
+      const parents = r.nest ? [{ themeId: t.id, parentId: parentAfter }] : [];
       for (const id of d.family) {
         const p = themes.get(id);
         if (p) pins.set(`t:${id}`, p);

@@ -299,9 +299,9 @@ async function run() {
   await settle(ann);
   const ip = at(ann, `t:${ident.id}`);
   label = await drag(ann, ip, { x: ip.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 40 : stageRect.left + 40, y: stageRect.bottom - 40 });
-  check('pulling a subtheme far away makes it a theme again', !t0('Identity').parentId, `${label} | hit ${ann.lastHit} at ${JSON.stringify(ip)} stage ${JSON.stringify(stageRect)} cam ${JSON.stringify(ann.tm().camera)} disp ${JSON.stringify(ann.tm().displayOf(`t:${ident.id}`))}`);
+  check('pulling a subtheme far away keeps it a subtheme (as with codes, dragging never unties)', t0('Identity').parentId === sup.id && !/top level/i.test(label), `${label} | hit ${ann.lastHit}`);
   undo(ann); await settle(ann);
-  check('undo hangs it back', t0('Identity').parentId === sup.id);
+  check('undo puts it back where it was', t0('Identity').parentId === sup.id);
   ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
 
   // ── The dock won't take a tied code ──
@@ -1200,6 +1200,26 @@ async function run() {
     tap(`c:${ids.head}`); const none = sel().length;
     ann.d.querySelector('[data-act="select"]').click();
     check('with Select on, a tap picks and unpicks', one === 1 && none === 0 && ann.d.querySelector('[data-act="select"]').getAttribute('aria-pressed') === 'false', `${one} ${none} ${ann.d.querySelector('[data-act="select"]').getAttribute('aria-pressed')} hit ${what(ann, at(ann, `c:${ids.head}`))}`);
+  }
+  {
+    // A selected theme's tick and its collapse button don't sit on each other; selected things never dim.
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+    const mt = moneyT();
+    await centre(ann, `t:${mt.id}`);
+    tap(`t:${mt.id}`); await settle(ann);
+    const b = bubble(mt.id).getBoundingClientRect();
+    const btn = ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).getBoundingClientRect();
+    const tick = ann.w.getComputedStyle(bubble(mt.id), '::after');
+    check('a selected theme’s tick and its collapse button are on opposite corners', btn.right < b.left + b.width / 2 && tick.right !== 'auto' && /px/.test(tick.right), `${Math.round(btn.left)}-${Math.round(btn.right)} vs bubble ${Math.round(b.left)}-${Math.round(b.right)}; tick right ${tick.right}`);
+    // Hover another theme: its family lights up, the rest dims, but not what's selected.
+    const other = supT();
+    bubble(other.id).dispatchEvent(new ann.w.PointerEvent('pointerover', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));
+    await sleep(220);
+    const dimmed = ann.d.querySelector('.tm-stage').classList.contains('tm-dim');
+    const op = ann.w.getComputedStyle(ann.d.querySelector(`.tm-node[data-key="t:${mt.id}"]`)).opacity;
+    check('hovering another theme dims the rest, but not what’s selected', dimmed && op === '1', `${dimmed} ${op}`);
+    ann.d.querySelector('.tm-stage').dispatchEvent(new ann.w.PointerEvent('pointerleave', { pointerId: 1, pointerType: 'mouse' }));
+    press(ann, stageEl, 'Escape'); press(ann, stageEl, 'Escape');
   }
   check('no errors in the selection and collapse checks', !ann.errors.length, ann.errors.join(' | '));
 
