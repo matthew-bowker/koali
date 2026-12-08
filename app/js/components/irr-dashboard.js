@@ -1,11 +1,24 @@
 import { cohensKappa, percentAgreement, disagreementReport } from '../utils/irr.js';
 import { downloadCSV } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
+import { coderName } from '../utils/coders.js';
+import { active } from '../project/active.js';
+import { csvEscape } from '../utils/csv.js';
+
+const UNIT = 50; // characters per unit of comparison
 
 export function initIRRDashboard(state) {
   const container = document.getElementById('irr-dashboard');
 
   function render() {
-    const codings = state.get('codings') || {};
+    // Everyone's passages (not just the ones on screen), with merges and deletions applied.
+    const codings = active.session?.view.codingsAll || state.get('codings') || {};
+    const project = state.get('project') || {};
+    if (project.independentForMe) {
+      container.innerHTML = `<h2 style="margin-bottom:16px;">Inter-Rater Reliability</h2>
+        <p style="color:var(--text-muted);">Independent coding is on, so only the lead (${escapeHtml(coderName(state, project.lead))}) can compare coders. You\u2019ll see the results once the lead turns it off.</p>`;
+      return;
+    }
     const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
     const sources = state.get('sources.manifest') || [];
 
@@ -31,20 +44,20 @@ export function initIRRDashboard(state) {
           <div class="form-group" style="flex:1">
             <label>Coder 1</label>
             <select id="irr-coder1">
-              ${coders.map(c => `<option value="${c}">${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(coderName(state, c))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Coder 2</label>
             <select id="irr-coder2">
-              ${coders.map((c, i) => `<option value="${c}" ${i === 1 ? 'selected' : ''}>${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map((c, i) => `<option value="${escapeHtml(c)}" ${i === 1 ? 'selected' : ''}>${escapeHtml(coderName(state, c))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Document</label>
             <select id="irr-source">
               <option value="">All documents</option>
-              ${sources.map(s => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('')}
+              ${sources.map(s => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.title)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="flex:0;display:flex;align-items:flex-end;">
@@ -57,7 +70,7 @@ export function initIRRDashboard(state) {
     `;
 
     if (coders.length >= 2) {
-      document.getElementById('irr-calculate').addEventListener('click', () => calculate(codings, codes, sources));
+      document.getElementById('irr-calculate').addEventListener('click', () => calculate(active.session?.view.codingsAll || codings, codes, sources));
     }
   }
 
@@ -77,22 +90,29 @@ export function initIRRDashboard(state) {
       ? Object.entries(codings).filter(([id]) => id === sourceFilter)
       : Object.entries(codings);
 
-    // Collect segments per coder across selected sources
+    // Each document is laid end to end, starting on a whole unit, so units never
+    // straddle two documents and each document counts its real length.
     const seg1 = [], seg2 = [];
     let totalLength = 0;
-
+    const spans = []; // { start, end, title } for turning a position back into a document
     for (const [sourceId, coding] of sourcesToCheck) {
       const src = sources.find(s => s.id === sourceId);
-      // Estimate doc length from max segment offset
-      let maxOffset = 0;
+      const text = active.session?.text(sourceId);
+      let len = typeof text === 'string' ? text.length : 0;
+      for (const seg of (coding.segments || [])) len = Math.max(len, seg.end?.offset || 0);
+      if (!len) continue;
+      const shift = (seg) => ({ ...seg, start: { offset: (seg.start?.offset || 0) + totalLength }, end: { offset: (seg.end?.offset || 0) + totalLength } });
       for (const seg of (coding.segments || [])) {
-        const end = seg.end?.offset || 0;
-        if (end > maxOffset) maxOffset = end;
-        if (seg.createdBy === coder1) seg1.push(seg);
-        else if (seg.createdBy === coder2) seg2.push(seg);
+        if (seg.createdBy === coder1) seg1.push(shift(seg));
+        else if (seg.createdBy === coder2) seg2.push(shift(seg));
       }
-      totalLength += maxOffset || 1000; // fallback estimate
+      spans.push({ start: totalLength, end: totalLength + len, title: src?.title || 'Document' });
+      totalLength += Math.ceil(len / UNIT) * UNIT;
     }
+    const where = (offset) => {
+      const sp = spans.find(x => offset >= x.start && offset < x.end) || spans[spans.length - 1];
+      return sp ? { title: sp.title, local: offset - sp.start } : { title: '', local: offset };
+    };
 
     if (seg1.length === 0 && seg2.length === 0) {
       resultsEl.innerHTML = '<p style="color:var(--text-muted)">No segments found for selected coders.</p>';
@@ -139,7 +159,7 @@ export function initIRRDashboard(state) {
           <tbody>
             ${perCode.map(r => `
               <tr>
-                <td><span class="code-color" style="background:${r.code.color};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
+                <td><span class="code-color" style="background:${safeColor(r.code.color)};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
                 <td>${r.kappa.toFixed(3)}</td>
                 <td>${(r.agreement * 100).toFixed(1)}%</td>
                 <td>${r.c1Count}</td>
@@ -159,7 +179,7 @@ export function initIRRDashboard(state) {
             ${disagreements.slice(0, 50).map(d => `
               <tr>
                 <td>${escapeHtml(d.codeName)}</td>
-                <td>Chars ${d.offsetStart}-${d.offsetEnd}</td>
+                <td>${escapeHtml(where(d.offsetStart).title)}, characters ${where(d.offsetStart).local}\u2013${where(d.offsetStart).local + (d.offsetEnd - d.offsetStart)}</td>
                 <td>${d.coder1Applied ? 'Applied' : '-'}</td>
                 <td>${d.coder2Applied ? 'Applied' : '-'}</td>
               </tr>
@@ -176,8 +196,8 @@ export function initIRRDashboard(state) {
       const lines = [];
       lines.push('=== IRR Full Report ===');
       lines.push(`Generated,${new Date().toISOString()}`);
-      lines.push(`Coder 1,${document.getElementById('irr-coder1').value}`);
-      lines.push(`Coder 2,${document.getElementById('irr-coder2').value}`);
+      lines.push(`Coder 1,${csvEscape(coderName(state, coder1))}`);
+      lines.push(`Coder 2,${csvEscape(coderName(state, coder2))}`);
       lines.push('');
       lines.push('=== Overall ===');
       lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
@@ -188,13 +208,14 @@ export function initIRRDashboard(state) {
       lines.push('=== Per-Code ===');
       lines.push('Code,Kappa,Agreement,Coder 1 Segments,Coder 2 Segments');
       for (const r of perCode) {
-        lines.push(`"${r.code.name}",${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
+        lines.push(`${csvEscape(r.code.name)},${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
       }
       lines.push('');
       lines.push('=== Disagreements ===');
-      lines.push('Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied');
+      lines.push('Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied');
       for (const d of disagreements) {
-        lines.push(`"${d.codeName}",${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`);
+        const w = where(d.offsetStart);
+        lines.push(`${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
       }
       downloadCSV(lines.join('\n'), 'irr-full-report.csv');
     });
@@ -202,10 +223,11 @@ export function initIRRDashboard(state) {
     const exportBtn = document.getElementById('irr-export');
     if (exportBtn) {
       exportBtn.addEventListener('click', () => {
-        const header = 'Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied';
-        const rows = disagreements.map(d =>
-          `${d.codeName},${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`
-        );
+        const header = 'Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied';
+        const rows = disagreements.map(d => {
+          const w = where(d.offsetStart);
+          return `${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
+        });
         downloadCSV([header, ...rows].join('\n'), 'irr-disagreements.csv');
       });
     }
@@ -223,12 +245,8 @@ export function initIRRDashboard(state) {
   state.subscribe('ui.activeTab', (tab) => {
     if (tab === 'irr') render();
   });
+  // Coders and independent coding can change while the tab is open.
+  state.subscribe('project', () => { if (state.get('ui.activeTab') === 'irr') render(); });
 
   render();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

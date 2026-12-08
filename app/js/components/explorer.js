@@ -1,7 +1,7 @@
-// Explorer module version — kept in sync with koali.js bundled version.
-// The app loads koali.js directly; this file exists for the ES module build path.
 import { countSegmentsByCode } from '../models/coding.js';
-import { createTheme } from '../models/theme.js';
+import { nextThemeColor } from '../models/theme.js';
+import { ops } from '../project/active.js';
+import { escapeHtml, safeColor } from '../utils/html-safety.js';
 
 export function initExplorer(state) {
   const codeListEl = document.getElementById('explorer-code-list');
@@ -12,10 +12,15 @@ export function initExplorer(state) {
   let sortBy = 'source';
   let mode = 'browse';
 
+  const reviewCount = () => { const r = state.get('review') || {}; return (r.unplaced || []).length + (r.toCheck || []).length; };
+
   function renderToolbar() {
+    const n = reviewCount();
+    if (mode === 'check' && !n) mode = 'browse';
     toolbarEl.innerHTML = `
       <button class="mode-btn ${mode === 'browse' ? 'active' : ''}" data-mode="browse">Browse</button>
       <button class="mode-btn ${mode === 'group' ? 'active' : ''}" data-mode="group">Group into Themes</button>
+      ${n ? `<button class="mode-btn ${mode === 'check' ? 'active' : ''}" data-mode="check">Needs checking (${n})</button>` : ''}
       <div class="explorer-sep"></div>
       <label style="font-size:12px;color:var(--text-muted);">Sort:</label>
       <select class="explorer-sort-select">
@@ -55,8 +60,8 @@ export function initExplorer(state) {
         item.dataset.codeId = code.id;
       }
       item.innerHTML = `
-        <span class="code-color" style="background:${code.color || '#999'}"></span>
-        <span class="code-name">${code.name}</span>
+        <span class="code-color" style="background:${safeColor(code.color, '#999')}"></span>
+        <span class="code-name">${escapeHtml(code.name)}</span>
         <span class="code-count">${count}</span>
       `;
       item.addEventListener('click', () => {
@@ -83,12 +88,6 @@ export function initExplorer(state) {
     }
   }
 
-  function escapeHtml(str) {
-    const d = document.createElement('div');
-    d.textContent = str;
-    return d.innerHTML;
-  }
-
   function getSegments() {
     const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
     const codeMap = {};
@@ -110,7 +109,7 @@ export function initExplorer(state) {
     }
 
     if (sortBy === 'date') {
-      segments.sort((a, b) => (b.created || 0) - (a.created || 0));
+      segments.sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
     } else if (sortBy === 'code') {
       segments.sort((a, b) => (codeMap[a.codeId]?.name || '').localeCompare(codeMap[b.codeId]?.name || ''));
     } else {
@@ -141,8 +140,8 @@ export function initExplorer(state) {
         </div>
         <div class="explorer-segment-text">${escapeHtml(seg.text || '')}</div>
         <div>
-          <span class="explorer-segment-code-chip" style="background:${code?.color || '#999'}20;color:${code?.color || '#999'};border:1px solid ${code?.color || '#999'}40;">
-            ${code?.name || 'Unknown'}
+          <span class="explorer-segment-code-chip" style="background:${safeColor(code?.color, '#999')}20;color:${safeColor(code?.color, '#999')};border:1px solid ${safeColor(code?.color, '#999')}40;">
+            ${escapeHtml(code?.name || 'Unknown')}
           </span>
         </div>
       `;
@@ -173,9 +172,7 @@ export function initExplorer(state) {
       if (!codeId || !codeMap[codeId]) return;
       const name = prompt('Theme name:');
       if (!name) return;
-      const theme = createTheme(name, '', null, [codeId], state.get('user.id'));
-      const themes = [...(state.get('themes.themes') || []), theme];
-      state.set('themes.themes', themes);
+      ops().createTheme({ name, color: nextThemeColor(), codeIds: [codeId] });
       renderContent();
     });
     contentEl.appendChild(newZone);
@@ -194,7 +191,7 @@ export function initExplorer(state) {
 
     const header = document.createElement('div');
     header.style.cssText = 'width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;';
-    header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${theme.color || '#999'};flex-shrink:0;"></span>
+    header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${safeColor(theme.color, '#999')};flex-shrink:0;"></span>
       <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
     zone.appendChild(header);
 
@@ -203,18 +200,12 @@ export function initExplorer(state) {
       if (!code) continue;
       const chip = document.createElement('span');
       chip.className = 'explorer-group-chip';
-      chip.innerHTML = `<span class="code-color" style="background:${code.color || '#999'};width:8px;height:8px;border-radius:2px;"></span>
+      chip.innerHTML = `<span class="code-color" style="background:${safeColor(code.color, '#999')};width:8px;height:8px;border-radius:2px;"></span>
         ${escapeHtml(code.name)}
         <span class="remove" title="Remove from theme">\u00D7</span>`;
       chip.querySelector('.remove').addEventListener('click', () => {
-        const themes = state.get('themes.themes') || [];
-        const t = themes.find(th => th.id === theme.id);
-        if (t) {
-          t.codeIds = t.codeIds.filter(id => id !== codeId);
-          t.modified = new Date().toISOString();
-          state.set('themes.themes', [...themes]);
-          renderContent();
-        }
+        ops().removeCodesFromTheme(theme.id, [codeId]);
+        renderContent();
       });
       zone.appendChild(chip);
     }
@@ -226,14 +217,7 @@ export function initExplorer(state) {
       zone.classList.remove('drag-over');
       const codeId = e.dataTransfer.getData('text/plain');
       if (!codeId) return;
-      const themes = state.get('themes.themes') || [];
-      const t = themes.find(th => th.id === theme.id);
-      if (t && !t.codeIds.includes(codeId)) {
-        t.codeIds.push(codeId);
-        t.modified = new Date().toISOString();
-        state.set('themes.themes', [...themes]);
-        renderContent();
-      }
+      if (!theme.codeIds.includes(codeId) && ops().addCodesToTheme(theme.id, [codeId])) renderContent();
     });
     return zone;
   }
@@ -241,15 +225,54 @@ export function initExplorer(state) {
   function renderContent() {
     if (mode === 'group') {
       renderGroup();
+    } else if (mode === 'check') {
+      renderReview();
     } else {
       renderBrowse();
     }
+  }
+
+  /**
+   * Passages from an updated old project that need a look: ones Koali couldn't
+   * find in their document (kept with their old text), and ones that appear
+   * more than once, where Koali used the closest match.
+   */
+  function renderReview() {
+    const review = state.get('review') || { unplaced: [], toCheck: [] };
+    const sources = new Map((state.get('sources.manifest') || []).map(s => [s.id, s]));
+    const codes = new Map((state.get('codebook.codes') || []).map(c => [c.id, c]));
+    const item = ({ sourceId, segment }, kind) => `
+      <div class="explorer-segment">
+        <div class="explorer-segment-header">
+          <span class="code-color" style="background:${safeColor(codes.get(segment.codeId)?.color, '#999')}"></span>
+          <strong>${escapeHtml(codes.get(segment.codeId)?.name || '')}</strong>
+          <span style="color:var(--text-muted);font-size:12px;"> \u00B7 ${escapeHtml(sources.get(sourceId)?.title || '')}</span>
+        </div>
+        <div class="explorer-segment-text">\u201C${escapeHtml((segment.legacyText ?? segment.text ?? '').slice(0, 300))}\u201D</div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          ${kind === 'toCheck' ? `<button class="btn btn-small review-open" data-source-id="${escapeHtml(sourceId)}">Show in document</button>` : ''}
+          <button class="btn btn-small review-checked" data-segment-id="${escapeHtml(segment.id)}">Mark as checked</button>
+        </div>
+      </div>`;
+    contentEl.innerHTML = `
+      ${review.toCheck.length ? `<h4 style="margin:4px 0 8px;">Check the right passage is coded (${review.toCheck.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">These passages appear more than once in their document, so Koali used the closest match when the project was updated.</p>
+        ${review.toCheck.map(r => item(r, 'toCheck')).join('')}` : ''}
+      ${review.unplaced.length ? `<h4 style="margin:16px 0 8px;">Couldn\u2019t be placed (${review.unplaced.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">Koali couldn\u2019t find these passages in their document when the project was updated. They\u2019re kept here with their text; code the passage again if you still need it.</p>
+        ${review.unplaced.map(r => item(r, 'unplaced')).join('')}` : ''}`;
+    contentEl.querySelectorAll('.review-checked').forEach(b => b.addEventListener('click', () => ops().markChecked(b.dataset.segmentId)));
+    contentEl.querySelectorAll('.review-open').forEach(b => b.addEventListener('click', () => {
+      document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
+      state.set('sources.activeSourceId', b.dataset.sourceId, { trackDirty: false });
+    }));
   }
 
   filterEl.addEventListener('input', renderCodeList);
   state.subscribe('codebook.codes', () => { renderCodeList(); renderContent(); });
   state.subscribe('codings', () => { renderCodeList(); renderContent(); });
   state.subscribe('themes.themes', () => { if (mode === 'group') renderContent(); });
+  state.subscribe('review', () => { renderToolbar(); if (mode === 'check') renderContent(); });
   renderToolbar();
   renderCodeList();
 }

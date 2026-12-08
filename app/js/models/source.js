@@ -18,7 +18,8 @@ const ICON_MAP = {
   'transcript-vtt': '\u{1F399}',
   'transcript-srt': '\u{1F399}',
   'transcript-zoom-json': '\u{1F399}',
-  'transcript-teams-docx': '\u{1F399}'
+  'transcript-teams-docx': '\u{1F399}',
+  'transcript-refi': '\u{1F399}'
 };
 
 export function detectSourceType(filename) {

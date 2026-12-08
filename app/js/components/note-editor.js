@@ -1,4 +1,6 @@
-import { createNote, NOTE_TYPES } from '../models/note.js';
+import { NOTE_TYPES } from '../models/note.js';
+import { ops, readOnlyStop } from '../project/active.js';
+import { sanitizeNoteHtml, escapeHtml, escapeAttr } from '../utils/html-safety.js';
 
 export function initNoteEditor(state, storage) {
   // Listen for note events
@@ -55,7 +57,7 @@ export function initNoteEditor(state, storage) {
         <div class="form-group">
           <label>Linked Notes</label>
           <select id="note-linked-notes" multiple style="height:80px;">
-            ${allNotes.filter(m => m.id !== noteId).map(m => `<option value="${m.id}" ${(existing?.linkedNotes || []).includes(m.id) ? 'selected' : ''}>${escapeHtml(m.title)}</option>`).join('')}
+            ${allNotes.filter(m => m.id !== noteId).map(m => `<option value="${escapeAttr(m.id)}" ${(existing?.linkedNotes || []).includes(m.id) ? 'selected' : ''}>${escapeHtml(m.title)}</option>`).join('')}
           </select>
           <small style="color:var(--text-secondary);font-size:11px;">Ctrl/Cmd+click to select multiple</small>
         </div>
@@ -71,7 +73,7 @@ export function initNoteEditor(state, storage) {
       </div>
     `;
 
-    document.getElementById('modal-overlay').classList.remove('hidden');
+    state.set('ui.modal', 'note', { trackDirty: false });
 
     // Initialize Quill if available
     let quill = null;
@@ -88,12 +90,16 @@ export function initNoteEditor(state, storage) {
         }
       });
       if (existing?.content) {
-        quill.root.innerHTML = existing.content;
+        quill.root.innerHTML = sanitizeNoteHtml(existing.content);
+        quill.update('silent');
       }
     } else {
       // Fallback: plain textarea
       editorEl.innerHTML = `<textarea id="note-textarea" style="width:100%;height:200px;font-family:inherit;padding:8px;">${escapeHtml(existing?.content || '')}</textarea>`;
     }
+
+    // What the content looked like when opened, to tell whether it was edited.
+    const original = { content: quill ? quill.root.innerHTML : document.getElementById('note-textarea')?.value || '' };
 
     // Update link target options based on link type
     const linkTypeEl = document.getElementById('note-link-type');
@@ -102,38 +108,42 @@ export function initNoteEditor(state, storage) {
       const type = linkTypeEl.value;
       if (type === 'code') {
         linkTargetEl.innerHTML = '<option value="">Select code...</option>' +
-          codes.map(c => `<option value="${c.id}" ${existing?.linkedTo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+          codes.map(c => `<option value="${escapeAttr(c.id)}" ${existing?.linkedTo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
       } else if (type === 'source') {
         linkTargetEl.innerHTML = '<option value="">Select document...</option>' +
-          sources.map(s => `<option value="${s.id}" ${existing?.linkedTo?.id === s.id ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
+          sources.map(s => `<option value="${escapeAttr(s.id)}" ${existing?.linkedTo?.id === s.id ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
       } else if (type === 'segment') {
         // Show segments from the active source
         const activeSourceId = segmentContext?.sourceId || existing?.linkedTo?.sourceId || state.get('sources.activeSourceId');
         const codings = activeSourceId ? state.get(`codings.${activeSourceId}`) : null;
         const segments = codings?.segments || [];
         const preselectedId = segmentContext?.segmentId || existing?.linkedTo?.id;
+        // The linked passage may not be in this view (filtered out, or couldn't be placed): keep it as an option.
+        const hiddenLink = existing?.linkedTo?.type === 'segment' && existing.linkedTo.id === preselectedId && !segments.some(s => s.id === preselectedId);
         linkTargetEl.innerHTML = '<option value="">Select segment...</option>' +
+          (hiddenLink ? `<option value="${escapeAttr(preselectedId)}" data-source-id="${escapeAttr(existing.linkedTo.sourceId || '')}" selected>(the linked passage, not shown in this view)</option>` : '') +
           segments.map(s => {
             const label = (s.text || '').slice(0, 60) + ((s.text || '').length > 60 ? '...' : '');
-            return `<option value="${s.id}" data-source-id="${activeSourceId}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+            return `<option value="${escapeAttr(s.id)}" data-source-id="${escapeAttr(activeSourceId)}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
           }).join('');
       } else {
         linkTargetEl.innerHTML = '<option value="">None</option>';
       }
     }
-    linkTypeEl.addEventListener('change', updateLinkTargets);
+    // The link is saved only if you changed it, so a link this view can't list is never dropped.
+    let linkTouched = false;
+    linkTypeEl.addEventListener('change', () => { linkTouched = true; updateLinkTargets(); });
+    linkTargetEl.addEventListener('change', () => { linkTouched = true; });
     updateLinkTargets();
 
     // Close
-    const close = () => {
-      document.getElementById('modal-overlay').classList.add('hidden');
-      modal.innerHTML = '';
-    };
+    const close = () => state.set('ui.modal', null, { trackDirty: false });
     document.getElementById('note-close').addEventListener('click', close);
     document.getElementById('note-cancel').addEventListener('click', close);
 
     // Save
     document.getElementById('note-save').addEventListener('click', () => {
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const title = document.getElementById('note-title').value.trim() || 'Untitled Note';
       const type = document.getElementById('note-type').value;
       const tags = document.getElementById('note-tags').value.split(',').map(t => t.trim()).filter(Boolean);
@@ -152,42 +162,20 @@ export function initNoteEditor(state, storage) {
       }
       const linkedNotes = Array.from(document.getElementById('note-linked-notes').selectedOptions).map(o => o.value);
 
-      let savedNoteId;
       if (existing) {
-        // Update existing note
-        const updated = {
-          ...existing,
-          title, type, content, linkedTo, tags, linkedNotes,
-          modified: new Date().toISOString(),
-          modifiedBy: state.get('user.id')
-        };
-        const items = { ...state.get('notes.items'), [noteId]: updated };
-        state.set('notes.items', items);
-        savedNoteId = noteId;
+        // Only what you changed is saved, so a teammate's edit to another field isn't overwritten.
+        const changes = {};
+        const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        if (title !== existing.title) changes.title = title;
+        if (type !== existing.type) changes.type = type;
+        if (content !== original.content) changes.content = content;
+        if (linkTouched && !sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
+        if (!sameJSON([...tags].sort(), [...(existing.tags || [])].sort())) changes.tags = tags;
+        if (!sameJSON([...linkedNotes].sort(), [...(existing.linkedNotes || [])].sort())) changes.linkedNotes = linkedNotes;
+        if (Object.keys(changes).length) ops().updateNote(noteId, changes);
       } else {
-        // Create new note
-        const note = createNote(title, type, linkedTo, state.get('user.id'));
-        note.content = content;
-        note.tags = tags;
-        note.linkedNotes = linkedNotes;
-        const manifest = [...(state.get('notes.manifest') || []), { id: note.id }];
-        const items = { ...state.get('notes.items'), [note.id]: note };
-        state.set('notes.manifest', manifest);
-        state.set('notes.items', items);
-        savedNoteId = note.id;
-      }
-
-      // Link note back to segment
-      if (linkedTo?.type === 'segment' && linkedTo.id && linkedTo.sourceId) {
-        const coding = state.get(`codings.${linkedTo.sourceId}`);
-        if (coding) {
-          const seg = coding.segments.find(s => s.id === linkedTo.id);
-          if (seg) {
-            seg.noteId = savedNoteId;
-            coding.modified = new Date().toISOString();
-            state.set(`codings.${linkedTo.sourceId}`, { ...coding });
-          }
-        }
+        // A note about a passage is linked to it; the passage shows its badge from that link.
+        ops().createNote({ title, type, content, linkedTo, tags, linkedNotes });
       }
 
       close();
@@ -196,24 +184,11 @@ export function initNoteEditor(state, storage) {
     // Delete
     if (existing) {
       document.getElementById('note-delete').addEventListener('click', () => {
-        if (!confirm('Delete this note?')) return;
-        const manifest = (state.get('notes.manifest') || []).filter(m => m.id !== noteId);
-        const items = { ...state.get('notes.items') };
-        delete items[noteId];
-        state.set('notes.manifest', manifest);
-        state.set('notes.items', items);
+        if (readOnlyStop()) return;
+        if (!confirm('Delete this note? You can undo this with Ctrl+Z.')) return;
+        ops().deleteNote(noteId);
         close();
       });
     }
   }
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
-}
-
-function escapeAttr(text) {
-  return (text || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }

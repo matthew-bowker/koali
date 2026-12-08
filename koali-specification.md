@@ -208,28 +208,20 @@ Koali is a lightweight, browser-based qualitative data analysis (QDA) tool desig
 
 ### 3.7 Collaboration
 
-#### P0 — Must Have (MVP)
+#### Built (December 2026)
 | Feature | Description |
 |---------|-------------|
-| Folder-based project | Project stored in user-accessible folder |
-| Multi-user support | Multiple users can work on same project |
-| User identification | Each user identified by name/ID |
-| Async merge | Changes from different users merged on project open |
-| Conflict detection | Identify when users edited same item |
+| Shared-folder project | Project stored in a folder that a cloud app (OneDrive, Dropbox, Google Drive) or network drive shares |
+| Simultaneous and turn-taking work | Each device writes only its own journal; everyone's are merged field by field |
+| Automatic updates | Teammates' changes are checked for every 3 s (15 s in a background tab) |
+| Identity | One coder per person across computers ("Which of these is you?", "Same person as…"); names shared with the project |
+| Concurrent edits | Later edit kept; the other version stays available in Recent changes ("Use this version") |
+| Deletions | Kept as tombstones; Recent changes lists the last 30 days with Restore |
+| Undo | Per operation; never undoes a teammate's later change or removes what others use |
+| Lead and independent coding | One lead (anyone can take over) switches independent coding: non-leads see only their own coding |
+| Presence | Who else has the project open |
 
-#### P1 — Should Have
-| Feature | Description |
-|---------|-------------|
-| Conflict resolution UI | Interface to resolve detected conflicts |
-| Activity log | See recent changes and who made them |
-| User permissions | Basic roles (owner, editor, viewer) |
-
-#### P2 — Nice to Have
-| Feature | Description |
-|---------|-------------|
-| Change history | Full audit trail of all project changes |
-| Rollback | Revert to previous project state |
-| Comments | Comment on specific items for team discussion |
+Not planned: roles/permissions (a shared folder can't enforce them), a separate conflict-resolution dialog (replaced by Recent changes).
 
 ---
 
@@ -319,10 +311,11 @@ Koali is a lightweight, browser-based qualitative data analysis (QDA) tool desig
 
 ### 4.4 Key Technical Decisions
 
-**1. No Build Step Required**
-- Application runs directly from HTML/JS/CSS files
-- Can be hosted on any static file server (GitHub Pages, local file://)
-- Single HTML file option for maximum portability
+**1. No Runtime Dependencies, One Bundled Script**
+- Source is ES modules in `app/js/`. `npm run build` uses esbuild, pinned as a dev-only dependency, to bundle them into a single plain script, `app/js/koali.js`. That file is committed.
+- The bundle is an IIFE with no runtime module loading, so the app still runs from any static host (GitHub Pages) or straight from `file://`.
+- Bundled npm libraries (currently `fflate`, used for .qdpx zips) ship inside `koali.js`. Older vendored libraries stay in `app/lib/`.
+- Tests: `npm test` runs Node tests of the pure modules, `npm run validate` checks REFI-QDA output against the XSDs in `spec/refi-qda/` using xmllint, and `npm run test:browser` runs the browser pages in headless Chrome in real time (`tools/run-browser-tests.mjs`).
 
 **2. Offline-First**
 - All functionality works without internet after initial load
@@ -344,30 +337,27 @@ Koali is a lightweight, browser-based qualitative data analysis (QDA) tool desig
 
 ### 5.1 Project Folder Structure
 
+Since version 2 (December 2026) a project folder is also a REFI-QDA project. Each device writes only its own files under `koali/coders/`; see `spec/refi-qda/NOTES.md` for the merge rules.
+
 ```
 MyResearchProject/
-├── koali.json                    # Project manifest
-├── settings.json                 # User and project settings
-├── codebook.json                 # Code definitions and hierarchy
 ├── sources/
-│   ├── interview-01.pdf          # Original source files
-│   ├── interview-02.docx
-│   ├── focus-group-1.vtt
-│   └── manifest.json             # Source metadata
-├── coding/
-│   ├── interview-01.coding.json  # Coding data per source
-│   ├── interview-02.coding.json
-│   └── focus-group-1.coding.json
-├── notes/
-│   ├── note-abc123.json          # Individual note files
-│   ├── note-def456.json
-│   └── manifest.json             # Note index
-├── queries/
-│   └── saved-queries.json        # Saved query definitions
-└── .koali/
-    ├── sync-log.json             # Collaboration sync state
-    └── local-cache/              # User-specific cache (gitignored)
+│   ├── <id>.txt                  # each document's canonical text (what positions count)
+│   ├── <id>.render.json          # layout: transcript lines, pages, Word formatting
+│   └── <id>.original.<ext>       # the file as imported
+├── koali/
+│   ├── format.json               # marks the folder; lists required files; written last
+│   ├── baseline/<name>.json      # imported or converted project (immutable; one per converting device)
+│   ├── coders/<device>/head.json # this device's changes (only it writes them)
+│   ├── coders/<device>/sealed-n.json  # older, immutable parts of that journal
+│   ├── presence/<device>.json    # who has the project open
+│   ├── converting/<device>.json  # a claim while updating from version 1; kept, marked done, afterwards
+│   └── migrated.json             # projects updated from version 1
+├── project.qde                   # REFI-QDA snapshot (lead's explicit save/export)
+└── legacy-backup/<time>.zip      # version-1 files, kept byte for byte after updating
 ```
+
+The schemas below describe version 1 (the JSON files a project is updated from). In version 2 the same data lives as entities with per-field clocks; components still read these shapes, produced by `sync/projection.js`.
 
 ### 5.2 Core Data Schemas
 
@@ -722,87 +712,12 @@ MyResearchProject/
 
 ## 7. Collaboration System
 
-### 7.1 Collaboration Model
+See `spec/refi-qda/NOTES.md` ("Working together") for the full rules. In short:
 
-Koali uses **file-based asynchronous collaboration**:
-
-1. Project lives in a shared folder (Dropbox, OneDrive, Google Drive, network share)
-2. Each user opens the project from their synced copy
-3. Changes are saved to individual JSON files
-4. On project open, Koali merges changes from all files
-5. Conflicts are detected and surfaced for resolution
-
-### 7.2 Sync Strategy
-
-#### File Locking: None
-- No file locking (cloud sync services don't support it reliably)
-- Last-write-wins at the file level
-- Fine-grained merging at the data level
-
-#### Merge Logic by Data Type
-
-| Data Type | Merge Strategy |
-|-----------|----------------|
-| Codebook | Merge all codes; detect rename conflicts |
-| Code applications | Additive (all applications from all users kept) |
-| Notes | Additive (all notes kept); content conflicts flagged |
-| Source list | Additive (all sources kept) |
-| Deleted items | Tombstone records prevent resurrection |
-
-#### Conflict Types & Resolution
-
-| Conflict | Detection | Resolution |
-|----------|-----------|------------|
-| Same code renamed differently | Names differ, same ID | User picks preferred name |
-| Same segment coded differently | Same location, different codes | Keep both (valid disagreement) |
-| Note content edited by multiple | Same note ID, different content | Show diff, user picks or merges |
-| Code deleted while in use | Code ID in use but marked deleted | Prompt to restore or reassign |
-
-### 7.3 User Identification
-
-```json
-// Local user config (stored in browser localStorage, not synced)
-{
-  "userId": "user-uuid-generated-on-first-run",
-  "displayName": "Sarah",
-  "color": "#2196F3"
-}
-```
-
-- User ID generated on first run (UUID)
-- Display name set by user
-- Color auto-assigned (can be changed)
-- All actions tagged with user ID
-
-### 7.4 Sync UI Elements
-
-#### Sync Status Indicator
-- 🟢 Synced (no pending changes)
-- 🟡 Changes pending save
-- 🔴 Conflicts detected (click to resolve)
-- 🔄 Syncing... (cloud service actively syncing)
-
-#### Conflict Resolution Dialog
-```
-┌─────────────────────────────────────────────────────────┐
-│  ⚠️ Conflicts Detected                              [X] │
-├─────────────────────────────────────────────────────────┤
-│                                                         │
-│  Code "code-uuid-5" was renamed by multiple users:      │
-│                                                         │
-│  ○ "Transportation Issues" (Sarah, Jan 20 10:00am)      │
-│  ○ "Transport Barriers" (Marcus, Jan 20 11:30am)        │
-│  ○ Custom: [____________________]                       │
-│                                                         │
-│  ┌─────────────────────────────────────────────────┐   │
-│  │ Next conflict (2 of 3)                       [→] │   │
-│  └─────────────────────────────────────────────────┘   │
-│                                                         │
-│              [Skip for now]  [Apply & Continue]         │
-└─────────────────────────────────────────────────────────┘
-```
-
----
+- **Journals, not shared files.** Every change goes through an operation (`sync/ops.js`) that writes fields, with a hybrid logical clock, into this device's journal. Nobody ever writes another device's file, so cloud sync can't make two people overwrite each other.
+- **Merge.** Per field, the highest clock wins; creation data, the lowest creation clock. Merging is order-independent, so any delivery order (late, reordered, duplicated, conflicted copies) converges.
+- **Projection.** The merged data is turned into the state shapes the UI reads, with independent coding and "Show coding from" applied as views.
+- **Safety nets.** Torn or newer-format files are ignored or make the project read-only; values of the wrong type are set aside; a device whose id is copied to another machine forks; a second tab is read-only (with a banner, and dialogs that keep what you typed); your own journal is mirrored in the browser and offered back if the folder loses it.
 
 ## 8. Security & Privacy
 

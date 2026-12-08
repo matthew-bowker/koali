@@ -1,1697 +1,4777 @@
-(function() {
-"use strict";
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-// ── Dialog Helpers & Utilities ──
-
-function uuid() {
-  return crypto.randomUUID();
-}
-
-function shortId() {
-  return uuid().split('-')[0];
-}
-
-// ── Modal dialog helpers (replace browser alert/confirm/prompt) ──
-
-function _showDialog(html) {
-  return new Promise((resolve) => {
-    const overlay = document.getElementById('modal-overlay');
-    const content = document.getElementById('modal-content');
-    content.innerHTML = html;
-    overlay.classList.remove('hidden');
-
-    // Prevent the global click-to-close from firing immediately
-    const stopClose = (e) => e.stopPropagation();
-    content.addEventListener('click', stopClose);
-
-    function close(value) {
-      content.removeEventListener('click', stopClose);
-      overlay.classList.add('hidden');
-      content.innerHTML = '';
-      resolve(value);
+(() => {
+  // app/js/state.js
+  var PROJECT_ROOTS = /* @__PURE__ */ new Set(["project", "codebook", "sources", "codings", "notes", "themes", "queries"]);
+  var UI_PATHS = /* @__PURE__ */ new Set(["sources.activeSourceId"]);
+  var KoaliState = class {
+    constructor() {
+      this._data = {
+        user: { id: null, displayName: "", color: "#2196F3" },
+        project: null,
+        codebook: { version: 1, codes: [] },
+        sources: { manifest: [], activeSourceId: null, groups: [] },
+        codings: {},
+        notes: { manifest: [], items: {} },
+        themes: { version: 1, themes: [] },
+        queries: { saved: [] },
+        review: { unplaced: [], toCheck: [] },
+        coders: [],
+        ui: {
+          view: "home",
+          panels: { left: true, right: true },
+          selectedText: null,
+          activeCodeId: null,
+          modal: null,
+          status: "",
+          activeTab: "sources",
+          sync: null,
+          coderFilter: "all"
+        }
+      };
+      this._subscribers = /* @__PURE__ */ new Map();
+      this._projecting = 0;
+      this.strict = false;
     }
-
-    // Expose close for button handlers inside the dialog
-    content._dialogClose = close;
-  });
-}
-
-function koaliAlert(message) {
-  return _showDialog(`
-    <div class="modal-header">
-      <h2>Notice</h2>
-    </div>
-    <div class="modal-body">
-      <p>${escapeHtml(message)}</p>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-primary" id="_dlg-ok">OK</button>
-    </div>
-  `).then((v) => v).finally(() => {});
-  // Wire button after DOM insert — handled below
-}
-// Re-define with proper wiring:
-koaliAlert = function(message) {
-  return new Promise((resolve) => {
-    const overlay = document.getElementById('modal-overlay');
-    const content = document.getElementById('modal-content');
-    content.innerHTML = `
-      <div class="modal-header"><h2>Notice</h2></div>
-      <div class="modal-body"><p>${escapeHtml(message)}</p></div>
-      <div class="modal-footer"><button class="btn btn-primary" id="_dlg-ok">OK</button></div>
-    `;
-    overlay.classList.remove('hidden');
-    const close = () => { overlay.classList.add('hidden'); content.innerHTML = ''; resolve(); };
-    document.getElementById('_dlg-ok').addEventListener('click', close);
-  });
-};
-
-function koaliConfirm(message) {
-  return new Promise((resolve) => {
-    const overlay = document.getElementById('modal-overlay');
-    const content = document.getElementById('modal-content');
-    content.innerHTML = `
-      <div class="modal-header"><h2>Confirm</h2></div>
-      <div class="modal-body"><p>${escapeHtml(message)}</p></div>
-      <div class="modal-footer">
-        <button class="btn" id="_dlg-cancel">Cancel</button>
-        <button class="btn btn-primary" id="_dlg-ok">OK</button>
-      </div>
-    `;
-    overlay.classList.remove('hidden');
-    const close = (val) => { overlay.classList.add('hidden'); content.innerHTML = ''; resolve(val); };
-    document.getElementById('_dlg-ok').addEventListener('click', () => close(true));
-    document.getElementById('_dlg-cancel').addEventListener('click', () => close(false));
-  });
-}
-
-function koaliPrompt(message, defaultValue) {
-  return new Promise((resolve) => {
-    const overlay = document.getElementById('modal-overlay');
-    const content = document.getElementById('modal-content');
-    content.innerHTML = `
-      <div class="modal-header"><h2>Input</h2></div>
-      <div class="modal-body">
-        <p>${escapeHtml(message)}</p>
-        <input type="text" id="_dlg-input" value="${escapeAttr(defaultValue || '')}" style="margin-top:8px;" />
-      </div>
-      <div class="modal-footer">
-        <button class="btn" id="_dlg-cancel">Cancel</button>
-        <button class="btn btn-primary" id="_dlg-ok">OK</button>
-      </div>
-    `;
-    overlay.classList.remove('hidden');
-    const input = document.getElementById('_dlg-input');
-    input.focus();
-    input.select();
-    const close = (val) => { overlay.classList.add('hidden'); content.innerHTML = ''; resolve(val); };
-    document.getElementById('_dlg-ok').addEventListener('click', () => close(input.value));
-    document.getElementById('_dlg-cancel').addEventListener('click', () => close(null));
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') close(input.value);
-      if (e.key === 'Escape') close(null);
-    });
-  });
-}
-
-// ── Modal helpers (replace browser alert/prompt/confirm) ──
-
-function koaliAlert(message, title = 'Notice') {
-  return new Promise(resolve => {
-    const modal = document.getElementById('modal-content');
-    const state = window._koaliState;
-    modal.innerHTML = `
-      <div class="modal-header">
-        <h2>${escapeHtml(title)}</h2>
-        <button class="modal-close" id="kalert-close">&times;</button>
-      </div>
-      <div class="modal-body"><p>${escapeHtml(message)}</p></div>
-      <div class="modal-footer">
-        <button class="btn btn-primary" id="kalert-ok">OK</button>
-      </div>
-    `;
-    state.set('ui.modal', 'alert', { trackDirty: false });
-    const close = () => { state.set('ui.modal', null, { trackDirty: false }); resolve(); };
-    modal.querySelector('#kalert-ok').addEventListener('click', close);
-    modal.querySelector('#kalert-close').addEventListener('click', close);
-  });
-}
-
-function koaliConfirm(message, title = 'Confirm', { ok = 'OK', cancel = 'Cancel', danger = false } = {}) {
-  return new Promise(resolve => {
-    const modal = document.getElementById('modal-content');
-    const state = window._koaliState;
-    modal.innerHTML = `
-      <div class="modal-header">
-        <h2>${escapeHtml(title)}</h2>
-        <button class="modal-close" id="kconfirm-close">&times;</button>
-      </div>
-      <div class="modal-body"><p>${escapeHtml(message)}</p></div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="kconfirm-cancel">${escapeHtml(cancel)}</button>
-        <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="kconfirm-ok">${escapeHtml(ok)}</button>
-      </div>
-    `;
-    state.set('ui.modal', 'confirm', { trackDirty: false });
-    const done = (val) => { state.set('ui.modal', null, { trackDirty: false }); resolve(val); };
-    modal.querySelector('#kconfirm-ok').addEventListener('click', () => done(true));
-    modal.querySelector('#kconfirm-cancel').addEventListener('click', () => done(false));
-    modal.querySelector('#kconfirm-close').addEventListener('click', () => done(false));
-  });
-}
-
-function koaliPrompt(message, title = '', { defaultValue = '', placeholder = '' } = {}) {
-  return new Promise(resolve => {
-    const modal = document.getElementById('modal-content');
-    const state = window._koaliState;
-    modal.innerHTML = `
-      <div class="modal-header">
-        <h2>${escapeHtml(title || 'Input')}</h2>
-        <button class="modal-close" id="kprompt-close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p style="margin-bottom:10px">${escapeHtml(message)}</p>
-        <input type="text" id="kprompt-input" value="${escapeHtml(defaultValue)}" placeholder="${escapeHtml(placeholder)}" />
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="kprompt-cancel">Cancel</button>
-        <button class="btn btn-primary" id="kprompt-ok">OK</button>
-      </div>
-    `;
-    state.set('ui.modal', 'prompt', { trackDirty: false });
-    const input = modal.querySelector('#kprompt-input');
-    setTimeout(() => { input.focus(); input.select(); }, 50);
-    const done = (val) => { state.set('ui.modal', null, { trackDirty: false }); resolve(val); };
-    modal.querySelector('#kprompt-ok').addEventListener('click', () => done(input.value));
-    modal.querySelector('#kprompt-cancel').addEventListener('click', () => done(null));
-    modal.querySelector('#kprompt-close').addEventListener('click', () => done(null));
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') done(input.value);
-      if (e.key === 'Escape') done(null);
-    });
-  });
-}
-
-function koaliSelect(message, options, title = 'Select') {
-  return new Promise(resolve => {
-    const modal = document.getElementById('modal-content');
-    const state = window._koaliState;
-    modal.innerHTML = `
-      <div class="modal-header">
-        <h2>${escapeHtml(title)}</h2>
-        <button class="modal-close" id="kselect-close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p style="margin-bottom:10px">${escapeHtml(message)}</p>
-        <div class="kselect-options" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px 0">
-          ${options.map((opt, i) => `
-            <div class="kselect-option" data-index="${i}" style="padding:6px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:6px;transition:background 0.1s">
-              ${opt.color ? `<span style="width:10px;height:10px;border-radius:3px;background:${opt.color};flex-shrink:0"></span>` : ''}
-              ${escapeHtml(opt.label || opt)}
-            </div>
-          `).join('')}
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="kselect-cancel">Cancel</button>
-      </div>
-    `;
-    state.set('ui.modal', 'select', { trackDirty: false });
-    const done = (val) => { state.set('ui.modal', null, { trackDirty: false }); resolve(val); };
-    modal.querySelector('#kselect-close').addEventListener('click', () => done(null));
-    modal.querySelector('#kselect-cancel').addEventListener('click', () => done(null));
-    modal.querySelectorAll('.kselect-option').forEach(el => {
-      el.addEventListener('mouseenter', () => el.style.background = 'var(--bg-hover)');
-      el.addEventListener('mouseleave', () => el.style.background = '');
-      el.addEventListener('click', () => done(options[parseInt(el.dataset.index)]));
-    });
-  });
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
-}
-
-function escapeAttr(text) {
-  return (text || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
-
-function csvEscape(str) {
-  if (!str) return '';
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
-}
-
-/**
- * KoaliState — path-based pub/sub state container.
- * Components subscribe to dot-separated paths (e.g. 'codebook.codes').
- * Mutations via set() notify all matching subscribers.
- */
-
-// ── js/utils/uuid.js ──
-
-
-
-// ── js/models/source.js ──
-
-const TYPE_MAP = {
-  '.pdf': 'pdf',
-  '.docx': 'docx',
-  '.doc': 'doc',
-  '.txt': 'text',
-  '.vtt': 'transcript-vtt',
-  '.srt': 'transcript-srt',
-  '.json': 'transcript-zoom-json'
-};
-
-const ICON_MAP = {
-  'pdf': '\u{1F4C4}',
-  'docx': '\u{1F4C4}',
-  'doc': '\u{1F4C4}',
-  'text': '\u{1F4DD}',
-  'transcript-vtt': '\u{1F399}',
-  'transcript-srt': '\u{1F399}',
-  'transcript-zoom-json': '\u{1F399}',
-  'transcript-teams-docx': '\u{1F399}'
-};
-
-function detectSourceType(filename) {
-  const ext = '.' + filename.split('.').pop().toLowerCase();
-  return TYPE_MAP[ext] || 'text';
-}
-
-function getSourceIcon(type) {
-  return ICON_MAP[type] || '\u{1F4C4}';
-}
-
-function createSourceEntry(filename, originalName, type, userId, extra = {}) {
-  return {
-    id: uuid(),
-    filename,
-    originalName: originalName || filename,
-    title: originalName || filename,
-    type,
-    imported: new Date().toISOString(),
-    importedBy: userId,
-    size: extra.size || 0,
-    pageCount: extra.pageCount || null,
-    duration: extra.duration || null,
-    speakers: extra.speakers || [],
-    attributes: extra.attributes || {}
-  };
-}
-
-function isTranscriptType(type) {
-  return type.startsWith('transcript-');
-}
-
-// ── js/models/codebook.js ──
-
-const DEFAULT_COLORS = [
-  '#E63946', '#457B9D', '#2A9D8F', '#E9C46A', '#F4A261',
-  '#264653', '#6A4C93', '#1982C4', '#8AC926', '#FF595E',
-  '#FFCA3A', '#6A0572', '#AB83A1', '#F15BB5', '#00BBF9',
-  '#00F5D4', '#9B5DE5', '#FEE440', '#F72585', '#4CC9F0'
-];
-
-let colorIndex = 0;
-
-function nextColor() {
-  const color = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
-  colorIndex++;
-  return color;
-}
-
-function createCode(name, description, color, parentId, userId) {
-  const now = new Date().toISOString();
-  return {
-    id: uuid(),
-    name: name || 'New Code',
-    description: description || '',
-    color: color || nextColor(),
-    parentId: parentId || null,
-    created: now,
-    createdBy: userId,
-    modified: now,
-    modifiedBy: userId,
-    children: [],
-    deleted: false
-  };
-}
-
-function addCodeToList(codes, newCode) {
-  const updated = [...codes, newCode];
-  if (newCode.parentId) {
-    const parent = updated.find(c => c.id === newCode.parentId);
-    if (parent && !parent.children.includes(newCode.id)) {
-      parent.children = [...parent.children, newCode.id];
+    get(path) {
+      if (!path) return this._data;
+      const parts = path.split(".");
+      let current = this._data;
+      for (const part of parts) {
+        if (current == null) return void 0;
+        current = current[part];
+      }
+      return current;
     }
-  }
-  return updated;
-}
-
-function updateCode(codes, codeId, changes, userId) {
-  return codes.map(c => {
-    if (c.id === codeId) {
-      return { ...c, ...changes, modified: new Date().toISOString(), modifiedBy: userId };
-    }
-    return c;
-  });
-}
-
-function deleteCode(codes, codeId) {
-  // Mark as deleted, remove from parent's children
-  let updated = codes.map(c => {
-    if (c.id === codeId) return { ...c, deleted: true };
-    if (c.children.includes(codeId)) {
-      return { ...c, children: c.children.filter(id => id !== codeId) };
-    }
-    return c;
-  });
-  // Also mark child codes as deleted (recursive)
-  const toDelete = [codeId];
-  let found = true;
-  while (found) {
-    found = false;
-    for (const c of updated) {
-      if (!c.deleted && toDelete.includes(c.parentId)) {
-        toDelete.push(c.id);
-        found = true;
+    /** Run `fn` as the sync session applying the merged view (the only writer of project data). */
+    batch(fn) {
+      this._projecting++;
+      try {
+        return fn();
+      } finally {
+        this._projecting--;
       }
     }
-  }
-  return updated.map(c => toDelete.includes(c.id) ? { ...c, deleted: true } : c);
-}
-
-function moveCode(codes, codeId, newParentId) {
-  return codes.map(c => {
-    // Remove from old parent
-    if (c.children.includes(codeId) && c.id !== newParentId) {
-      return { ...c, children: c.children.filter(id => id !== codeId) };
+    set(path, value, { silent = false } = {}) {
+      if (!this._projecting && PROJECT_ROOTS.has(path.split(".")[0]) && !UI_PATHS.has(path)) {
+        const msg = `[koali] "${path}" was changed directly instead of through an operation; the change won't be saved.`;
+        if (this.strict) throw new Error(msg);
+        console.error(msg);
+      }
+      const parts = path.split(".");
+      let current = this._data;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        if (current[parts[i2]] == null) {
+          current[parts[i2]] = {};
+        }
+        current = current[parts[i2]];
+      }
+      const lastKey = parts[parts.length - 1];
+      const oldValue = current[lastKey];
+      current[lastKey] = value;
+      if (!silent) {
+        this._notify(path, value, oldValue);
+      }
     }
-    // Add to new parent
-    if (c.id === newParentId && !c.children.includes(codeId)) {
-      return { ...c, children: [...c.children, codeId] };
+    subscribe(path, callback) {
+      if (!this._subscribers.has(path)) {
+        this._subscribers.set(path, /* @__PURE__ */ new Set());
+      }
+      this._subscribers.get(path).add(callback);
+      return () => this.unsubscribe(path, callback);
     }
-    // Update the code itself
-    if (c.id === codeId) {
-      return { ...c, parentId: newParentId || null };
+    unsubscribe(path, callback) {
+      const subs = this._subscribers.get(path);
+      if (subs) subs.delete(callback);
     }
-    return c;
-  });
-}
-
-function mergeCodes(codes, sourceCodeId, targetCodeId) {
-  // All references to sourceCodeId become targetCodeId
-  const updated = codes.map(c => {
-    if (c.id === sourceCodeId) return { ...c, deleted: true };
-    if (c.children.includes(sourceCodeId)) {
-      return { ...c, children: c.children.filter(id => id !== sourceCodeId) };
-    }
-    if (c.parentId === sourceCodeId) {
-      return { ...c, parentId: targetCodeId };
-    }
-    return c;
-  });
-  return { codes: updated, remapping: { [sourceCodeId]: targetCodeId } };
-}
-
-function codesToTree(codes) {
-  const active = codes.filter(c => !c.deleted);
-  const roots = active.filter(c => !c.parentId);
-  function buildNode(code) {
-    const children = active.filter(c => c.parentId === code.id);
-    return { ...code, childNodes: children.map(buildNode) };
-  }
-  return roots.map(buildNode);
-}
-
-function codesToCSV(codes, segmentCounts = {}) {
-  const header = 'Code ID,Code Name,Parent,Description,Color,Created,Created By,Segment Count';
-  const rows = codes.filter(c => !c.deleted).map(c => {
-    const parent = c.parentId ? (codes.find(p => p.id === c.parentId)?.name || '') : '';
-    const count = segmentCounts[c.id] || 0;
-    return [c.id, csvEscape(c.name), csvEscape(parent), csvEscape(c.description), c.color, c.created, c.createdBy, count].join(',');
-  });
-  return [header, ...rows].join('\n');
-}
-
-// ── js/models/coding.js ──
-
-function createSegment(codeId, start, end, text, userId, speaker = null) {
-  return {
-    id: uuid(),
-    codeId,
-    start,
-    end,
-    text,
-    speaker,
-    created: new Date().toISOString(),
-    createdBy: userId,
-    noteId: null
-  };
-}
-
-function removeSegment(segments, segmentId) {
-  return segments.filter(s => s.id !== segmentId);
-}
-
-function getSegmentsForCode(allCodings, codeId, includeChildren = false, codes = []) {
-  const codeIds = new Set([codeId]);
-  if (includeChildren) {
-    // Collect all descendant code IDs
-    let found = true;
-    while (found) {
-      found = false;
-      for (const c of codes) {
-        if (c.parentId && codeIds.has(c.parentId) && !codeIds.has(c.id) && !c.deleted) {
-          codeIds.add(c.id);
-          found = true;
+    _notify(changedPath, newValue, oldValue) {
+      for (const [subPath, callbacks] of this._subscribers) {
+        if (changedPath === subPath || changedPath.startsWith(subPath + ".") || subPath.startsWith(changedPath + ".")) {
+          for (const cb of callbacks) {
+            try {
+              cb(this.get(subPath), oldValue, changedPath);
+            } catch (e) {
+              console.error(`State subscriber error for path "${subPath}":`, e);
+            }
+          }
         }
       }
     }
-  }
+    /** Clear project data (closing a project). */
+    resetProject() {
+      this.batch(() => {
+        this.set("project", null);
+        this.set("codebook", { version: 1, codes: [] });
+        this.set("sources", { manifest: [], activeSourceId: null, groups: [] });
+        this.set("codings", {});
+        this.set("notes", { manifest: [], items: {} });
+        this.set("themes", { version: 1, themes: [] });
+        this.set("queries", { saved: [] });
+      });
+    }
+  };
 
-  const results = [];
-  for (const [sourceId, coding] of Object.entries(allCodings)) {
-    for (const seg of (coding.segments || [])) {
-      if (codeIds.has(seg.codeId)) {
-        results.push({ sourceId, segment: seg });
+  // app/js/storage.js
+  var KoaliStorage = class {
+    constructor(state2) {
+      this.state = state2;
+      this.dirHandle = null;
+      this._autosaveTimer = null;
+      this._db = null;
+    }
+    get hasFileSystemAccess() {
+      return "showDirectoryPicker" in window;
+    }
+    // ── File System Access API ──
+    async pickFolder() {
+      this.dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      return this.dirHandle;
+    }
+    async ensureDir(parentHandle, name) {
+      return parentHandle.getDirectoryHandle(name, { create: true });
+    }
+    async writeJSON(relativePath, data) {
+      const parts = relativePath.split("/");
+      let dir = this.dirHandle;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        dir = await this.ensureDir(dir, parts[i2]);
+      }
+      const fileName = parts[parts.length - 1];
+      const fileHandle = await dir.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(data, null, 2));
+      await writable.close();
+    }
+    /** Write text or bytes to a file in the project folder, creating folders on the way. */
+    async writeFile(relativePath, data) {
+      const parts = relativePath.split("/");
+      let dir = this.dirHandle;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        dir = await this.ensureDir(dir, parts[i2]);
+      }
+      const fileHandle = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+      const writable = await fileHandle.createWritable();
+      try {
+        await writable.write(data);
+        await writable.close();
+      } catch (e) {
+        try {
+          await writable.abort();
+        } catch {
+        }
+        throw e;
       }
     }
-  }
-  return results;
-}
-
-function remapCode(segments, oldCodeId, newCodeId) {
-  return segments.map(s => {
-    if (s.codeId === oldCodeId) return { ...s, codeId: newCodeId };
-    return s;
-  });
-}
-
-function countSegmentsByCode(allCodings) {
-  const counts = {};
-  for (const coding of Object.values(allCodings)) {
-    for (const seg of (coding.segments || [])) {
-      counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
+    async readJSON(relativePath) {
+      try {
+        const parts = relativePath.split("/");
+        let dir = this.dirHandle;
+        for (let i2 = 0; i2 < parts.length - 1; i2++) {
+          dir = await dir.getDirectoryHandle(parts[i2]);
+        }
+        const fileName = parts[parts.length - 1];
+        const fileHandle = await dir.getFileHandle(fileName);
+        const file = await fileHandle.getFile();
+        const text = await file.text();
+        return JSON.parse(text);
+      } catch (e) {
+        if (e.name === "NotFoundError") return null;
+        throw e;
+      }
     }
-  }
-  return counts;
-}
-
-// ── js/models/note.js ──
-
-function createNote(title, type, linkedTo, userId) {
-  const now = new Date().toISOString();
-  return {
-    id: uuid(),
-    type: type || 'analytic',
-    title: title || 'Untitled Note',
-    content: '',
-    linkedTo: linkedTo || null, // { type: 'code'|'source'|'segment'|null, id: string }
-    created: now,
-    createdBy: userId,
-    modified: now,
-    modifiedBy: userId,
-    tags: [],
-    linkedNotes: []
-  };
-}
-
-const NOTE_TYPES = [
-  { value: 'analytic', label: 'Analytic' },
-  { value: 'reflexive', label: 'Reflexive' },
-  { value: 'procedural', label: 'Procedural' },
-  { value: 'theoretical', label: 'Theoretical' },
-  { value: 'other', label: 'Other' }
-];
-
-// ── js/models/theme.js ──
-
-const THEME_COLORS = [
-  '#8B5CF6', '#EC4899', '#14B8A6', '#F59E0B', '#6366F1',
-  '#EF4444', '#10B981', '#3B82F6', '#F97316', '#84CC16'
-];
-
-let themeColorIndex = 0;
-
-function nextThemeColor() {
-  const color = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
-  themeColorIndex++;
-  return color;
-}
-
-function createTheme(name, description, color, codeIds, userId) {
-  const now = new Date().toISOString();
-  return {
-    id: uuid(),
-    name: name || 'New Theme',
-    description: description || '',
-    color: color || nextThemeColor(),
-    codeIds: codeIds || [],
-    created: now,
-    createdBy: userId,
-    modified: now,
-    modifiedBy: userId,
-    noteId: null,
-    deleted: false
-  };
-}
-
-function updateTheme(themes, themeId, changes, userId) {
-  return themes.map(t => {
-    if (t.id === themeId) {
-      return { ...t, ...changes, modified: new Date().toISOString(), modifiedBy: userId };
+    async readFile(relativePath) {
+      const parts = relativePath.split("/");
+      let dir = this.dirHandle;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        dir = await dir.getDirectoryHandle(parts[i2]);
+      }
+      const fileName = parts[parts.length - 1];
+      const fileHandle = await dir.getFileHandle(fileName);
+      return fileHandle.getFile();
     }
-    return t;
-  });
-}
-
-function deleteTheme(themes, themeId) {
-  return themes.map(t => t.id === themeId ? { ...t, deleted: true } : t);
-}
-
-function addCodesToTheme(themes, themeId, codeIds, userId) {
-  return themes.map(t => {
-    if (t.id === themeId) {
-      const merged = [...new Set([...t.codeIds, ...codeIds])];
-      return { ...t, codeIds: merged, modified: new Date().toISOString(), modifiedBy: userId };
+    async fileExists(relativePath) {
+      try {
+        const parts = relativePath.split("/");
+        let dir = this.dirHandle;
+        for (let i2 = 0; i2 < parts.length - 1; i2++) {
+          dir = await dir.getDirectoryHandle(parts[i2]);
+        }
+        await dir.getFileHandle(parts[parts.length - 1]);
+        return true;
+      } catch {
+        return false;
+      }
     }
-    return t;
-  });
-}
-
-function removeCodesFromTheme(themes, themeId, codeIds, userId) {
-  return themes.map(t => {
-    if (t.id === themeId) {
+    async listFiles(subdirPath) {
+      let dir = this.dirHandle;
+      if (subdirPath) {
+        for (const part of subdirPath.split("/")) {
+          dir = await dir.getDirectoryHandle(part);
+        }
+      }
+      const files = [];
+      for await (const [name, handle] of dir) {
+        files.push({ name, kind: handle.kind });
+      }
+      return files;
+    }
+    async deleteFile(relativePath) {
+      const parts = relativePath.split("/");
+      let dir = this.dirHandle;
+      for (let i2 = 0; i2 < parts.length - 1; i2++) {
+        dir = await dir.getDirectoryHandle(parts[i2]);
+      }
+      await dir.removeEntry(parts[parts.length - 1]);
+    }
+    // ── Old-format projects (read only, for updating them to the current format) ──
+    async openProject() {
+      const manifest = await this.readJSON("koali.json");
+      if (!manifest) throw new Error("Not a Koali project (missing koali.json)");
+      const codebook = await this.readJSON("codebook.json") || { version: 1, codes: [] };
+      const sourcesManifest = await this.readJSON("sources/manifest.json") || { sources: [] };
+      const notesManifest = await this.readJSON("notes/manifest.json") || { notes: [] };
+      const savedQueries = await this.readJSON("queries/saved-queries.json") || { queries: [] };
+      const themesData = await this.readJSON("themes.json") || { version: 1, themes: [] };
+      const syncLog = await this.readJSON(".koali/sync-log.json") || { lastSync: null, users: {}, pendingConflicts: [] };
+      const codings = {};
+      for (const source of sourcesManifest.sources) {
+        const codingFile = `coding/${source.id}.coding.json`;
+        const data = await this.readJSON(codingFile);
+        if (data) {
+          codings[source.id] = data;
+        } else {
+          codings[source.id] = { sourceId: source.id, version: 0, modified: null, segments: [] };
+        }
+      }
+      const noteItems = {};
+      for (const noteRef of notesManifest.notes) {
+        const data = await this.readJSON(`notes/${noteRef.id}.json`);
+        if (data) noteItems[noteRef.id] = data;
+      }
       return {
-        ...t,
-        codeIds: t.codeIds.filter(id => !codeIds.includes(id)),
-        modified: new Date().toISOString(),
-        modifiedBy: userId
+        project: manifest,
+        codebook,
+        sources: { manifest: sourcesManifest.sources, activeSourceId: null, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
+        codings,
+        notes: { manifest: notesManifest.notes, items: noteItems },
+        themes: themesData,
+        queries: { saved: savedQueries.queries },
+        conflicts: syncLog.pendingConflicts || []
       };
     }
-    return t;
-  });
-}
-
-/**
- * Get all coded segments that belong to any code in this theme.
- */
-function getThemeSegments(theme, codings, codes) {
-  const codeIdSet = new Set(theme.codeIds);
-  const segments = [];
-  for (const [sourceId, coding] of Object.entries(codings)) {
-    for (const seg of (coding.segments || [])) {
-      if (codeIdSet.has(seg.codeId)) {
-        segments.push({ ...seg, sourceId });
+    /**
+     * A name for a new file in sources/ that can't overwrite anything already
+     * there: "Interview.docx", then "Interview (2).docx", … Compared without case,
+     * because most Mac and Windows disks treat "a.txt" and "A.txt" as one file.
+     * "manifest.json" is reserved: it is the project's list of sources.
+     */
+    async uniqueSourceName(name) {
+      const sourcesDir = await this.ensureDir(this.dirHandle, "sources");
+      const taken = /* @__PURE__ */ new Set(["manifest.json"]);
+      for await (const [existing] of sourcesDir) taken.add(existing.toLowerCase());
+      if (!taken.has(name.toLowerCase())) return name;
+      const dot = name.lastIndexOf(".");
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : "";
+      for (let i2 = 2; ; i2++) {
+        const candidate = `${stem} (${i2})${ext}`;
+        if (!taken.has(candidate.toLowerCase())) return candidate;
       }
     }
-  }
-  return segments;
-}
-
-/**
- * Get segment count per theme.
- */
-function countSegmentsByTheme(themes, codings) {
-  const counts = {};
-  for (const theme of themes) {
-    if (theme.deleted) continue;
-    counts[theme.id] = getThemeSegments(theme, codings).length;
-  }
-  return counts;
-}
-
-/**
- * Find which themes a code belongs to.
- */
-function getThemesForCode(themes, codeId) {
-  return themes.filter(t => !t.deleted && t.codeIds.includes(codeId));
-}
-
-// ── js/models/query.js ──
-
-/**
- * Execute a boolean code query across all codings.
- * query = { codes: [codeId,...], operator: 'AND'|'OR'|'NOT', documentFilter?: [sourceId,...] }
- *
- * OR:  segments with ANY of the specified codes
- * AND: segments in the same source where ALL codes are present (co-occurrence at source level)
- * NOT: segments with first code but NOT any of the others
- */
-function executeQuery(allCodings, codebook, query) {
-  const { codes: codeIds, operator, documentFilter } = query;
-  if (!codeIds || codeIds.length === 0) return [];
-
-  const results = [];
-  const codeMap = {};
-  for (const c of (codebook.codes || [])) codeMap[c.id] = c;
-
-  const sourcesToSearch = documentFilter && documentFilter.length > 0
-    ? Object.entries(allCodings).filter(([id]) => documentFilter.includes(id))
-    : Object.entries(allCodings);
-
-  switch (operator) {
-    case 'OR': {
-      const codeSet = new Set(codeIds);
-      for (const [sourceId, coding] of sourcesToSearch) {
-        for (const seg of (coding.segments || [])) {
-          if (codeSet.has(seg.codeId)) {
-            results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
+    /** Copy an imported file into sources/ without overwriting anything. Returns the name it was stored under. */
+    async importSourceFile(file) {
+      const name = await this.uniqueSourceName(file.name);
+      const sourcesDir = await this.ensureDir(this.dirHandle, "sources");
+      const fileHandle = await sourcesDir.getFileHandle(name, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(await file.arrayBuffer());
+      await writable.close();
+      return name;
+    }
+    // Original files are never deleted by Koali: removing a document from a project
+    // keeps its file, so Undo (and other coders' copies of the project) still work.
+    // ── IndexedDB Cache ──
+    async _openDB() {
+      if (this._db) return this._db;
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("koali-cache", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("parsed-documents")) {
+            db.createObjectStore("parsed-documents");
           }
-        }
-      }
-      break;
+          if (!db.objectStoreNames.contains("preferences")) {
+            db.createObjectStore("preferences");
+          }
+        };
+        req.onsuccess = () => {
+          this._db = req.result;
+          resolve(this._db);
+        };
+        req.onerror = () => reject(req.error);
+      });
     }
+    async getCached(key) {
+      const db = await this._openDB();
+      return new Promise((resolve, reject) => {
+        const tx2 = db.transaction("parsed-documents", "readonly");
+        const req = tx2.objectStore("parsed-documents").get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async setCached(key, value) {
+      const db = await this._openDB();
+      return new Promise((resolve, reject) => {
+        const tx2 = db.transaction("parsed-documents", "readwrite");
+        tx2.objectStore("parsed-documents").put(value, key);
+        tx2.oncomplete = () => resolve();
+        tx2.onerror = () => reject(tx2.error);
+      });
+    }
+    async clearCache() {
+      const db = await this._openDB();
+      return new Promise((resolve, reject) => {
+        const tx2 = db.transaction("parsed-documents", "readwrite");
+        tx2.objectStore("parsed-documents").clear();
+        tx2.oncomplete = () => resolve();
+        tx2.onerror = () => reject(tx2.error);
+      });
+    }
+  };
 
-    case 'AND': {
-      // Find sources where ALL codes are present, return all matching segments
-      for (const [sourceId, coding] of sourcesToSearch) {
-        const segs = coding.segments || [];
-        const presentCodes = new Set(segs.map(s => s.codeId));
-        if (codeIds.every(id => presentCodes.has(id))) {
-          for (const seg of segs) {
-            if (codeIds.includes(seg.codeId)) {
-              results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
+  // app/js/project/active.js
+  var active = { session: null };
+  var ops = () => {
+    if (!active.session) throw new Error("No project is open.");
+    return active.session.ops;
+  };
+  function readOnlyStop() {
+    const reason = active.session?.readOnly;
+    if (!reason) return false;
+    alert(reason === "other-tab" ? "This tab is read-only: the project is open in another tab or window on this computer. Copy anything you typed here, then make the change in the other tab." : "This project is read-only here: someone saved it with a newer version of Koali. Copy anything you typed, then reload the page to update Koali.");
+    return true;
+  }
+
+  // app/js/utils/uuid.js
+  function uuid() {
+    return crypto.randomUUID();
+  }
+  var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  function isUuid(s) {
+    return typeof s === "string" && UUID_RE.test(s);
+  }
+  var KOALI_NAMESPACE = "a0e5662d-caed-52f3-8aae-5cd0fb695f22";
+  function uuidv5(name, namespace2 = KOALI_NAMESPACE) {
+    const ns = String(namespace2).replace(/[{}-]/g, "");
+    const bytes = [];
+    for (let i2 = 0; i2 < 32; i2 += 2) bytes.push(parseInt(ns.slice(i2, i2 + 2), 16));
+    bytes.push(...new TextEncoder().encode(String(name)));
+    const hash = sha1(bytes);
+    hash[6] = hash[6] & 15 | 80;
+    hash[8] = hash[8] & 63 | 128;
+    const hex = hash.slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  }
+  function sha1(bytes) {
+    const ml = bytes.length * 8;
+    const msg = bytes.slice();
+    msg.push(128);
+    while (msg.length % 64 !== 56) msg.push(0);
+    for (let i2 = 7; i2 >= 0; i2--) msg.push(i2 >= 4 ? 0 : ml >>> i2 * 8 & 255);
+    let h0 = 1732584193, h1 = 4023233417, h2 = 2562383102, h3 = 271733878, h4 = 3285377520;
+    const w = new Array(80);
+    for (let off = 0; off < msg.length; off += 64) {
+      for (let i2 = 0; i2 < 16; i2++) {
+        w[i2] = msg[off + i2 * 4] << 24 | msg[off + i2 * 4 + 1] << 16 | msg[off + i2 * 4 + 2] << 8 | msg[off + i2 * 4 + 3];
+      }
+      for (let i2 = 16; i2 < 80; i2++) {
+        const x2 = w[i2 - 3] ^ w[i2 - 8] ^ w[i2 - 14] ^ w[i2 - 16];
+        w[i2] = x2 << 1 | x2 >>> 31;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i2 = 0; i2 < 80; i2++) {
+        const f = i2 < 20 ? b & c | ~b & d : i2 < 40 ? b ^ c ^ d : i2 < 60 ? b & c | b & d | c & d : b ^ c ^ d;
+        const k = i2 < 20 ? 1518500249 : i2 < 40 ? 1859775393 : i2 < 60 ? 2400959708 : 3395469782;
+        const t = (a << 5 | a >>> 27) + f + e + k + w[i2] | 0;
+        e = d;
+        d = c;
+        c = b << 30 | b >>> 2;
+        b = a;
+        a = t;
+      }
+      h0 = h0 + a | 0;
+      h1 = h1 + b | 0;
+      h2 = h2 + c | 0;
+      h3 = h3 + d | 0;
+      h4 = h4 + e | 0;
+    }
+    const out = [];
+    for (const h of [h0, h1, h2, h3, h4]) out.push(h >>> 24 & 255, h >>> 16 & 255, h >>> 8 & 255, h & 255);
+    return out;
+  }
+  function normalizeGuid(raw) {
+    if (raw == null) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+    let s = trimmed.replace(/^urn:uuid:/i, "").replace(/^\{|\}$/g, "").toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(s)) s = `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
+    return isUuid(s) ? s : uuidv5(`refi-guid:${trimmed}`);
+  }
+
+  // app/js/utils/html-safety.js
+  function toText(value) {
+    try {
+      return String(value ?? "");
+    } catch {
+      return "";
+    }
+  }
+  function escapeHtml(text) {
+    return toText(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  var escapeAttr = escapeHtml;
+  var HEX_COLOR = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
+  function safeColor(color2, fallback = "#999999") {
+    if (typeof color2 !== "string" || !HEX_COLOR.test(color2.trim())) return fallback;
+    let c = color2.trim().slice(1);
+    if (c.length === 3) c = c.split("").map((ch) => ch + ch).join("");
+    return "#" + c.toUpperCase();
+  }
+  var LIST_TYPES = /* @__PURE__ */ new Set(["bullet", "ordered", "checked", "unchecked"]);
+  var ALLOWED_TAGS = /* @__PURE__ */ new Set([
+    "p",
+    "br",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "sub",
+    "sup",
+    "code",
+    "pre",
+    "ol",
+    "ul",
+    "li",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "span",
+    "div",
+    "a",
+    "img"
+  ]);
+  var compactUrl = (u) => String(u ?? "").replace(/[\u0000-\u0020\u007F]/g, "");
+  var SAFE_LINK = /^(https?:|mailto:)/i;
+  var SAFE_IMAGE = /^(data:image\/(png|jpe?g|gif|webp|bmp);base64,[a-z0-9+/=]*$|https?:)/i;
+  var COLOUR_VALUE = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(,\s*(0|1|0?\.\d+)\s*)?\)|[a-z]{3,20})$/i;
+  function safeStyle(style) {
+    const kept = [];
+    for (const decl of String(style ?? "").split(";")) {
+      const m = decl.match(/^\s*(color|background-color)\s*:\s*(.+?)\s*$/i);
+      if (m && COLOUR_VALUE.test(m[2])) kept.push(`${m[1].toLowerCase()}: ${m[2]}`);
+    }
+    return kept.join("; ");
+  }
+  function parseInert(html) {
+    return new DOMParser().parseFromString(String(html ?? ""), "text/html");
+  }
+  function copySafeAttributes(from, to, tag) {
+    const cls = (from.getAttribute("class") || "").split(/\s+/).filter((c) => /^ql-[\w-]+$/.test(c)).join(" ");
+    if (cls) to.setAttribute("class", cls);
+    const style = safeStyle(from.getAttribute("style"));
+    if (style) to.setAttribute("style", style);
+    if (tag === "li" && LIST_TYPES.has(from.getAttribute("data-list"))) to.setAttribute("data-list", from.getAttribute("data-list"));
+    if (tag === "div" && /^[\w+#-]{1,30}$/.test(from.getAttribute("data-language") || "")) to.setAttribute("data-language", from.getAttribute("data-language"));
+    if (tag === "span" && from.hasAttribute("data-value")) to.setAttribute("data-value", from.getAttribute("data-value"));
+    if (tag === "a") {
+      const href = compactUrl(from.getAttribute("href"));
+      if (SAFE_LINK.test(href)) {
+        to.setAttribute("href", href);
+        to.setAttribute("rel", "noopener noreferrer");
+        to.setAttribute("target", "_blank");
+      }
+    }
+    if (tag === "img") {
+      const src = compactUrl(from.getAttribute("src"));
+      if (SAFE_IMAGE.test(src)) to.setAttribute("src", src);
+      if (from.hasAttribute("alt")) to.setAttribute("alt", from.getAttribute("alt"));
+      for (const k of ["width", "height"]) if (/^\d{1,5}$/.test(from.getAttribute(k) || "")) to.setAttribute(k, from.getAttribute(k));
+    }
+  }
+  function sanitizeNoteHtml(html) {
+    const doc = parseInert(html);
+    const out = document.createElement("div");
+    function copy(node, target) {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          target.appendChild(document.createTextNode(child.textContent));
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          const tag = child.tagName.toLowerCase();
+          if (tag === "script" || tag === "style" || tag === "template") continue;
+          if (tag === "iframe") {
+            const src = compactUrl(child.getAttribute("src"));
+            if (SAFE_LINK.test(src)) {
+              const a = document.createElement("a");
+              a.setAttribute("href", src);
+              a.setAttribute("rel", "noopener noreferrer");
+              a.setAttribute("target", "_blank");
+              a.textContent = src;
+              target.appendChild(a);
             }
+            continue;
+          }
+          if (ALLOWED_TAGS.has(tag)) {
+            const el2 = document.createElement(tag);
+            copySafeAttributes(child, el2, tag);
+            copy(child, el2);
+            target.appendChild(el2);
+          } else {
+            copy(child, target);
           }
         }
       }
-      break;
     }
+    copy(doc.body, out);
+    return out.innerHTML;
+  }
+  var BLOCK_TAGS = /* @__PURE__ */ new Set(["p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "tr"]);
+  var CELL_TAGS = /* @__PURE__ */ new Set(["td", "th"]);
+  function htmlToPlainText(html) {
+    const doc = parseInert(html);
+    let text = "";
+    function walk(node) {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          text += child.textContent;
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          const tag = child.tagName.toLowerCase();
+          if (tag === "script" || tag === "style") continue;
+          if (tag === "br") {
+            text += "\n";
+            continue;
+          }
+          walk(child);
+          if (BLOCK_TAGS.has(tag) && !text.endsWith("\n")) text += "\n";
+          else if (CELL_TAGS.has(tag) && text && !/[\t\n]$/.test(text)) text += "	";
+        }
+      }
+    }
+    walk(doc.body);
+    return text.replace(/\n+$/, "");
+  }
+  function plainTextToHtml(text) {
+    return String(text ?? "").split(/\n/).map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`).join("");
+  }
 
-    case 'COOCCUR': {
-      // Segments where multiple selected codes overlap the same text range
-      const codeSet = new Set(codeIds);
-      for (const [sourceId, coding] of sourcesToSearch) {
-        const segs = (coding.segments || []).filter(s => codeSet.has(s.codeId));
-        for (let a = 0; a < segs.length; a++) {
-          const sa = segs[a];
-          const aStart = sa.start?.offset || 0;
-          const aEnd = sa.end?.offset || 0;
-          for (let b = a + 1; b < segs.length; b++) {
-            const sb = segs[b];
-            if (sa.codeId === sb.codeId) continue;
-            const bStart = sb.start?.offset || 0;
-            const bEnd = sb.end?.offset || 0;
-            if (aStart < bEnd && aEnd > bStart) {
-              results.push({ sourceId, segment: sa, code: codeMap[sa.codeId], overlaps: sb });
-              break;
-            }
+  // node_modules/fflate/esm/browser.js
+  var u8 = Uint8Array;
+  var u16 = Uint16Array;
+  var i32 = Int32Array;
+  var fleb = new u8([
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    4,
+    4,
+    4,
+    4,
+    5,
+    5,
+    5,
+    5,
+    0,
+    /* unused */
+    0,
+    0,
+    /* impossible */
+    0
+  ]);
+  var fdeb = new u8([
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10,
+    11,
+    11,
+    12,
+    12,
+    13,
+    13,
+    /* unused */
+    0,
+    0
+  ]);
+  var clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
+  var freb = function(eb, start) {
+    var b = new u16(31);
+    for (var i2 = 0; i2 < 31; ++i2) {
+      b[i2] = start += 1 << eb[i2 - 1];
+    }
+    var r = new i32(b[30]);
+    for (var i2 = 1; i2 < 30; ++i2) {
+      for (var j = b[i2]; j < b[i2 + 1]; ++j) {
+        r[j] = j - b[i2] << 5 | i2;
+      }
+    }
+    return { b, r };
+  };
+  var _a = freb(fleb, 2);
+  var fl = _a.b;
+  var revfl = _a.r;
+  fl[28] = 258, revfl[258] = 28;
+  var _b = freb(fdeb, 0);
+  var fd = _b.b;
+  var revfd = _b.r;
+  var rev = new u16(32768);
+  for (i = 0; i < 32768; ++i) {
+    x = (i & 43690) >> 1 | (i & 21845) << 1;
+    x = (x & 52428) >> 2 | (x & 13107) << 2;
+    x = (x & 61680) >> 4 | (x & 3855) << 4;
+    rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
+  }
+  var x;
+  var i;
+  var hMap = (function(cd, mb, r) {
+    var s = cd.length;
+    var i2 = 0;
+    var l = new u16(mb);
+    for (; i2 < s; ++i2) {
+      if (cd[i2])
+        ++l[cd[i2] - 1];
+    }
+    var le = new u16(mb);
+    for (i2 = 1; i2 < mb; ++i2) {
+      le[i2] = le[i2 - 1] + l[i2 - 1] << 1;
+    }
+    var co;
+    if (r) {
+      co = new u16(1 << mb);
+      var rvb = 15 - mb;
+      for (i2 = 0; i2 < s; ++i2) {
+        if (cd[i2]) {
+          var sv = i2 << 4 | cd[i2];
+          var r_1 = mb - cd[i2];
+          var v = le[cd[i2] - 1]++ << r_1;
+          for (var m = v | (1 << r_1) - 1; v <= m; ++v) {
+            co[rev[v] >> rvb] = sv;
           }
         }
-      }
-      break;
-    }
-
-    case 'PROXIMITY': {
-      const distance = query.proximityDistance || 500;
-      const codeSet = new Set(codeIds);
-      for (const [sourceId, coding] of sourcesToSearch) {
-        const segs = (coding.segments || []).filter(s => codeSet.has(s.codeId));
-        for (let a = 0; a < segs.length; a++) {
-          const sa = segs[a];
-          const aEnd = sa.end?.offset || 0;
-          for (let b = a + 1; b < segs.length; b++) {
-            const sb = segs[b];
-            if (sa.codeId === sb.codeId) continue;
-            const bStart = sb.start?.offset || 0;
-            const gap = Math.abs(bStart - aEnd);
-            if (gap <= distance) {
-              results.push({ sourceId, segment: sa, code: codeMap[sa.codeId], nearby: sb });
-              break;
-            }
-          }
-        }
-      }
-      break;
-    }
-
-    case 'NOT': {
-      const primaryCode = codeIds[0];
-      const excludeSet = new Set(codeIds.slice(1));
-      for (const [sourceId, coding] of sourcesToSearch) {
-        const segs = coding.segments || [];
-        // Get all offsets covered by excluded codes
-        const excludedRanges = segs
-          .filter(s => excludeSet.has(s.codeId))
-          .map(s => ({ start: s.start?.offset || 0, end: s.end?.offset || 0 }));
-
-        for (const seg of segs) {
-          if (seg.codeId === primaryCode) {
-            const segStart = seg.start?.offset || 0;
-            const segEnd = seg.end?.offset || 0;
-            const overlaps = excludedRanges.some(r =>
-              segStart < r.end && segEnd > r.start
-            );
-            if (!overlaps) {
-              results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
-            }
-          }
-        }
-      }
-      break;
-    }
-  }
-
-  return results;
-}
-
-function createSavedQuery(name, query) {
-  return {
-    id: uuid(),
-    name: name || 'Untitled Query',
-    query,
-    created: new Date().toISOString()
-  };
-}
-
-// ── js/models/project.js ──
-
-function createProject(name, description, userId) {
-  const now = new Date().toISOString();
-  return {
-    koaliVersion: '1.0',
-    projectId: uuid(),
-    name: name || 'Untitled Project',
-    description: description || '',
-    created: now,
-    modified: now,
-    creators: [userId],
-    settings: {
-      defaultLanguage: 'en',
-      timestampFormat: 'ISO8601'
-    }
-  };
-}
-
-function validateProject(data) {
-  const errors = [];
-  if (!data) { errors.push('No data'); return { valid: false, errors }; }
-  if (!data.koaliVersion) errors.push('Missing koaliVersion');
-  if (!data.projectId) errors.push('Missing projectId');
-  if (!data.name) errors.push('Missing name');
-  return { valid: errors.length === 0, errors };
-}
-
-// ── js/parsers/text.js ──
-
-async function parseText(file) {
-  const text = await file.text();
-  return {
-    type: 'text',
-    text,
-    pages: [{ pageNum: 1, text }]
-  };
-}
-
-// ── js/parsers/vtt.js ──
-
-/**
- * Parse WebVTT files (Zoom, Teams, generic).
- * Returns { type, cues[], speakers[] }
- */
-async function parseVTT(file) {
-  const text = typeof file === 'string' ? file : await file.text();
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const cues = [];
-  const speakerSet = new Set();
-
-  let i = 0;
-  // Skip WEBVTT header
-  if (lines[i] && lines[i].startsWith('WEBVTT')) {
-    i++;
-    while (i < lines.length && lines[i].trim() !== '') i++;
-    i++;
-  }
-
-  while (i < lines.length) {
-    // Skip blank lines
-    while (i < lines.length && lines[i].trim() === '') i++;
-    if (i >= lines.length) break;
-
-    // Optional cue identifier (number or text)
-    let cueId = null;
-    if (i + 1 < lines.length && lines[i + 1].includes('-->')) {
-      cueId = lines[i].trim();
-      i++;
-    }
-
-    // Timestamp line: 00:00:05.000 --> 00:00:08.500
-    if (!lines[i] || !lines[i].includes('-->')) {
-      i++;
-      continue;
-    }
-
-    const tsMatch = lines[i].match(
-      /(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})/
-    );
-    if (!tsMatch) { i++; continue; }
-
-    const startTime = normalizeTimestamp(tsMatch[1]);
-    const endTime = normalizeTimestamp(tsMatch[2]);
-    i++;
-
-    // Cue text (possibly multiple lines until blank line)
-    const textLines = [];
-    while (i < lines.length && lines[i].trim() !== '') {
-      textLines.push(lines[i]);
-      i++;
-    }
-
-    const rawText = textLines.join(' ');
-    // Extract speaker from Teams <v> tags BEFORE stripping HTML
-    const { speaker, text: cueText } = extractSpeaker(rawText);
-    if (speaker) speakerSet.add(speaker);
-
-    cues.push({
-      index: cues.length,
-      cueId,
-      startTime,
-      endTime,
-      speaker: speaker || null,
-      text: cueText
-    });
-  }
-
-  return {
-    type: 'transcript-vtt',
-    cues,
-    speakers: Array.from(speakerSet),
-    text: cues.map(c => c.text).join('\n')
-  };
-}
-
-function extractSpeaker(text) {
-  // Teams format: <v Speaker Name>text</v>
-  if (text.trimStart().startsWith('<v ')) {
-    const closeAngle = text.indexOf('>');
-    if (closeAngle > 3) {
-      const speaker = text.substring(text.indexOf('<v ') + 3, closeAngle).trim();
-      const rest = text.substring(closeAngle + 1);
-      return { speaker, text: stripHtml(rest).trim() };
-    }
-  }
-  // Standard format: "Speaker Name: text"
-  const cleaned = stripHtml(text);
-  const match = cleaned.match(/^([^:]{1,50}):\s*(.+)$/s);
-  if (match) {
-    return { speaker: match[1].trim(), text: match[2].trim() };
-  }
-  return { speaker: null, text: cleaned.trim() };
-}
-
-function stripHtml(text) {
-  return text.replace(/<[^>]*>/g, '');
-}
-
-function normalizeTimestamp(ts) {
-  // Ensure HH:MM:SS.mmm format
-  const parts = ts.replace(',', '.').split(':');
-  if (parts.length === 2) {
-    return '00:' + parts.join(':');
-  }
-  return parts.join(':');
-}
-
-// ── js/parsers/srt.js ──
-
-/**
- * Parse SRT subtitle files.
- * Returns { type, cues[], speakers[] }
- */
-async function parseSRT(file) {
-  const text = typeof file === 'string' ? file : await file.text();
-  const blocks = text.replace(/\r\n/g, '\n').trim().split(/\n\s*\n/);
-  const cues = [];
-  const speakerSet = new Set();
-
-  for (const block of blocks) {
-    const lines = block.trim().split('\n');
-    if (lines.length < 3) continue;
-
-    // Line 1: sequence number
-    // Line 2: timestamp
-    const tsMatch = lines[1].match(
-      /(\d{2}:\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[.,]\d{3})/
-    );
-    if (!tsMatch) continue;
-
-    const startTime = tsMatch[1].replace(',', '.');
-    const endTime = tsMatch[2].replace(',', '.');
-    const rawText = lines.slice(2).join(' ').replace(/<[^>]*>/g, '');
-
-    const { speaker, text: cueText } = extractSpeaker(rawText);
-    if (speaker) speakerSet.add(speaker);
-
-    cues.push({
-      index: cues.length,
-      startTime,
-      endTime,
-      speaker: speaker || null,
-      text: cueText
-    });
-  }
-
-  return {
-    type: 'transcript-srt',
-    cues,
-    speakers: Array.from(speakerSet),
-    text: cues.map(c => c.text).join('\n')
-  };
-}
-
-function extractSpeaker(text) {
-  const match = text.match(/^([^:]{1,50}):\s*(.+)$/s);
-  if (match) {
-    return { speaker: match[1].trim(), text: match[2].trim() };
-  }
-  return { speaker: null, text: text.trim() };
-}
-
-// ── js/parsers/zoom-json.js ──
-
-/**
- * Parse Zoom JSON transcript format.
- * Returns { type, cues[], speakers[], meetingTopic }
- */
-async function parseZoomJSON(file) {
-  const text = typeof file === 'string' ? file : await file.text();
-  const data = JSON.parse(text);
-  const speakerSet = new Set();
-  const cues = [];
-
-  const timeline = data.timeline || data.segments || data.results || [];
-
-  for (let i = 0; i < timeline.length; i++) {
-    const entry = timeline[i];
-    const speaker = entry.speaker_name || entry.speaker || entry.username || null;
-    if (speaker) speakerSet.add(speaker);
-
-    const startMs = entry.start_time || entry.start || entry.startTime || 0;
-    const endMs = entry.end_time || entry.end || entry.endTime || 0;
-
-    cues.push({
-      index: i,
-      startTime: msToTimestamp(startMs),
-      endTime: msToTimestamp(endMs),
-      speaker,
-      text: (entry.text || entry.content || '').trim()
-    });
-  }
-
-  return {
-    type: 'transcript-zoom-json',
-    cues,
-    speakers: Array.from(speakerSet),
-    meetingTopic: data.meeting_topic || data.topic || '',
-    text: cues.map(c => c.text).join('\n')
-  };
-}
-
-function msToTimestamp(ms) {
-  const totalSec = Math.floor(ms / 1000);
-  const hours = String(Math.floor(totalSec / 3600)).padStart(2, '0');
-  const minutes = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
-  const seconds = String(totalSec % 60).padStart(2, '0');
-  const millis = String(ms % 1000).padStart(3, '0');
-  return `${hours}:${minutes}:${seconds}.${millis}`;
-}
-
-// ── js/parsers/docx.js ──
-
-/**
- * Parse DOCX files using Mammoth.js.
- * Returns { type, html, text, messages }
- */
-async function parseDOCX(file) {
-  const arrayBuffer = await file.arrayBuffer();
-  const result = await mammoth.convertToHtml({ arrayBuffer });
-  const textResult = await mammoth.extractRawText({ arrayBuffer });
-
-  // Detect Teams transcript format (lines with timestamps like "0:0:5.0 --> 0:0:8.5")
-  const text = textResult.value;
-  if (isTeamsTranscript(text)) {
-    return parseTeamsTranscript(text);
-  }
-
-  return {
-    type: 'docx',
-    html: result.value,
-    text,
-    messages: result.messages,
-    pages: [{ pageNum: 1, text }]
-  };
-}
-
-/**
- * Detect if raw text from DOCX is a Teams transcript.
- * Teams transcripts have timestamp lines like "0:0:5.0 --> 0:0:8.5"
- * followed by a speaker name line and text.
- */
-function isTeamsTranscript(text) {
-  const lines = text.split('\n').slice(0, 30);
-  const tsPattern = /^\d+:\d+:\d+\.\d+\s*-->\s*\d+:\d+:\d+\.\d+/;
-  // If content contains a WEBVTT header, it's pasted VTT content, not a Teams transcript
-  if (lines.some(l => l.trim() === 'WEBVTT')) return false;
-  // Require at least 2 timestamp lines to confirm it's actually a transcript
-  const matches = lines.filter(l => tsPattern.test(l.trim()));
-  return matches.length >= 2;
-}
-
-/**
- * Parse Teams DOCX transcript into cue-based format.
- */
-function parseTeamsTranscript(text) {
-  const lines = text.split('\n');
-  const cues = [];
-  const speakerSet = new Set();
-  const tsPattern = /^(\d+:\d+:\d+\.\d+)\s*-->\s*(\d+:\d+:\d+\.\d+)/;
-
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    if (!line) { i++; continue; }
-
-    const tsMatch = line.match(tsPattern);
-    if (!tsMatch) { i++; continue; }
-
-    const startTime = normalizeTeamsTimestamp(tsMatch[1]);
-    const endTime = normalizeTeamsTimestamp(tsMatch[2]);
-    i++;
-
-    // Next non-empty line is speaker
-    while (i < lines.length && !lines[i].trim()) i++;
-    const speaker = (i < lines.length) ? lines[i].trim() : '';
-    if (speaker) speakerSet.add(speaker);
-    i++;
-
-    // Collect text lines until next timestamp or blank
-    const textLines = [];
-    while (i < lines.length) {
-      const nextLine = lines[i].trim();
-      if (!nextLine || tsPattern.test(nextLine)) break;
-      textLines.push(nextLine);
-      i++;
-    }
-
-    cues.push({
-      index: cues.length,
-      startTime,
-      endTime,
-      speaker: speaker || null,
-      text: textLines.join(' ')
-    });
-  }
-
-  return {
-    type: 'transcript-teams-docx',
-    cues,
-    speakers: Array.from(speakerSet),
-    text: cues.map(c => c.text).join('\n')
-  };
-}
-
-function normalizeTeamsTimestamp(ts) {
-  // Convert "0:0:5.0" to "00:00:05.000"
-  const parts = ts.split(':');
-  while (parts.length < 3) parts.unshift('0');
-  const [h, m, sAndMs] = parts;
-  const [sec, ms] = sAndMs.split('.');
-  return `${h.padStart(2, '0')}:${m.padStart(2, '0')}:${sec.padStart(2, '0')}.${(ms || '0').padEnd(3, '0')}`;
-}
-
-// ── js/parsers/pdf.js ──
-
-/**
- * Parse PDF files using PDF.js.
- * Returns { type, pages[], text, pageCount }
- */
-async function parsePDF(file) {
-  const arrayBuffer = await file.arrayBuffer();
-
-  // PDF.js must be loaded globally
-  const pdfjsLib = window.pdfjsLib;
-  if (!pdfjsLib) throw new Error('PDF.js library not loaded');
-
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const pages = [];
-  const allText = [];
-
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const textContent = await page.getTextContent();
-    const viewport = page.getViewport({ scale: 1.0 });
-
-    const items = textContent.items.map(item => ({
-      str: item.str,
-      x: item.transform[4],
-      y: viewport.height - item.transform[5],
-      width: item.width,
-      height: item.height,
-      fontName: item.fontName
-    }));
-
-    const pageText = textContent.items.map(item => item.str).join(' ');
-    allText.push(pageText);
-
-    pages.push({
-      pageNum: i,
-      text: pageText,
-      items,
-      width: viewport.width,
-      height: viewport.height
-    });
-  }
-
-  return {
-    type: 'pdf',
-    pages,
-    text: allText.join('\n\n'),
-    pageCount: pdf.numPages
-  };
-}
-
-// ── js/utils/irr.js ──
-
-/**
- * Inter-Rater Reliability calculations.
- *
- * Approach: divide document text into fixed-size character units.
- * For each unit, record which codes each coder applied.
- * Calculate agreement from the resulting contingency matrix.
- */
-
-/**
- * Cohen's Kappa for two coders.
- * @param {Object[]} coder1Segments - segments from coder 1: [{codeId, start:{offset}, end:{offset}}]
- * @param {Object[]} coder2Segments - segments from coder 2
- * @param {string[]} codeIds - the code IDs to evaluate
- * @param {number} docLength - total document character length
- * @param {number} unitSize - size of each unit in characters (default 50)
- * @returns {number} kappa value (-1 to 1)
- */
-function cohensKappa(coder1Segments, coder2Segments, codeIds, docLength, unitSize = 50) {
-  const numUnits = Math.ceil(docLength / unitSize);
-  if (numUnits === 0) return 1;
-
-  // For each code, build binary vectors for each coder
-  let totalPo = 0;
-  let totalPe = 0;
-  let numCategories = 0;
-
-  for (const codeId of codeIds) {
-    const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
-    const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
-
-    let a = 0, b = 0, c = 0, d = 0; // a=both yes, b=c1 yes c2 no, c=c1 no c2 yes, d=both no
-    for (let i = 0; i < numUnits; i++) {
-      if (c1[i] && c2[i]) a++;
-      else if (c1[i] && !c2[i]) b++;
-      else if (!c1[i] && c2[i]) c++;
-      else d++;
-    }
-
-    const po = (a + d) / numUnits;
-    const pe = ((a + b) / numUnits) * ((a + c) / numUnits) +
-               ((c + d) / numUnits) * ((b + d) / numUnits);
-
-    totalPo += po;
-    totalPe += pe;
-    numCategories++;
-  }
-
-  if (numCategories === 0) return 1;
-  const avgPo = totalPo / numCategories;
-  const avgPe = totalPe / numCategories;
-
-  if (avgPe === 1) return 1;
-  return (avgPo - avgPe) / (1 - avgPe);
-}
-
-/**
- * Simple percent agreement between two coders.
- */
-function percentAgreement(coder1Segments, coder2Segments, codeIds, docLength, unitSize = 50) {
-  const numUnits = Math.ceil(docLength / unitSize);
-  if (numUnits === 0) return 1;
-
-  let totalAgree = 0;
-  let totalUnits = 0;
-
-  for (const codeId of codeIds) {
-    const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
-    const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
-
-    for (let i = 0; i < numUnits; i++) {
-      if (c1[i] === c2[i]) totalAgree++;
-      totalUnits++;
-    }
-  }
-
-  return totalUnits > 0 ? totalAgree / totalUnits : 1;
-}
-
-/**
- * Generate disagreement report.
- */
-function disagreementReport(coder1Segments, coder2Segments, codeIds, codes, docLength, unitSize = 50) {
-  const numUnits = Math.ceil(docLength / unitSize);
-  const codeMap = {};
-  for (const c of codes) codeMap[c.id] = c;
-  const disagreements = [];
-
-  for (const codeId of codeIds) {
-    const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
-    const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
-
-    for (let i = 0; i < numUnits; i++) {
-      if (c1[i] !== c2[i]) {
-        const offset = i * unitSize;
-        disagreements.push({
-          codeId,
-          codeName: codeMap[codeId]?.name || codeId,
-          unitIndex: i,
-          offsetStart: offset,
-          offsetEnd: Math.min(offset + unitSize, docLength),
-          coder1Applied: c1[i],
-          coder2Applied: c2[i]
-        });
-      }
-    }
-  }
-
-  return disagreements;
-}
-
-function buildCodingVector(segments, codeId, numUnits, unitSize) {
-  const vector = new Uint8Array(numUnits);
-  for (const seg of segments) {
-    if (seg.codeId !== codeId) continue;
-    const start = seg.start?.offset || 0;
-    const end = seg.end?.offset || 0;
-    const startUnit = Math.floor(start / unitSize);
-    const endUnit = Math.min(Math.ceil(end / unitSize), numUnits);
-    for (let i = startUnit; i < endUnit; i++) {
-      vector[i] = 1;
-    }
-  }
-  return vector;
-}
-
-// ── js/utils/merge.js ──
-
-/**
- * Collaboration merge logic.
- * Merges data from multiple users working on the same project folder.
- */
-
-/**
- * Merge two codebooks (by code ID).
- * Returns { merged, conflicts }
- */
-function mergeCodebooks(local, remote) {
-  const conflicts = [];
-  const localMap = new Map(local.codes.map(c => [c.id, c]));
-  const remoteMap = new Map(remote.codes.map(c => [c.id, c]));
-  const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
-  const mergedCodes = [];
-
-  for (const id of allIds) {
-    const l = localMap.get(id);
-    const r = remoteMap.get(id);
-
-    if (l && !r) {
-      mergedCodes.push(l);
-    } else if (!l && r) {
-      mergedCodes.push(r);
-    } else if (l && r) {
-      // Both exist — check for conflicts
-      if (l.deleted && r.deleted) {
-        mergedCodes.push(l);
-      } else if (l.deleted && !r.deleted) {
-        // Conflict: one deleted, other modified
-        conflicts.push({
-          type: 'code-deleted',
-          itemId: id,
-          versions: [
-            { action: 'deleted', by: l.modifiedBy, at: l.modified },
-            { value: r.name, by: r.modifiedBy, at: r.modified }
-          ]
-        });
-        mergedCodes.push(r); // Preserve by default
-      } else if (!l.deleted && r.deleted) {
-        conflicts.push({
-          type: 'code-deleted',
-          itemId: id,
-          versions: [
-            { value: l.name, by: l.modifiedBy, at: l.modified },
-            { action: 'deleted', by: r.modifiedBy, at: r.modified }
-          ]
-        });
-        mergedCodes.push(l);
-      } else {
-        // Both exist and not deleted — check for rename conflict
-        if (l.name !== r.name && l.modifiedBy !== r.modifiedBy) {
-          conflicts.push({
-            type: 'code-rename',
-            itemId: id,
-            versions: [
-              { value: l.name, by: l.modifiedBy, at: l.modified },
-              { value: r.name, by: r.modifiedBy, at: r.modified }
-            ]
-          });
-        }
-        // Use the most recently modified version
-        const winner = new Date(l.modified) >= new Date(r.modified) ? l : r;
-        mergedCodes.push(winner);
-      }
-    }
-  }
-
-  return {
-    merged: { ...local, codes: mergedCodes, version: Math.max(local.version || 0, remote.version || 0) + 1 },
-    conflicts
-  };
-}
-
-/**
- * Merge coding data (additive — keep all segments from both).
- * Duplicate segment IDs are deduplicated by keeping the newer version.
- */
-function mergeCodings(local, remote) {
-  const conflicts = [];
-  const segMap = new Map();
-
-  for (const seg of (local.segments || [])) {
-    segMap.set(seg.id, seg);
-  }
-
-  for (const seg of (remote.segments || [])) {
-    if (segMap.has(seg.id)) {
-      const existing = segMap.get(seg.id);
-      // Same ID, check if different
-      if (existing.codeId !== seg.codeId && existing.createdBy !== seg.createdBy) {
-        conflicts.push({
-          type: 'segment-conflict',
-          itemId: seg.id,
-          versions: [
-            { codeId: existing.codeId, by: existing.createdBy, at: existing.created },
-            { codeId: seg.codeId, by: seg.createdBy, at: seg.created }
-          ]
-        });
-      }
-      // Keep newer
-      if (new Date(seg.created) > new Date(existing.created)) {
-        segMap.set(seg.id, seg);
       }
     } else {
-      segMap.set(seg.id, seg);
-    }
-  }
-
-  return {
-    merged: {
-      sourceId: local.sourceId,
-      version: Math.max(local.version || 0, remote.version || 0) + 1,
-      modified: new Date().toISOString(),
-      segments: Array.from(segMap.values())
-    },
-    conflicts
-  };
-}
-
-/**
- * Merge note manifests and items (additive).
- */
-function mergeNotes(localManifest, localItems, remoteManifest, remoteItems) {
-  const conflicts = [];
-  const allIds = new Set([
-    ...localManifest.map(m => m.id),
-    ...remoteManifest.map(m => m.id)
-  ]);
-
-  const mergedManifest = [];
-  const mergedItems = {};
-
-  for (const id of allIds) {
-    mergedManifest.push({ id });
-    const l = localItems[id];
-    const r = remoteItems[id];
-
-    if (l && !r) {
-      mergedItems[id] = l;
-    } else if (!l && r) {
-      mergedItems[id] = r;
-    } else if (l && r) {
-      // Both exist — check content conflict
-      if (l.content !== r.content && l.modifiedBy !== r.modifiedBy) {
-        conflicts.push({
-          type: 'note-content',
-          itemId: id,
-          title: l.title || r.title,
-          versions: [
-            { content: l.content, by: l.modifiedBy, at: l.modified },
-            { content: r.content, by: r.modifiedBy, at: r.modified }
-          ]
-        });
+      co = new u16(s);
+      for (i2 = 0; i2 < s; ++i2) {
+        if (cd[i2]) {
+          co[i2] = rev[le[cd[i2] - 1]++] >> 15 - cd[i2];
+        }
       }
-      // Keep newer
-      mergedItems[id] = new Date(l.modified) >= new Date(r.modified) ? l : r;
     }
-  }
-
-  return { mergedManifest, mergedItems, conflicts };
-}
-
-/**
- * Merge theme data from two users.
- * Returns { merged, conflicts }
- */
-function mergeThemes(local, remote) {
-  const conflicts = [];
-  const localMap = new Map((local.themes || []).map(t => [t.id, t]));
-  const remoteMap = new Map((remote.themes || []).map(t => [t.id, t]));
-  const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
-  const mergedThemes = [];
-
-  for (const id of allIds) {
-    const l = localMap.get(id);
-    const r = remoteMap.get(id);
-
-    if (l && !r) {
-      mergedThemes.push(l);
-    } else if (!l && r) {
-      mergedThemes.push(r);
-    } else if (l && r) {
-      if (l.deleted && r.deleted) {
-        mergedThemes.push(l);
-      } else if (l.name !== r.name && l.modifiedBy !== r.modifiedBy && !l.deleted && !r.deleted) {
-        conflicts.push({
-          type: 'theme-rename',
-          itemId: id,
-          versions: [
-            { value: l.name, by: l.modifiedBy, at: l.modified },
-            { value: r.name, by: r.modifiedBy, at: r.modified }
-          ]
-        });
-      }
-      // Keep newer, merge codeIds additively
-      const winner = new Date(l.modified) >= new Date(r.modified) ? { ...l } : { ...r };
-      winner.codeIds = [...new Set([...(l.codeIds || []), ...(r.codeIds || [])])];
-      mergedThemes.push(winner);
-    }
-  }
-
-  return {
-    merged: { version: Math.max(local.version || 0, remote.version || 0) + 1, themes: mergedThemes },
-    conflicts
-  };
-}
-
-// ── js/utils/export.js ──
-
-function notesToCSV(notes) {
-  const header = 'Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified';
-  const active = (notes || []).filter(n => !n.deleted);
-  const rows = active.map(n => [
-    n.id,
-    csvEscape(n.title || ''),
-    csvEscape(n.type || ''),
-    csvEscape((n.tags || []).join('; ')),
-    csvEscape(n.linkedTo?.type || ''),
-    csvEscape(n.linkedTo?.id || ''),
-    csvEscape(n.content || ''),
-    csvEscape(n.createdBy || ''),
-    n.created || '',
-    csvEscape(n.modifiedBy || ''),
-    n.modified || ''
-  ].join(','));
-  return [header, ...rows].join('\n');
-}
-
-function themesToCSV(themes, codes, codings) {
-  const codeMap = {};
-  for (const c of (codes || [])) codeMap[c.id] = c;
-
-  const segCounts = {};
-  for (const coding of Object.values(codings || {})) {
-    for (const seg of (coding.segments || [])) {
-      const cid = seg.codeId;
-      segCounts[cid] = (segCounts[cid] || 0) + 1;
-    }
-  }
-
-  const header = 'Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified';
-  const active = (themes || []).filter(t => !t.deleted);
-  const rows = active.map(t => {
-    const codeNames = (t.codeIds || []).map(id => codeMap[id]?.name || '').filter(Boolean);
-    const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
-    return [
-      t.id,
-      csvEscape(t.name || ''),
-      csvEscape(t.description || ''),
-      t.color || '',
-      (t.codeIds || []).length,
-      segCount,
-      csvEscape(codeNames.join('; ')),
-      csvEscape(t.createdBy || ''),
-      t.created || '',
-      csvEscape(t.modifiedBy || ''),
-      t.modified || ''
-    ].join(',');
+    return co;
   });
-  return [header, ...rows].join('\n');
-}
+  var flt = new u8(288);
+  for (i = 0; i < 144; ++i)
+    flt[i] = 8;
+  var i;
+  for (i = 144; i < 256; ++i)
+    flt[i] = 9;
+  var i;
+  for (i = 256; i < 280; ++i)
+    flt[i] = 7;
+  var i;
+  for (i = 280; i < 288; ++i)
+    flt[i] = 8;
+  var i;
+  var fdt = new u8(32);
+  for (i = 0; i < 32; ++i)
+    fdt[i] = 5;
+  var i;
+  var flm = /* @__PURE__ */ hMap(flt, 9, 0);
+  var flrm = /* @__PURE__ */ hMap(flt, 9, 1);
+  var fdm = /* @__PURE__ */ hMap(fdt, 5, 0);
+  var fdrm = /* @__PURE__ */ hMap(fdt, 5, 1);
+  var max = function(a) {
+    var m = a[0];
+    for (var i2 = 1; i2 < a.length; ++i2) {
+      if (a[i2] > m)
+        m = a[i2];
+    }
+    return m;
+  };
+  var bits = function(d, p, m) {
+    var o = p / 8 | 0;
+    return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
+  };
+  var bits16 = function(d, p) {
+    var o = p / 8 | 0;
+    return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
+  };
+  var shft = function(p) {
+    return (p + 7) / 8 | 0;
+  };
+  var slc = function(v, s, e) {
+    if (s == null || s < 0)
+      s = 0;
+    if (e == null || e > v.length)
+      e = v.length;
+    return new u8(v.subarray(s, e));
+  };
+  var ec = [
+    "unexpected EOF",
+    "invalid block type",
+    "invalid length/literal",
+    "invalid distance",
+    "stream finished",
+    "no stream handler",
+    ,
+    // determined by compression function
+    "no callback",
+    "invalid UTF-8 data",
+    "extra field too long",
+    "date not in range 1980-2099",
+    "filename too long",
+    "stream finishing",
+    "invalid zip data"
+    // determined by unknown compression method
+  ];
+  var err = function(ind, msg, nt) {
+    var e = new Error(msg || ec[ind]);
+    e.code = ind;
+    if (Error.captureStackTrace)
+      Error.captureStackTrace(e, err);
+    if (!nt)
+      throw e;
+    return e;
+  };
+  var inflt = function(dat, st, buf, dict) {
+    var sl = dat.length, dl = dict ? dict.length : 0;
+    if (!sl || st.f && !st.l)
+      return buf || new u8(0);
+    var noBuf = !buf;
+    var resize = noBuf || st.i != 2;
+    var noSt = st.i;
+    if (noBuf)
+      buf = new u8(sl * 3);
+    var cbuf = function(l2) {
+      var bl = buf.length;
+      if (l2 > bl) {
+        var nbuf = new u8(Math.max(bl * 2, l2));
+        nbuf.set(buf);
+        buf = nbuf;
+      }
+    };
+    var final = st.f || 0, pos2 = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+    var tbts = sl * 8;
+    do {
+      if (!lm) {
+        final = bits(dat, pos2, 1);
+        var type = bits(dat, pos2 + 1, 3);
+        pos2 += 3;
+        if (!type) {
+          var s = shft(pos2) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+          if (t > sl) {
+            if (noSt)
+              err(0);
+            break;
+          }
+          if (resize)
+            cbuf(bt + l);
+          buf.set(dat.subarray(s, t), bt);
+          st.b = bt += l, st.p = pos2 = t * 8, st.f = final;
+          continue;
+        } else if (type == 1)
+          lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
+        else if (type == 2) {
+          var hLit = bits(dat, pos2, 31) + 257, hcLen = bits(dat, pos2 + 10, 15) + 4;
+          var tl = hLit + bits(dat, pos2 + 5, 31) + 1;
+          pos2 += 14;
+          var ldt = new u8(tl);
+          var clt = new u8(19);
+          for (var i2 = 0; i2 < hcLen; ++i2) {
+            clt[clim[i2]] = bits(dat, pos2 + i2 * 3, 7);
+          }
+          pos2 += hcLen * 3;
+          var clb = max(clt), clbmsk = (1 << clb) - 1;
+          var clm = hMap(clt, clb, 1);
+          for (var i2 = 0; i2 < tl; ) {
+            var r = clm[bits(dat, pos2, clbmsk)];
+            pos2 += r & 15;
+            var s = r >> 4;
+            if (s < 16) {
+              ldt[i2++] = s;
+            } else {
+              var c = 0, n = 0;
+              if (s == 16)
+                n = 3 + bits(dat, pos2, 3), pos2 += 2, c = ldt[i2 - 1];
+              else if (s == 17)
+                n = 3 + bits(dat, pos2, 7), pos2 += 3;
+              else if (s == 18)
+                n = 11 + bits(dat, pos2, 127), pos2 += 7;
+              while (n--)
+                ldt[i2++] = c;
+            }
+          }
+          var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
+          lbt = max(lt);
+          dbt = max(dt);
+          lm = hMap(lt, lbt, 1);
+          dm = hMap(dt, dbt, 1);
+        } else
+          err(1);
+        if (pos2 > tbts) {
+          if (noSt)
+            err(0);
+          break;
+        }
+      }
+      if (resize)
+        cbuf(bt + 131072);
+      var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
+      var lpos = pos2;
+      for (; ; lpos = pos2) {
+        var c = lm[bits16(dat, pos2) & lms], sym = c >> 4;
+        pos2 += c & 15;
+        if (pos2 > tbts) {
+          if (noSt)
+            err(0);
+          break;
+        }
+        if (!c)
+          err(2);
+        if (sym < 256)
+          buf[bt++] = sym;
+        else if (sym == 256) {
+          lpos = pos2, lm = null;
+          break;
+        } else {
+          var add = sym - 254;
+          if (sym > 264) {
+            var i2 = sym - 257, b = fleb[i2];
+            add = bits(dat, pos2, (1 << b) - 1) + fl[i2];
+            pos2 += b;
+          }
+          var d = dm[bits16(dat, pos2) & dms], dsym = d >> 4;
+          if (!d)
+            err(3);
+          pos2 += d & 15;
+          var dt = fd[dsym];
+          if (dsym > 3) {
+            var b = fdeb[dsym];
+            dt += bits16(dat, pos2) & (1 << b) - 1, pos2 += b;
+          }
+          if (pos2 > tbts) {
+            if (noSt)
+              err(0);
+            break;
+          }
+          if (resize)
+            cbuf(bt + 131072);
+          var end = bt + add;
+          if (bt < dt) {
+            var shift = dl - dt, dend = Math.min(dt, end);
+            if (shift + bt < 0)
+              err(3);
+            for (; bt < dend; ++bt)
+              buf[bt] = dict[shift + bt];
+          }
+          for (; bt < end; ++bt)
+            buf[bt] = buf[bt - dt];
+        }
+      }
+      st.l = lm, st.p = lpos, st.b = bt, st.f = final;
+      if (lm)
+        final = 1, st.m = lbt, st.d = dm, st.n = dbt;
+    } while (!final);
+    return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
+  };
+  var wbits = function(d, p, v) {
+    v <<= p & 7;
+    var o = p / 8 | 0;
+    d[o] |= v;
+    d[o + 1] |= v >> 8;
+  };
+  var wbits16 = function(d, p, v) {
+    v <<= p & 7;
+    var o = p / 8 | 0;
+    d[o] |= v;
+    d[o + 1] |= v >> 8;
+    d[o + 2] |= v >> 16;
+  };
+  var hTree = function(d, mb) {
+    var t = [];
+    for (var i2 = 0; i2 < d.length; ++i2) {
+      if (d[i2])
+        t.push({ s: i2, f: d[i2] });
+    }
+    var s = t.length;
+    var t2 = t.slice();
+    if (!s)
+      return { t: et, l: 0 };
+    if (s == 1) {
+      var v = new u8(t[0].s + 1);
+      v[t[0].s] = 1;
+      return { t: v, l: 1 };
+    }
+    t.sort(function(a, b) {
+      return a.f - b.f;
+    });
+    t.push({ s: -1, f: 25001 });
+    var l = t[0], r = t[1], i0 = 0, i1 = 1, i22 = 2;
+    t[0] = { s: -1, f: l.f + r.f, l, r };
+    while (i1 != s - 1) {
+      l = t[t[i0].f < t[i22].f ? i0++ : i22++];
+      r = t[i0 != i1 && t[i0].f < t[i22].f ? i0++ : i22++];
+      t[i1++] = { s: -1, f: l.f + r.f, l, r };
+    }
+    var maxSym = t2[0].s;
+    for (var i2 = 1; i2 < s; ++i2) {
+      if (t2[i2].s > maxSym)
+        maxSym = t2[i2].s;
+    }
+    var tr = new u16(maxSym + 1);
+    var mbt = ln(t[i1 - 1], tr, 0);
+    if (mbt > mb) {
+      var i2 = 0, dt = 0;
+      var lft = mbt - mb, cst = 1 << lft;
+      t2.sort(function(a, b) {
+        return tr[b.s] - tr[a.s] || a.f - b.f;
+      });
+      for (; i2 < s; ++i2) {
+        var i2_1 = t2[i2].s;
+        if (tr[i2_1] > mb) {
+          dt += cst - (1 << mbt - tr[i2_1]);
+          tr[i2_1] = mb;
+        } else
+          break;
+      }
+      dt >>= lft;
+      while (dt > 0) {
+        var i2_2 = t2[i2].s;
+        if (tr[i2_2] < mb)
+          dt -= 1 << mb - tr[i2_2]++ - 1;
+        else
+          ++i2;
+      }
+      for (; i2 >= 0 && dt; --i2) {
+        var i2_3 = t2[i2].s;
+        if (tr[i2_3] == mb) {
+          --tr[i2_3];
+          ++dt;
+        }
+      }
+      mbt = mb;
+    }
+    return { t: new u8(tr), l: mbt };
+  };
+  var ln = function(n, l, d) {
+    return n.s == -1 ? Math.max(ln(n.l, l, d + 1), ln(n.r, l, d + 1)) : l[n.s] = d;
+  };
+  var lc = function(c) {
+    var s = c.length;
+    while (s && !c[--s])
+      ;
+    var cl = new u16(++s);
+    var cli = 0, cln = c[0], cls = 1;
+    var w = function(v) {
+      cl[cli++] = v;
+    };
+    for (var i2 = 1; i2 <= s; ++i2) {
+      if (c[i2] == cln && i2 != s)
+        ++cls;
+      else {
+        if (!cln && cls > 2) {
+          for (; cls > 138; cls -= 138)
+            w(32754);
+          if (cls > 2) {
+            w(cls > 10 ? cls - 11 << 5 | 28690 : cls - 3 << 5 | 12305);
+            cls = 0;
+          }
+        } else if (cls > 3) {
+          w(cln), --cls;
+          for (; cls > 6; cls -= 6)
+            w(8304);
+          if (cls > 2)
+            w(cls - 3 << 5 | 8208), cls = 0;
+        }
+        while (cls--)
+          w(cln);
+        cls = 1;
+        cln = c[i2];
+      }
+    }
+    return { c: cl.subarray(0, cli), n: s };
+  };
+  var clen = function(cf, cl) {
+    var l = 0;
+    for (var i2 = 0; i2 < cl.length; ++i2)
+      l += cf[i2] * cl[i2];
+    return l;
+  };
+  var wfblk = function(out, pos2, dat) {
+    var s = dat.length;
+    var o = shft(pos2 + 2);
+    out[o] = s & 255;
+    out[o + 1] = s >> 8;
+    out[o + 2] = out[o] ^ 255;
+    out[o + 3] = out[o + 1] ^ 255;
+    for (var i2 = 0; i2 < s; ++i2)
+      out[o + i2 + 4] = dat[i2];
+    return (o + 4 + s) * 8;
+  };
+  var wblk = function(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
+    wbits(out, p++, final);
+    ++lf[256];
+    var _a2 = hTree(lf, 15), dlt = _a2.t, mlb = _a2.l;
+    var _b2 = hTree(df, 15), ddt = _b2.t, mdb = _b2.l;
+    var _c = lc(dlt), lclt = _c.c, nlc = _c.n;
+    var _d = lc(ddt), lcdt = _d.c, ndc = _d.n;
+    var lcfreq = new u16(19);
+    for (var i2 = 0; i2 < lclt.length; ++i2)
+      ++lcfreq[lclt[i2] & 31];
+    for (var i2 = 0; i2 < lcdt.length; ++i2)
+      ++lcfreq[lcdt[i2] & 31];
+    var _e = hTree(lcfreq, 7), lct = _e.t, mlcb = _e.l;
+    var nlcc = 19;
+    for (; nlcc > 4 && !lct[clim[nlcc - 1]]; --nlcc)
+      ;
+    var flen = bl + 5 << 3;
+    var ftlen = clen(lf, flt) + clen(df, fdt) + eb;
+    var dtlen = clen(lf, dlt) + clen(df, ddt) + eb + 14 + 3 * nlcc + clen(lcfreq, lct) + 2 * lcfreq[16] + 3 * lcfreq[17] + 7 * lcfreq[18];
+    if (bs >= 0 && flen <= ftlen && flen <= dtlen)
+      return wfblk(out, p, dat.subarray(bs, bs + bl));
+    var lm, ll, dm, dl;
+    wbits(out, p, 1 + (dtlen < ftlen)), p += 2;
+    if (dtlen < ftlen) {
+      lm = hMap(dlt, mlb, 0), ll = dlt, dm = hMap(ddt, mdb, 0), dl = ddt;
+      var llm = hMap(lct, mlcb, 0);
+      wbits(out, p, nlc - 257);
+      wbits(out, p + 5, ndc - 1);
+      wbits(out, p + 10, nlcc - 4);
+      p += 14;
+      for (var i2 = 0; i2 < nlcc; ++i2)
+        wbits(out, p + 3 * i2, lct[clim[i2]]);
+      p += 3 * nlcc;
+      var lcts = [lclt, lcdt];
+      for (var it = 0; it < 2; ++it) {
+        var clct = lcts[it];
+        for (var i2 = 0; i2 < clct.length; ++i2) {
+          var len = clct[i2] & 31;
+          wbits(out, p, llm[len]), p += lct[len];
+          if (len > 15)
+            wbits(out, p, clct[i2] >> 5 & 127), p += clct[i2] >> 12;
+        }
+      }
+    } else {
+      lm = flm, ll = flt, dm = fdm, dl = fdt;
+    }
+    for (var i2 = 0; i2 < li; ++i2) {
+      var sym = syms[i2];
+      if (sym > 255) {
+        var len = sym >> 18 & 31;
+        wbits16(out, p, lm[len + 257]), p += ll[len + 257];
+        if (len > 7)
+          wbits(out, p, sym >> 23 & 31), p += fleb[len];
+        var dst = sym & 31;
+        wbits16(out, p, dm[dst]), p += dl[dst];
+        if (dst > 3)
+          wbits16(out, p, sym >> 5 & 8191), p += fdeb[dst];
+      } else {
+        wbits16(out, p, lm[sym]), p += ll[sym];
+      }
+    }
+    wbits16(out, p, lm[256]);
+    return p + ll[256];
+  };
+  var deo = /* @__PURE__ */ new i32([65540, 131080, 131088, 131104, 262176, 1048704, 1048832, 2114560, 2117632]);
+  var et = /* @__PURE__ */ new u8(0);
+  var dflt = function(dat, lvl, plvl, pre, post, st) {
+    var s = st.z || dat.length;
+    var o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7e3)) + post);
+    var w = o.subarray(pre, o.length - post);
+    var lst = st.l;
+    var pos2 = (st.r || 0) & 7;
+    if (lvl) {
+      if (pos2)
+        w[0] = st.r >> 3;
+      var opt = deo[lvl - 1];
+      var n = opt >> 13, c = opt & 8191;
+      var msk_1 = (1 << plvl) - 1;
+      var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
+      var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
+      var hsh = function(i3) {
+        return (dat[i3] ^ dat[i3 + 1] << bs1_1 ^ dat[i3 + 2] << bs2_1) & msk_1;
+      };
+      var syms = new i32(25e3);
+      var lf = new u16(288), df = new u16(32);
+      var lc_1 = 0, eb = 0, i2 = st.i || 0, li = 0, wi = st.w || 0, bs = 0;
+      for (; i2 + 2 < s; ++i2) {
+        var hv = hsh(i2);
+        var imod = i2 & 32767, pimod = head[hv];
+        prev[imod] = pimod;
+        head[hv] = imod;
+        if (wi <= i2) {
+          var rem = s - i2;
+          if ((lc_1 > 7e3 || li > 24576) && (rem > 423 || !lst)) {
+            pos2 = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i2 - bs, pos2);
+            li = lc_1 = eb = 0, bs = i2;
+            for (var j = 0; j < 286; ++j)
+              lf[j] = 0;
+            for (var j = 0; j < 30; ++j)
+              df[j] = 0;
+          }
+          var l = 2, d = 0, ch_1 = c, dif = imod - pimod & 32767;
+          if (rem > 2 && hv == hsh(i2 - dif)) {
+            var maxn = Math.min(n, rem) - 1;
+            var maxd = Math.min(32767, i2);
+            var ml = Math.min(258, rem);
+            while (dif <= maxd && --ch_1 && imod != pimod) {
+              if (dat[i2 + l] == dat[i2 + l - dif]) {
+                var nl = 0;
+                for (; nl < ml && dat[i2 + nl] == dat[i2 + nl - dif]; ++nl)
+                  ;
+                if (nl > l) {
+                  l = nl, d = dif;
+                  if (nl > maxn)
+                    break;
+                  var mmd = Math.min(dif, nl - 2);
+                  var md = 0;
+                  for (var j = 0; j < mmd; ++j) {
+                    var ti = i2 - dif + j & 32767;
+                    var pti = prev[ti];
+                    var cd = ti - pti & 32767;
+                    if (cd > md)
+                      md = cd, pimod = ti;
+                  }
+                }
+              }
+              imod = pimod, pimod = prev[imod];
+              dif += imod - pimod & 32767;
+            }
+          }
+          if (d) {
+            syms[li++] = 268435456 | revfl[l] << 18 | revfd[d];
+            var lin = revfl[l] & 31, din = revfd[d] & 31;
+            eb += fleb[lin] + fdeb[din];
+            ++lf[257 + lin];
+            ++df[din];
+            wi = i2 + l;
+            ++lc_1;
+          } else {
+            syms[li++] = dat[i2];
+            ++lf[dat[i2]];
+          }
+        }
+      }
+      for (i2 = Math.max(i2, wi); i2 < s; ++i2) {
+        syms[li++] = dat[i2];
+        ++lf[dat[i2]];
+      }
+      pos2 = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i2 - bs, pos2);
+      if (!lst) {
+        st.r = pos2 & 7 | w[pos2 / 8 | 0] << 3;
+        pos2 -= 7;
+        st.h = head, st.p = prev, st.i = i2, st.w = wi;
+      }
+    } else {
+      for (var i2 = st.w || 0; i2 < s + lst; i2 += 65535) {
+        var e = i2 + 65535;
+        if (e >= s) {
+          w[pos2 / 8 | 0] = lst;
+          e = s;
+        }
+        pos2 = wfblk(w, pos2 + 1, dat.subarray(i2, e));
+      }
+      st.i = s;
+    }
+    return slc(o, 0, pre + shft(pos2) + post);
+  };
+  var crct = /* @__PURE__ */ (function() {
+    var t = new Int32Array(256);
+    for (var i2 = 0; i2 < 256; ++i2) {
+      var c = i2, k = 9;
+      while (--k)
+        c = (c & 1 && -306674912) ^ c >>> 1;
+      t[i2] = c;
+    }
+    return t;
+  })();
+  var crc = function() {
+    var c = -1;
+    return {
+      p: function(d) {
+        var cr = c;
+        for (var i2 = 0; i2 < d.length; ++i2)
+          cr = crct[cr & 255 ^ d[i2]] ^ cr >>> 8;
+        c = cr;
+      },
+      d: function() {
+        return ~c;
+      }
+    };
+  };
+  var dopt = function(dat, opt, pre, post, st) {
+    if (!st) {
+      st = { l: 1 };
+      if (opt.dictionary) {
+        var dict = opt.dictionary.subarray(-32768);
+        var newDat = new u8(dict.length + dat.length);
+        newDat.set(dict);
+        newDat.set(dat, dict.length);
+        dat = newDat;
+        st.w = dict.length;
+      }
+    }
+    return dflt(dat, opt.level == null ? 6 : opt.level, opt.mem == null ? st.l ? Math.ceil(Math.max(8, Math.min(13, Math.log(dat.length))) * 1.5) : 20 : 12 + opt.mem, pre, post, st);
+  };
+  var mrg = function(a, b) {
+    var o = {};
+    for (var k in a)
+      o[k] = a[k];
+    for (var k in b)
+      o[k] = b[k];
+    return o;
+  };
+  var b2 = function(d, b) {
+    return d[b] | d[b + 1] << 8;
+  };
+  var b4 = function(d, b) {
+    return (d[b] | d[b + 1] << 8 | d[b + 2] << 16 | d[b + 3] << 24) >>> 0;
+  };
+  var b8 = function(d, b) {
+    return b4(d, b) + b4(d, b + 4) * 4294967296;
+  };
+  var wbytes = function(d, b, v) {
+    for (; v; ++b)
+      d[b] = v, v >>>= 8;
+  };
+  function deflateSync(data, opts) {
+    return dopt(data, opts || {}, 0, 0);
+  }
+  function inflateSync(data, opts) {
+    return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
+  }
+  var fltn = function(d, p, t, o) {
+    for (var k in d) {
+      var val2 = d[k], n = p + k, op = o;
+      if (Array.isArray(val2))
+        op = mrg(o, val2[1]), val2 = val2[0];
+      if (ArrayBuffer.isView(val2))
+        t[n] = [val2, op];
+      else {
+        t[n += "/"] = [new u8(0), op];
+        fltn(val2, n, t, o);
+      }
+    }
+  };
+  var te = typeof TextEncoder != "undefined" && /* @__PURE__ */ new TextEncoder();
+  var td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder();
+  var tds = 0;
+  try {
+    td.decode(et, { stream: true });
+    tds = 1;
+  } catch (e) {
+  }
+  var dutf8 = function(d) {
+    for (var r = "", i2 = 0; ; ) {
+      var c = d[i2++];
+      var eb = (c > 127) + (c > 223) + (c > 239);
+      if (i2 + eb > d.length)
+        return { s: r, r: slc(d, i2 - 1) };
+      if (!eb)
+        r += String.fromCharCode(c);
+      else if (eb == 3) {
+        c = ((c & 15) << 18 | (d[i2++] & 63) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63) - 65536, r += String.fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+      } else if (eb & 1)
+        r += String.fromCharCode((c & 31) << 6 | d[i2++] & 63);
+      else
+        r += String.fromCharCode((c & 15) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63);
+    }
+  };
+  function strToU8(str3, latin1) {
+    if (latin1) {
+      var ar_1 = new u8(str3.length);
+      for (var i2 = 0; i2 < str3.length; ++i2)
+        ar_1[i2] = str3.charCodeAt(i2);
+      return ar_1;
+    }
+    if (te)
+      return te.encode(str3);
+    var l = str3.length;
+    var ar = new u8(str3.length + (str3.length >> 1));
+    var ai = 0;
+    var w = function(v) {
+      ar[ai++] = v;
+    };
+    for (var i2 = 0; i2 < l; ++i2) {
+      if (ai + 5 > ar.length) {
+        var n = new u8(ai + 8 + (l - i2 << 1));
+        n.set(ar);
+        ar = n;
+      }
+      var c = str3.charCodeAt(i2);
+      if (c < 128 || latin1)
+        w(c);
+      else if (c < 2048)
+        w(192 | c >> 6), w(128 | c & 63);
+      else if (c > 55295 && c < 57344)
+        c = 65536 + (c & 1023 << 10) | str3.charCodeAt(++i2) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
+      else
+        w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
+    }
+    return slc(ar, 0, ai);
+  }
+  function strFromU8(dat, latin1) {
+    if (latin1) {
+      var r = "";
+      for (var i2 = 0; i2 < dat.length; i2 += 16384)
+        r += String.fromCharCode.apply(null, dat.subarray(i2, i2 + 16384));
+      return r;
+    } else if (td) {
+      return td.decode(dat);
+    } else {
+      var _a2 = dutf8(dat), s = _a2.s, r = _a2.r;
+      if (r.length)
+        err(8);
+      return s;
+    }
+  }
+  var slzh = function(d, b) {
+    return b + 30 + b2(d, b + 26) + b2(d, b + 28);
+  };
+  var zh = function(d, b, z) {
+    var fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = strFromU8(d.subarray(b + 46, b + 46 + fnl), !(b2(d, b + 8) & 2048)), es = b + 46 + fnl;
+    var _a2 = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42)), sc = _a2[0], su = _a2[1], off = _a2[2];
+    return [b2(d, b + 10), sc, su, fn, es + efl + b2(d, b + 32), off];
+  };
+  var z64hs = function(d, b, l, z, sc, su, off) {
+    var nsc = sc == 4294967295, nsu = su == 4294967295, noff = off == 4294967295, e = b + l;
+    var nf = nsc + nsu + noff;
+    if (z && nf) {
+      for (; b + 4 < e; b += 4 + b2(d, b + 2)) {
+        if (b2(d, b) == 1) {
+          return [
+            nsc ? b8(d, b + 4 + 8 * nsu) : sc,
+            nsu ? b8(d, b + 4) : su,
+            noff ? b8(d, b + 4 + 8 * (nsu + nsc)) : off,
+            1
+          ];
+        }
+      }
+      if (z < 2)
+        err(13);
+    }
+    return [sc, su, off, 0];
+  };
+  var exfl = function(ex) {
+    var le = 0;
+    if (ex) {
+      for (var k in ex) {
+        var l = ex[k].length;
+        if (l > 65535)
+          err(9);
+        le += l + 4;
+      }
+    }
+    return le;
+  };
+  var wzh = function(d, b, f, fn, u, c, ce, co) {
+    var fl2 = fn.length, ex = f.extra, col = co && co.length;
+    var exl = exfl(ex);
+    wbytes(d, b, ce != null ? 33639248 : 67324752), b += 4;
+    if (ce != null)
+      d[b++] = 20, d[b++] = f.os;
+    d[b] = 20, b += 2;
+    d[b++] = f.flag << 1 | (c < 0 && 8), d[b++] = u && 8;
+    d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
+    var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
+    if (y < 0 || y > 119)
+      err(10);
+    wbytes(d, b, y << 25 | dt.getMonth() + 1 << 21 | dt.getDate() << 16 | dt.getHours() << 11 | dt.getMinutes() << 5 | dt.getSeconds() >> 1), b += 4;
+    if (c != -1) {
+      wbytes(d, b, f.crc);
+      wbytes(d, b + 4, c < 0 ? -c - 2 : c);
+      wbytes(d, b + 8, f.size);
+    }
+    wbytes(d, b + 12, fl2);
+    wbytes(d, b + 14, exl), b += 16;
+    if (ce != null) {
+      wbytes(d, b, col);
+      wbytes(d, b + 6, f.attrs);
+      wbytes(d, b + 10, ce), b += 14;
+    }
+    d.set(fn, b);
+    b += fl2;
+    if (exl) {
+      for (var k in ex) {
+        var exf = ex[k], l = exf.length;
+        wbytes(d, b, +k);
+        wbytes(d, b + 2, l);
+        d.set(exf, b + 4), b += 4 + l;
+      }
+    }
+    if (col)
+      d.set(co, b), b += col;
+    return b;
+  };
+  var wzf = function(o, b, c, d, e) {
+    wbytes(o, b, 101010256);
+    wbytes(o, b + 8, c);
+    wbytes(o, b + 10, c);
+    wbytes(o, b + 12, d);
+    wbytes(o, b + 16, e);
+  };
+  function zipSync(data, opts) {
+    if (!opts)
+      opts = {};
+    var r = {};
+    var files = [];
+    fltn(data, "", r, opts);
+    var o = 0;
+    var tot = 0;
+    for (var fn in r) {
+      var _a2 = r[fn], file = _a2[0], p = _a2[1];
+      var compression = p.level == 0 ? 0 : 8;
+      var f = strToU8(fn), s = f.length;
+      var com = p.comment, m = com && strToU8(com), ms = m && m.length;
+      var exl = exfl(p.extra);
+      if (s > 65535)
+        err(11);
+      var d = compression ? deflateSync(file, p) : file, l = d.length;
+      var c = crc();
+      c.p(file);
+      files.push(mrg(p, {
+        size: file.length,
+        crc: c.d(),
+        c: d,
+        f,
+        m,
+        u: s != fn.length || m && com.length != ms,
+        o,
+        compression
+      }));
+      o += 30 + s + exl + l;
+      tot += 76 + 2 * (s + exl) + (ms || 0) + l;
+    }
+    var out = new u8(tot + 22), oe = o, cdl = tot - o;
+    for (var i2 = 0; i2 < files.length; ++i2) {
+      var f = files[i2];
+      wzh(out, f.o, f, f.f, f.u, f.c.length);
+      var badd = 30 + f.f.length + exfl(f.extra);
+      out.set(f.c, f.o + badd);
+      wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m), o += 16 + badd + (f.m ? f.m.length : 0);
+    }
+    wzf(out, o, files.length, cdl, oe);
+    return out;
+  }
+  function unzipSync(data, opts) {
+    var files = {};
+    var e = data.length - 22;
+    for (; b4(data, e) != 101010256; --e) {
+      if (!e || data.length - e > 65558)
+        err(13);
+    }
+    ;
+    var c = b2(data, e + 8);
+    if (!c)
+      return {};
+    var o = b4(data, e + 16);
+    var z = b4(data, e - 20) == 117853008;
+    if (z) {
+      var ze = b4(data, e - 12);
+      z = b4(data, ze) == 101075792;
+      if (z) {
+        c = b4(data, ze + 32);
+        o = b4(data, ze + 48);
+      }
+    }
+    var fltr = opts && opts.filter;
+    for (var i2 = 0; i2 < c; ++i2) {
+      var _a2 = zh(data, o, z), c_2 = _a2[0], sc = _a2[1], su = _a2[2], fn = _a2[3], no = _a2[4], off = _a2[5], b = slzh(data, off);
+      o = no;
+      if (!fltr || fltr({
+        name: fn,
+        size: sc,
+        originalSize: su,
+        compression: c_2
+      })) {
+        if (!c_2)
+          files[fn] = slc(data, b, b + sc);
+        else if (c_2 == 8)
+          files[fn] = inflateSync(data.subarray(b, b + sc), { out: new u8(su) });
+        else
+          err(14, "unknown compression type " + c_2);
+      }
+    }
+    return files;
+  }
 
-function allCodedSegmentsToCSV(codings, sources, codes) {
-  const sourceMap = {};
-  for (const s of (sources || [])) sourceMap[s.id] = s;
-  const codeMap = {};
-  for (const c of (codes || [])) codeMap[c.id] = c;
+  // app/js/refi/qdpx.js
+  var STORE_EXT = /\.(pdf|docx|xlsx|pptx|odt|jpe?g|png|gif|webp|mp3|m4a|aac|ogg|wav|mp4|mov|m4v|webm|zip)$/i;
+  var MEDIA_EXT = /\.(mp3|m4a|aac|ogg|oga|wav|flac|wma|mp4|mov|m4v|webm|avi|mkv|wmv|mpg|mpeg)$/i;
+  var DEFAULT_LIMITS = {
+    // Generous for documents (media is skipped by default) but safe for a browser tab's memory.
+    maxTotalBytes: 512 * 1024 * 1024,
+    // all extracted entries together
+    maxEntryBytes: 256 * 1024 * 1024,
+    // any single entry
+    // Real documents compress roughly 1–10:1. A large entry that claims a far higher
+    // ratio is the signature of a zip bomb.
+    maxRatio: 200,
+    ratioCheckAbove: 16 * 1024 * 1024
+  };
+  var encoder = new TextEncoder();
+  function toBytes(data, path) {
+    if (typeof data === "string") return encoder.encode(data);
+    if (data instanceof Uint8Array) return data;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    throw new TypeError(`Package file ${path} must be text or bytes, got ${Object.prototype.toString.call(data)}`);
+  }
+  function packQdpx({ qde, files = [] }) {
+    const entries = /* @__PURE__ */ Object.create(null);
+    entries["project.qde"] = [encoder.encode(qde), { level: 6 }];
+    for (const f of files) {
+      const path = f.path.replace(/^\/+/, "");
+      if (path.split("/").includes("__proto__")) throw new Error(`Invalid file name in package: ${path}`);
+      if (entries[path]) throw new Error(`Duplicate file in package: ${path}`);
+      entries[path] = [toBytes(f.data, path), { level: STORE_EXT.test(path) ? 0 : 6 }];
+    }
+    return zipSync(entries, { mtime: /* @__PURE__ */ new Date() });
+  }
+  function repairName(name) {
+    let n = name.replace(/\\/g, "/");
+    if (/[\u0080-\u00FF]/.test(n) && !/[^\u0000-\u00FF]/.test(n)) {
+      try {
+        const bytes = Uint8Array.from(n, (ch) => ch.charCodeAt(0));
+        n = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+      }
+    }
+    return n;
+  }
+  var crcTable = null;
+  function crc32(bytes) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+        crcTable[n] = c >>> 0;
+      }
+    }
+    let crc2 = 4294967295;
+    for (let i2 = 0; i2 < bytes.length; i2++) crc2 = crcTable[(crc2 ^ bytes[i2]) & 255] ^ crc2 >>> 8;
+    return (crc2 ^ 4294967295) >>> 0;
+  }
+  function findEndOfCentralDirectory(data) {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let fallback = -1;
+    for (let i2 = data.length - 22; i2 >= Math.max(0, data.length - 22 - 65535); i2--) {
+      if (dv.getUint32(i2, true) !== 101010256) continue;
+      const commentLen = dv.getUint16(i2 + 20, true);
+      const count = dv.getUint16(i2 + 10, true), cdSize = dv.getUint32(i2 + 12, true), cdOffset = dv.getUint32(i2 + 16, true);
+      const cdStart = i2 - cdSize;
+      const hasDirectory = count > 0 && cdStart >= 0 && cdStart + 4 <= data.length && dv.getUint32(cdStart, true) === 33639248;
+      const zip64 = cdOffset === 4294967295 || cdSize === 4294967295 || count === 65535;
+      if (i2 + 22 + commentLen === data.length && (hasDirectory || zip64)) return i2;
+      if (fallback < 0 && (i2 + 22 + commentLen === data.length || hasDirectory)) fallback = i2;
+    }
+    return fallback;
+  }
+  function normalizeArchive(data) {
+    const eocd = findEndOfCentralDirectory(data);
+    if (eocd < 0) return data;
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const cdSize = dv.getUint32(eocd + 12, true), cdOffset = dv.getUint32(eocd + 16, true);
+    const commentLen = dv.getUint16(eocd + 20, true);
+    const isZip64 = cdOffset === 4294967295 || cdSize === 4294967295;
+    const prefix = isZip64 ? 0 : eocd - cdSize - cdOffset;
+    if (commentLen === 0 && prefix <= 0) return data;
+    const start = prefix > 0 && dv.getUint32(prefix, true) === 67324752 ? prefix : 0;
+    const copy = data.slice(start, eocd + 22);
+    new DataView(copy.buffer).setUint16(copy.length - 2, 0, true);
+    return copy;
+  }
+  function readCentralDirectory(data) {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const u162 = (o) => dv.getUint16(o, true), u32 = (o) => dv.getUint32(o, true);
+    const eocd = findEndOfCentralDirectory(data);
+    if (eocd < 0) return null;
+    let count = u162(eocd + 10), offset = u32(eocd + 16);
+    if ((offset === 4294967295 || count === 65535) && eocd >= 20 && u32(eocd - 20) === 117853008) {
+      const z64 = Number(dv.getBigUint64(eocd - 12, true));
+      if (z64 + 56 <= data.length && u32(z64) === 101075792) {
+        count = Number(dv.getBigUint64(z64 + 32, true));
+        offset = Number(dv.getBigUint64(z64 + 48, true));
+      }
+    }
+    const entries = /* @__PURE__ */ new Map();
+    let p = offset;
+    for (let n = 0; n < count && p + 46 <= data.length && u32(p) === 33639248; n++) {
+      const flags = u162(p + 8), method = u162(p + 10), crc2 = u32(p + 16);
+      const nameLen = u162(p + 28), extraLen = u162(p + 30), commentLen = u162(p + 32);
+      const nameBytes = data.subarray(p + 46, p + 46 + nameLen);
+      const name = flags & 2048 ? new TextDecoder().decode(nameBytes) : String.fromCharCode(...nameBytes);
+      entries.set(repairName(name), { crc: crc2, method, encrypted: !!(flags & 1) });
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  }
+  var basename = (p) => p.slice(p.lastIndexOf("/") + 1);
+  var isJunk = (p) => p.startsWith("__MACOSX/") || basename(p).startsWith("._") || basename(p) === ".DS_Store" || p.split("/").includes("__proto__");
+  function unpackQdpx(bytes, { includeMedia = false, limits = DEFAULT_LIMITS } = {}) {
+    const data = normalizeArchive(toBytes(bytes, "archive"));
+    const directory = readCentralDirectory(data);
+    const skipped = [];
+    let total = 0;
+    let entries;
+    try {
+      entries = unzipSync(data, {
+        filter: (f) => {
+          const name = repairName(f.name);
+          if (name.endsWith("/") || isJunk(name)) return false;
+          if (!includeMedia && MEDIA_EXT.test(name)) {
+            skipped.push(name);
+            return false;
+          }
+          const info = directory?.get(name);
+          if (info?.encrypted) throw new RangeError("This .qdpx is password-protected, so Koali can’t open it. Export it again without a password.");
+          if (info && info.method !== 0 && info.method !== 8) {
+            throw new RangeError(`This .qdpx uses a compression method Koali can’t read (method ${info.method}). Export it again with standard zip compression.`);
+          }
+          const ratioLimit = limits.maxRatio ?? DEFAULT_LIMITS.maxRatio;
+          if (f.originalSize > (limits.ratioCheckAbove ?? DEFAULT_LIMITS.ratioCheckAbove) && f.originalSize > ratioLimit * Math.max(1, f.size)) {
+            throw new RangeError(`"${name}" expands to an implausible size (${Math.round(f.originalSize / 1048576)} MB from ${Math.round(f.size / 1024)} KB), so this file wasn’t opened.`);
+          }
+          if (f.originalSize > limits.maxEntryBytes) {
+            throw new RangeError(`"${name}" is too large to open (${Math.round(f.originalSize / 1048576)} MB).`);
+          }
+          total += f.originalSize;
+          if (total > limits.maxTotalBytes) {
+            throw new RangeError(`This project is too large to open in the browser (over ${Math.round(limits.maxTotalBytes / 1048576)} MB once unpacked).`);
+          }
+          return true;
+        }
+      });
+    } catch (e) {
+      if (e instanceof RangeError) throw e;
+      throw new Error(`This file is not a readable .qdpx (zip) archive: ${e.message}`);
+    }
+    const byName = /* @__PURE__ */ new Map();
+    for (const raw of Object.keys(entries)) {
+      const name = repairName(raw);
+      const info = directory?.get(name);
+      if (info && crc32(entries[raw]) !== info.crc) {
+        throw new RangeError(`This .qdpx is damaged: “${name}” doesn’t match its checksum. Try downloading or exporting it again.`);
+      }
+      if (!byName.has(name)) byName.set(name, raw);
+    }
+    const candidates = [...byName.keys()].filter((n) => /\.qde$/i.test(n) && !isJunk(n));
+    if (!candidates.length) throw new Error("This .qdpx has no project.qde file.");
+    const depth = (n) => n.split("/").length;
+    candidates.sort((a, b) => depth(a) - depth(b) || (basename(b).toLowerCase() === "project.qde") - (basename(a).toLowerCase() === "project.qde") || a.localeCompare(b));
+    const qdeName = candidates[0];
+    const prefix = qdeName.slice(0, qdeName.lastIndexOf("/") + 1);
+    const byLower = /* @__PURE__ */ new Map();
+    const duplicates = [];
+    for (const [name, raw] of byName) {
+      if (!name.startsWith(prefix)) continue;
+      const key = name.slice(prefix.length).toLowerCase();
+      if (byLower.has(key)) duplicates.push(name);
+      else byLower.set(key, raw);
+    }
+    const findEntry = (ref) => {
+      if (!ref) return null;
+      let name = String(ref).replace(/^internal:\/\//i, "").replace(/\\/g, "/");
+      if (name.startsWith("/") || /^[a-z]:/i.test(name) || name.split("/").includes("..")) return null;
+      const tries = [name];
+      try {
+        const decoded = decodeURIComponent(name);
+        if (decoded !== name) tries.push(decoded);
+      } catch {
+      }
+      for (const t of tries) {
+        const hit = byLower.get(`sources/${t.toLowerCase()}`) || byLower.get(t.toLowerCase());
+        if (hit) return { name: hit, data: entries[hit] };
+      }
+      return null;
+    };
+    const qde = decodeText(entries[byName.get(qdeName)]);
+    return {
+      qde: qde.text,
+      qdeLossy: qde.lossy,
+      skipped,
+      // media entries not extracted
+      duplicates,
+      // entries shadowed by another with the same name (ignoring case)
+      has: (ref) => !!findEntry(ref),
+      readBytes: (ref) => findEntry(ref)?.data || null,
+      /** Returns { text, lossy } or null. UTF-8 expected; UTF-16 with a BOM is accepted. */
+      readText: (ref) => {
+        const e = findEntry(ref);
+        return e ? decodeText(e.data) : null;
+      },
+      /** Koali's own extras (paths relative to the package root). */
+      readKoali: (path) => {
+        const raw = byLower.get(path.toLowerCase());
+        return raw ? decodeText(entries[raw]).text : null;
+      },
+      list: () => [...byLower.keys()]
+    };
+  }
+  function decodeText(bytes) {
+    if (!bytes || !bytes.length) return { text: "", lossy: false };
+    let encoding = "utf-8", start = 0;
+    if (bytes[0] === 255 && bytes[1] === 254) {
+      encoding = "utf-16le";
+      start = 2;
+    } else if (bytes[0] === 254 && bytes[1] === 255) {
+      encoding = "utf-16be";
+      start = 2;
+    }
+    const body = bytes.subarray(start);
+    let text, lossy = false;
+    try {
+      text = new TextDecoder(encoding, { fatal: true }).decode(body);
+    } catch {
+      text = new TextDecoder(encoding).decode(body);
+      lossy = true;
+    }
+    return { text: text.replace(/^\uFEFF/, ""), lossy };
+  }
 
-  const header = 'Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At';
-  const rows = [];
-  for (const [sourceId, coding] of Object.entries(codings || {})) {
-    const src = sourceMap[sourceId];
-    const docName = src ? src.title : sourceId;
-    for (const seg of (coding.segments || [])) {
-      if (seg.deleted) continue;
-      const code = codeMap[seg.codeId];
-      const location = seg.start?.page ? `Page ${seg.start.page}` :
-                       seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` :
-                       `Offset ${seg.start?.offset || 0}`;
-      rows.push([
-        seg.id,
+  // app/js/refi/parse.js
+  function parseXml(xml, DP) {
+    const Parser = DP || globalThis.DOMParser;
+    if (!Parser) throw new Error("No DOMParser available");
+    const text = String(xml).replace(/^\uFEFF/, "");
+    if (/<!DOCTYPE/i.test(text.slice(0, 4096)) || /<!ENTITY/i.test(text)) {
+      throw new Error("This file contains a DOCTYPE or entity declaration, which REFI-QDA files don’t use, so it wasn’t opened.");
+    }
+    let doc;
+    try {
+      doc = new Parser().parseFromString(text, "application/xml");
+    } catch (e) {
+      throw new Error(`The file is not valid XML: ${e.message}`);
+    }
+    const root = doc && doc.documentElement;
+    if (!root || root.localName === "parsererror" || doc.getElementsByTagName("parsererror").length) {
+      const pe = doc?.getElementsByTagName("parsererror")[0];
+      const msg = (pe?.getElementsByTagName("div")[0] || pe)?.textContent || "parse error";
+      throw new Error(`The file is not valid XML: ${msg.trim().slice(0, 300)}`);
+    }
+    return root;
+  }
+  var kids = (node, name) => {
+    const out = [];
+    for (const c of node.childNodes || []) if (c.nodeType === 1 && (!name || c.localName === name)) out.push(c);
+    return out;
+  };
+  var kid = (node, name) => kids(node, name)[0] || null;
+  var attr = (node, name) => node.hasAttribute && node.hasAttribute(name) ? node.getAttribute(name) : null;
+  var missingGuidCounter = 0;
+  var guidAttr = (node, name = "guid") => {
+    const raw = attr(node, name);
+    if (raw == null || raw.trim() === "") {
+      return name === "guid" ? uuidv5(`refi-missing-guid:${node.localName}:${++missingGuidCounter}`) : null;
+    }
+    return normalizeGuid(raw);
+  };
+  var textOf = (node) => node ? node.textContent : null;
+  var intAttr = (node, name) => {
+    const v = attr(node, name);
+    if (v == null || !/^\s*[+-]?\d+\s*$/.test(v)) return null;
+    const n = parseInt(v, 10);
+    return Number.isSafeInteger(n) ? n : null;
+  };
+  var boolAttr = (node, name, fallback) => {
+    const v = (attr(node, name) ?? "").trim();
+    return v === "false" || v === "0" ? false : v === "true" || v === "1" ? true : fallback;
+  };
+  function userDates(node) {
+    return {
+      creatingUser: guidAttr(node, "creatingUser"),
+      creationDateTime: attr(node, "creationDateTime"),
+      modifyingUser: guidAttr(node, "modifyingUser"),
+      modifiedDateTime: attr(node, "modifiedDateTime")
+    };
+  }
+  var noteRefs = (node) => kids(node, "NoteRef").map((n) => guidAttr(n, "targetGUID")).filter(Boolean);
+  function parseCoding(node) {
+    return {
+      guid: guidAttr(node),
+      codeGuid: guidAttr(kid(node, "CodeRef") || node, "targetGUID"),
+      creatingUser: guidAttr(node, "creatingUser"),
+      creationDateTime: attr(node, "creationDateTime"),
+      noteGuids: noteRefs(node)
+    };
+  }
+  function parseVariableValue(node) {
+    const ref = kid(node, "VariableRef");
+    const valueNode = kids(node).find((k) => k.localName !== "VariableRef");
+    const type = valueNode ? valueNode.localName.replace(/Value$/, "") : "Text";
+    return { variableGuid: guidAttr(ref || node, "targetGUID"), type, value: textOf(valueNode) ?? "" };
+  }
+  function parseTextSource(node, report, where) {
+    const selections = [];
+    for (const s of kids(node, "PlainTextSelection")) {
+      const start = intAttr(s, "startPosition"), end = intAttr(s, "endPosition");
+      if (start == null || end == null) {
+        report.warn(`Skipped a selection in ${where} with unreadable positions.`);
+        continue;
+      }
+      selections.push({
+        guid: guidAttr(s),
+        name: attr(s, "name"),
+        description: textOf(kid(s, "Description")),
+        start,
+        end,
+        ...userDates(s),
+        codings: kids(s, "Coding").map(parseCoding),
+        noteGuids: noteRefs(s)
+      });
+    }
+    return {
+      type: "text",
+      guid: guidAttr(node),
+      name: attr(node, "name"),
+      description: textOf(kid(node, "Description")),
+      plainTextContent: kid(node, "PlainTextContent") ? textOf(kid(node, "PlainTextContent")) : null,
+      plainTextPath: attr(node, "plainTextPath"),
+      richTextPath: attr(node, "richTextPath"),
+      ...userDates(node),
+      selections,
+      codings: kids(node, "Coding").map(parseCoding),
+      noteGuids: noteRefs(node),
+      variableValues: kids(node, "VariableValue").map(parseVariableValue)
+    };
+  }
+  function parseMediaSource(node, type, report) {
+    const where = `${type} source "${attr(node, "name") || ""}"`;
+    const base = {
+      type,
+      guid: guidAttr(node),
+      name: attr(node, "name"),
+      path: attr(node, "path"),
+      currentPath: attr(node, "currentPath"),
+      description: textOf(kid(node, "Description")),
+      ...userDates(node),
+      codings: kids(node, "Coding").map(parseCoding),
+      noteGuids: noteRefs(node),
+      variableValues: kids(node, "VariableValue").map(parseVariableValue)
+    };
+    if (type === "pdf") {
+      const rep = kid(node, "Representation");
+      return {
+        ...base,
+        representation: rep ? parseTextSource(rep, report, `the text of ${where}`) : null,
+        pdfSelections: kids(node, "PDFSelection").map((s) => ({
+          guid: guidAttr(s),
+          page: intAttr(s, "page"),
+          firstX: intAttr(s, "firstX"),
+          firstY: intAttr(s, "firstY"),
+          secondX: intAttr(s, "secondX"),
+          secondY: intAttr(s, "secondY"),
+          codings: kids(s, "Coding").map(parseCoding),
+          noteGuids: noteRefs(s),
+          representation: kid(s, "Representation") ? parseTextSource(kid(s, "Representation"), report, where) : null
+        }))
+      };
+    }
+    if (type === "audio" || type === "video") {
+      return {
+        ...base,
+        mediaSelections: kids(node, type === "audio" ? "AudioSelection" : "VideoSelection").length,
+        mediaSelectionCodings: kids(node, type === "audio" ? "AudioSelection" : "VideoSelection").reduce((n, sel) => n + kids(sel, "Coding").length, 0),
+        transcripts: kids(node, "Transcript").map((t) => ({
+          guid: guidAttr(t),
+          name: attr(t, "name"),
+          plainTextPath: attr(t, "plainTextPath"),
+          richTextPath: attr(t, "richTextPath"),
+          plainTextContent: kid(t, "PlainTextContent") ? textOf(kid(t, "PlainTextContent")) : null,
+          ...userDates(t),
+          syncPoints: kids(t, "SyncPoint").map((p) => ({ guid: guidAttr(p), timeStamp: intAttr(p, "timeStamp"), position: intAttr(p, "position") })),
+          transcriptSelections: kids(t, "TranscriptSelection").map((s) => ({
+            guid: guidAttr(s),
+            name: attr(s, "name"),
+            description: textOf(kid(s, "Description")),
+            fromSyncPoint: guidAttr(s, "fromSyncPoint"),
+            toSyncPoint: guidAttr(s, "toSyncPoint"),
+            ...userDates(s),
+            codings: kids(s, "Coding").map(parseCoding),
+            noteGuids: noteRefs(s)
+          })),
+          noteGuids: noteRefs(t)
+        }))
+      };
+    }
+    return { ...base, pictureSelections: kids(node, "PictureSelection").length };
+  }
+  function codeFields(node) {
+    return {
+      guid: guidAttr(node),
+      name: attr(node, "name") || "Unnamed code",
+      isCodable: boolAttr(node, "isCodable", true),
+      color: attr(node, "color"),
+      description: textOf(kid(node, "Description")),
+      noteGuids: noteRefs(node),
+      children: []
+    };
+  }
+  function parseCodes(nodes) {
+    const roots = [];
+    const stack = [...nodes].reverse().map((node) => ({ node, parent: null }));
+    while (stack.length) {
+      const { node, parent } = stack.pop();
+      const code = codeFields(node);
+      (parent ? parent.children : roots).push(code);
+      for (const ch of kids(node, "Code").reverse()) stack.push({ node: ch, parent: code });
+    }
+    return roots;
+  }
+  function makeReport() {
+    const items = [];
+    return {
+      items,
+      info: (message) => items.push({ level: "info", message }),
+      warn: (message) => items.push({ level: "warn", message })
+    };
+  }
+  var SOURCE_TYPES = { TextSource: "text", PDFSource: "pdf", PictureSource: "picture", AudioSource: "audio", VideoSource: "video" };
+  function fromQde(xml, { DOMParser: DOMParser2 } = {}) {
+    missingGuidCounter = 0;
+    const root = parseXml(xml, DOMParser2);
+    if (root.localName !== "Project" || !/^urn:QDA-XML:project:/.test(root.namespaceURI || "")) {
+      throw new Error("This is not a REFI-QDA project file (expected a <Project> element in the urn:QDA-XML:project namespace).");
+    }
+    const report = makeReport();
+    const model = {
+      name: attr(root, "name") || "Imported project",
+      origin: attr(root, "origin"),
+      basePath: attr(root, "basePath"),
+      creatingUserGUID: guidAttr(root, "creatingUserGUID"),
+      creationDateTime: attr(root, "creationDateTime"),
+      modifyingUserGUID: guidAttr(root, "modifyingUserGUID"),
+      modifiedDateTime: attr(root, "modifiedDateTime"),
+      description: textOf(kid(root, "Description")),
+      users: [],
+      codes: [],
+      variables: [],
+      cases: [],
+      sources: [],
+      notes: [],
+      links: [],
+      sets: [],
+      projectNoteGuids: noteRefs(root),
+      graphCount: 0
+    };
+    const users = kid(root, "Users");
+    if (users) model.users = kids(users, "User").map((u) => ({ guid: guidAttr(u), name: attr(u, "name") || attr(u, "id") || "Unknown user" }));
+    const codes = kid(kid(root, "CodeBook") || root, "Codes");
+    if (codes && kid(root, "CodeBook")) model.codes = parseCodes(kids(codes, "Code"));
+    const vars = kid(root, "Variables");
+    if (vars) model.variables = kids(vars, "Variable").map((v) => ({
+      guid: guidAttr(v),
+      name: attr(v, "name") || "Variable",
+      type: attr(v, "typeOfVariable") || "Text",
+      description: textOf(kid(v, "Description"))
+    }));
+    const cases = kid(root, "Cases");
+    if (cases) model.cases = kids(cases, "Case").map((c) => ({
+      guid: guidAttr(c),
+      name: attr(c, "name") || "Case",
+      description: textOf(kid(c, "Description")),
+      codeGuids: kids(c, "CodeRef").map((r) => guidAttr(r, "targetGUID")),
+      variableValues: kids(c, "VariableValue").map(parseVariableValue),
+      sourceGuids: kids(c, "SourceRef").map((r) => guidAttr(r, "targetGUID")),
+      selectionGuids: kids(c, "SelectionRef").map((r) => guidAttr(r, "targetGUID"))
+    }));
+    const sources = kid(root, "Sources");
+    if (sources) {
+      for (const s of kids(sources)) {
+        const type = SOURCE_TYPES[s.localName];
+        if (!type) {
+          report.warn(`Skipped an unknown source element <${s.localName}>.`);
+          continue;
+        }
+        model.sources.push(type === "text" ? parseTextSource(s, report, `"${attr(s, "name") || ""}"`) : parseMediaSource(s, type, report));
+      }
+    }
+    const notes = kid(root, "Notes");
+    if (notes) model.notes = kids(notes, "Note").map((n) => parseTextSource(n, report, "a note"));
+    const links = kid(root, "Links");
+    if (links) model.links = kids(links, "Link").map((l) => ({
+      guid: guidAttr(l),
+      name: attr(l, "name"),
+      direction: attr(l, "direction"),
+      color: attr(l, "color"),
+      originGUID: guidAttr(l, "originGUID"),
+      targetGUID: guidAttr(l, "targetGUID"),
+      noteGuids: noteRefs(l)
+    }));
+    const sets = kid(root, "Sets");
+    if (sets) model.sets = kids(sets, "Set").map(parseSet);
+    const graphs = kid(root, "Graphs");
+    if (graphs) model.graphCount = kids(graphs, "Graph").length;
+    return { model, report: report.items };
+  }
+  function parseSet(s) {
+    const member = (m) => {
+      const raw = [attr(m, "targetGUID"), attr(m, "guid")].find((v) => v != null && v.trim() !== "");
+      return raw ? normalizeGuid(raw) : null;
+    };
+    return {
+      guid: guidAttr(s),
+      name: attr(s, "name") || "Set",
+      description: textOf(kid(s, "Description")),
+      memberCodes: kids(s, "MemberCode").map(member).filter(Boolean),
+      memberSources: kids(s, "MemberSource").map(member).filter(Boolean),
+      memberNotes: kids(s, "MemberNote").map(member).filter(Boolean)
+    };
+  }
+  function fromQdc(xml, { DOMParser: DOMParser2 } = {}) {
+    missingGuidCounter = 0;
+    const root = parseXml(xml, DOMParser2);
+    if (root.localName !== "CodeBook" || !/^urn:QDA-XML:(codebook|project):/.test(root.namespaceURI || "")) {
+      throw new Error("This is not a REFI-QDA codebook file (expected a <CodeBook> element in the urn:QDA-XML:codebook namespace).");
+    }
+    const report = makeReport();
+    const codes = kid(root, "Codes");
+    const sets = kid(root, "Sets");
+    return {
+      model: {
+        origin: attr(root, "origin"),
+        codes: codes ? parseCodes(kids(codes, "Code")) : [],
+        sets: sets ? kids(sets, "Set").map(parseSet) : []
+      },
+      report: report.items
+    };
+  }
+
+  // app/js/text/positions.js
+  var END_EXCLUSIVE = true;
+  function hasAstral(text) {
+    return /[\uD800-\uDBFF]/.test(text);
+  }
+  function positionMapper(text) {
+    if (!hasAstral(text)) {
+      return {
+        toCodePoint: (u) => clamp(u, 0, text.length),
+        toUtf16: (cp2) => clamp(cp2, 0, text.length),
+        codePointLength: text.length
+      };
+    }
+    const cpAtUnit = new Uint32Array(text.length + 1);
+    const unitAtCp = [];
+    let cp = 0;
+    for (let i2 = 0; i2 < text.length; i2++) {
+      cpAtUnit[i2] = cp;
+      const code = text.charCodeAt(i2);
+      const isHighSurrogate = code >= 55296 && code <= 56319;
+      const next = text.charCodeAt(i2 + 1);
+      const isPair = isHighSurrogate && next >= 56320 && next <= 57343;
+      unitAtCp.push(i2);
+      if (isPair) {
+        cpAtUnit[i2 + 1] = cp;
+        i2++;
+      }
+      cp++;
+    }
+    cpAtUnit[text.length] = cp;
+    unitAtCp.push(text.length);
+    return {
+      toCodePoint: (u) => cpAtUnit[clamp(u, 0, text.length)],
+      toUtf16: (c) => unitAtCp[clamp(c, 0, cp)],
+      codePointLength: cp
+    };
+  }
+  function toRefiRange(mapper, start, end) {
+    const a = mapper.toCodePoint(start), b = mapper.toCodePoint(end);
+    const s = Math.min(a, b), e = Math.max(a, b);
+    return { startPosition: s, endPosition: END_EXCLUSIVE ? e : Math.max(s, e - 1) };
+  }
+  function clamp(n, lo, hi) {
+    n = Number(n);
+    if (Number.isNaN(n)) return lo;
+    n = Math.trunc(n);
+    return n < lo ? lo : n > hi ? hi : n;
+  }
+
+  // app/js/text/canonical.js
+  var TEXT_VERSION = 1;
+  var ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  function replaceIllegalChars(text) {
+    return String(text ?? "").replace(ILLEGAL, "�").replace(/^\uFEFF/, "⁠");
+  }
+  function normalizeNewlines(text) {
+    text = String(text ?? "");
+    if (!text.includes("\r")) return { text, mapOffset: (o) => o };
+    const removedBefore = [];
+    let out = "";
+    for (let i2 = 0; i2 < text.length; i2++) {
+      const ch = text[i2];
+      if (ch === "\r") {
+        if (text[i2 + 1] === "\n") {
+          removedBefore.push(i2);
+          continue;
+        }
+        out += "\n";
+      } else {
+        out += ch;
+      }
+    }
+    const mapOffset = (o) => o - countLessThan(removedBefore, o);
+    return { text: out, mapOffset };
+  }
+  function countLessThan(sorted, value) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (sorted[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function sanitizeText(text) {
+    const nl = normalizeNewlines(text);
+    return { text: replaceIllegalChars(nl.text), mapOffset: nl.mapOffset };
+  }
+  function buildPlain(rawText) {
+    const { text, mapOffset } = sanitizeText(rawText);
+    return { text, render: { v: 1, kind: "plain", textVersion: TEXT_VERSION }, mapOffset };
+  }
+  function formatCueTime(t) {
+    const ms = typeof t === "number" ? t : parseTimestampMs(t);
+    if (ms == null) return "00:00:00";
+    const total = Math.floor(ms / 1e3);
+    const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  function parseTimestampMs(ts) {
+    if (typeof ts !== "string") return null;
+    const m = ts.trim().replace(",", ".").match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
+    if (!m) return null;
+    const [, h = "0", mi, s, frac = "0"] = m;
+    return ((+h * 60 + +mi) * 60 + +s) * 1e3 + +frac.padEnd(3, "0");
+  }
+  var TRANSCRIPT_LINE = /^\[\d{2,}:\d{2}:\d{2}\] /;
+  var SPEAKER_LABEL = /^([^:\n]{1,200}): /;
+  var NO_SPEAKER_MARK = "– ";
+  function buildTranscript(cues) {
+    const lines = [];
+    const renderCues = [];
+    let pos2 = 0;
+    for (const cue of cues || []) {
+      const time = `[${formatCueTime(cue.startTime)}] `;
+      const speakerName = cue.speaker ? replaceIllegalChars(String(cue.speaker).replace(/[\r\n]/g, " ").replace(/:/g, "∶")) : "";
+      const body = replaceIllegalChars(String(cue.text ?? "").replace(/[\r\n]/g, " "));
+      const speaker = speakerName ? `${speakerName}: ` : SPEAKER_LABEL.test(body) ? NO_SPEAKER_MARK : "";
+      const line = time + speaker + body;
+      if (lines.length) pos2 += 1;
+      renderCues.push({
+        start: pos2,
+        // line start
+        speakerStart: pos2 + time.length,
+        // == textStart when no speaker
+        textStart: pos2 + time.length + speaker.length,
+        end: pos2 + line.length,
+        // line end (exclusive, before "\n")
+        startMs: parseTimestampMs(cue.startTime),
+        endMs: parseTimestampMs(cue.endTime),
+        speaker: speakerName || null
+      });
+      lines.push(line);
+      pos2 += line.length;
+    }
+    return {
+      text: lines.join("\n"),
+      render: { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues: renderCues }
+    };
+  }
+  function detectTranscript(text) {
+    const lines = text.split("\n");
+    if (lines.filter(Boolean).length < 2) return null;
+    const cues = [];
+    let pos2 = 0;
+    for (const line of lines) {
+      if (line && !TRANSCRIPT_LINE.test(line)) return null;
+      if (line) {
+        const timeLen = line.indexOf("] ") + 2;
+        const rest = line.slice(timeLen);
+        const unattributed = rest.startsWith(NO_SPEAKER_MARK);
+        const sp = unattributed ? null : rest.match(SPEAKER_LABEL);
+        const labelLen = unattributed ? NO_SPEAKER_MARK.length : sp ? sp[0].length : 0;
+        cues.push({
+          start: pos2,
+          speakerStart: pos2 + timeLen,
+          textStart: pos2 + timeLen + labelLen,
+          end: pos2 + line.length,
+          startMs: parseTimestampMs(line.slice(1, timeLen - 2)),
+          endMs: null,
+          speaker: sp ? sp[1] : null
+        });
+      }
+      pos2 += line.length + 1;
+    }
+    return { v: 1, kind: "transcript", textVersion: TEXT_VERSION, cues };
+  }
+  function buildPdf(pages) {
+    const parts = [];
+    const renderPages2 = [];
+    let pos2 = 0;
+    for (const page of pages || []) {
+      const body = replaceIllegalChars(String(page.text ?? "").replace(/\r\n?/g, "\n"));
+      if (parts.length) pos2 += 2;
+      renderPages2.push({ pageNum: page.pageNum, start: pos2, end: pos2 + body.length });
+      parts.push(body);
+      pos2 += body.length;
+    }
+    return {
+      text: parts.join("\n\n"),
+      render: { v: 1, kind: "pdf", textVersion: TEXT_VERSION, pages: renderPages2 }
+    };
+  }
+  var BLOCK_CLOSE = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "blockquote", "div", "pre", "dt", "dd", "caption"]);
+  var BLOCK_OPEN = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "blockquote", "div", "pre", "dl", "dt", "dd"]);
+  var browserText = (s) => s.replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
+  var escapeAttrValue = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  function safeTag(t) {
+    if (t.closing) return `</${t.name}>`;
+    const attrs = {};
+    for (const m of t.raw.matchAll(/\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+      attrs[m[1].toLowerCase()] = decodeEntities(m[3] ?? m[4] ?? m[5] ?? "");
+    }
+    let out = `<${t.name}`;
+    if (t.name === "img") {
+      if (/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(attrs.src || "")) out += ` src="${escapeAttrValue(attrs.src)}"`;
+      if (attrs.alt) out += ` alt="${escapeAttrValue(attrs.alt)}"`;
+    } else if (t.name === "td" || t.name === "th") {
+      for (const k of ["colspan", "rowspan"]) if (/^\d{1,3}$/.test(attrs[k] || "")) out += ` ${k}="${attrs[k]}"`;
+    }
+    return out + (/\/\s*>$/.test(t.raw) ? " />" : ">");
+  }
+  var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  function decodeEntities(s) {
+    return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {
+      if (e[0] === "#") {
+        const cp = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return m;
+        }
+      }
+      return NAMED_ENTITIES[e] ?? m;
+    });
+  }
+  function escapeText(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function tokenizeHtml(html) {
+    const tokens = [];
+    const re = /<!--[\s\S]*?-->|<\/?[a-zA-Z](?:[^>"']|"[^"]*"|'[^']*')*>/g;
+    let last = 0, m;
+    while (m = re.exec(html)) {
+      if (m.index > last) tokens.push({ type: "text", raw: html.slice(last, m.index) });
+      const raw = m[0];
+      if (raw.startsWith("<!--")) tokens.push({ type: "comment", raw });
+      else {
+        const tm = raw.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/);
+        tokens.push({ type: "tag", raw, closing: tm[1] === "/", name: tm[2].toLowerCase() });
+      }
+      last = re.lastIndex;
+    }
+    if (last < html.length) tokens.push({ type: "text", raw: html.slice(last) });
+    return tokens;
+  }
+  var NEUTRALISE = /* @__PURE__ */ new Set(["script", "style", "iframe", "object", "embed", "frame", "frameset", "form", "input", "button", "textarea", "select", "link", "meta", "base", "svg", "math"]);
+  function sanitizeHtmlForDisplay(rawHtml) {
+    let out = "";
+    for (const t of tokenizeHtml(String(rawHtml ?? ""))) {
+      if (t.type === "text") out += t.raw.replace(/</g, "&lt;");
+      else if (t.type === "comment") continue;
+      else if (NEUTRALISE.has(t.name)) out += t.closing ? "</span>" : "<span hidden>";
+      else out += safeTag(t);
+    }
+    return out;
+  }
+  var DROPS_LEADING_NEWLINE = /* @__PURE__ */ new Set(["pre", "listing", "textarea"]);
+  function* textTokens(tokens) {
+    let dropNewline = false;
+    for (const t of tokens) {
+      if (t.type === "text") {
+        let raw = t.raw;
+        if (dropNewline) raw = raw.replace(/^(\r\n|\r|\n)/, "");
+        dropNewline = false;
+        yield { token: t, raw };
+      } else {
+        dropNewline = t.type === "tag" && !t.closing && DROPS_LEADING_NEWLINE.has(t.name);
+        yield { token: t, raw: null };
+      }
+    }
+  }
+  function htmlTextContent(html) {
+    let text = "";
+    for (const { token, raw } of textTokens(tokenizeHtml(String(html ?? "")))) if (token.type === "text") text += browserText(decodeEntities(raw));
+    return text;
+  }
+  function buildDocx(rawHtml) {
+    let html = "";
+    let text = "";
+    let origPos = 0;
+    const insertions = [];
+    const insertNewline = () => {
+      html += "\n";
+      text += "\n";
+      insertions.push(origPos);
+    };
+    let skipping = null;
+    for (const { token: t, raw: textRaw } of textTokens(tokenizeHtml(String(rawHtml ?? "")))) {
+      if (skipping) {
+        if (t.type === "tag" && t.closing && t.name === skipping) skipping = null;
+        else if (t.type === "text") origPos += browserText(decodeEntities(textRaw)).length;
+        continue;
+      }
+      if (t.type === "tag" && !t.closing && (t.name === "script" || t.name === "style")) {
+        skipping = t.name;
+        continue;
+      }
+      if (t.type === "text") {
+        const decoded = browserText(decodeEntities(textRaw));
+        origPos += decoded.length;
+        const clean = replaceIllegalChars(decoded);
+        html += escapeText(clean);
+        text += clean;
+      } else if (t.type === "comment") {
+        continue;
+      } else if (t.closing && BLOCK_CLOSE.has(t.name)) {
+        if (text && !text.endsWith("\n")) insertNewline();
+        html += safeTag(t);
+      } else if (!t.closing && t.name === "br") {
+        html += safeTag(t);
+        insertNewline();
+      } else {
+        if (!t.closing && BLOCK_OPEN.has(t.name) && text && !text.endsWith("\n")) insertNewline();
+        html += safeTag(t);
+      }
+    }
+    return {
+      text,
+      render: { v: 1, kind: "html", textVersion: TEXT_VERSION, html },
+      insertions
+    };
+  }
+
+  // app/js/utils/csv.js
+  function csvEscape(value) {
+    if (value == null || value === "") return "";
+    let s = String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    if (/[",\n\r]/.test(s) || s.startsWith("'")) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  // app/js/models/codebook.js
+  var DEFAULT_COLORS = [
+    "#E63946",
+    "#457B9D",
+    "#2A9D8F",
+    "#E9C46A",
+    "#F4A261",
+    "#264653",
+    "#6A4C93",
+    "#1982C4",
+    "#8AC926",
+    "#FF595E",
+    "#FFCA3A",
+    "#6A0572",
+    "#AB83A1",
+    "#F15BB5",
+    "#00BBF9",
+    "#00F5D4",
+    "#9B5DE5",
+    "#FEE440",
+    "#F72585",
+    "#4CC9F0"
+  ];
+  var colorIndex = 0;
+  function nextColor() {
+    const color2 = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
+    colorIndex++;
+    return color2;
+  }
+  function isSelfOrDescendant(codes, ancestorId, id) {
+    const byId2 = new Map(codes.map((c) => [c.id, c]));
+    const seen = /* @__PURE__ */ new Set();
+    for (let cur = id; cur != null && !seen.has(cur); cur = byId2.get(cur)?.parentId) {
+      if (cur === ancestorId) return true;
+      seen.add(cur);
+    }
+    return false;
+  }
+  function codesToTree(codes) {
+    const active2 = codes.filter((c) => !c.deleted);
+    const byId2 = new Map(active2.map((c) => [c.id, c]));
+    const inLoop = (c) => {
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = byId2.get(c.parentId); cur; cur = byId2.get(cur.parentId)) {
+        if (cur.id === c.id) return true;
+        if (seen.has(cur.id)) return false;
+        seen.add(cur.id);
+      }
+      return false;
+    };
+    const effectiveParent = (c) => c.parentId != null && byId2.has(c.parentId) && !inLoop(c) ? c.parentId : null;
+    const childrenOf = /* @__PURE__ */ new Map();
+    for (const c of active2) {
+      const p = effectiveParent(c);
+      if (!childrenOf.has(p)) childrenOf.set(p, []);
+      childrenOf.get(p).push(c);
+    }
+    function buildNode(code) {
+      return { ...code, childNodes: (childrenOf.get(code.id) || []).map(buildNode) };
+    }
+    return (childrenOf.get(null) || []).map(buildNode);
+  }
+  function codesToCSV(codes, segmentCounts = {}) {
+    const header = "Code ID,Code Name,Parent,Description,Color,Created,Created By,Segment Count";
+    const rows = codes.filter((c) => !c.deleted).map((c) => {
+      const parent = c.parentId ? codes.find((p) => p.id === c.parentId)?.name || "" : "";
+      const count = segmentCounts[c.id] || 0;
+      return [c.id, csvEscape(c.name), csvEscape(parent), csvEscape(c.description), c.color, c.created, c.createdBy, count].join(",");
+    });
+    return [header, ...rows].join("\n");
+  }
+
+  // app/js/models/theme.js
+  var THEME_COLORS = [
+    "#8B5CF6",
+    "#EC4899",
+    "#14B8A6",
+    "#F59E0B",
+    "#6366F1",
+    "#EF4444",
+    "#10B981",
+    "#3B82F6",
+    "#F97316",
+    "#84CC16"
+  ];
+  var themeColorIndex = 0;
+  function nextThemeColor() {
+    const color2 = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
+    themeColorIndex++;
+    return color2;
+  }
+  function getThemeSegments(theme, codings, codes) {
+    const codeIdSet = new Set(theme.codeIds);
+    const segments = [];
+    for (const [sourceId, coding] of Object.entries(codings)) {
+      for (const seg of coding.segments || []) {
+        if (codeIdSet.has(seg.codeId)) {
+          segments.push({ ...seg, sourceId });
+        }
+      }
+    }
+    return segments;
+  }
+  function getThemesForCode(themes, codeId) {
+    return themes.filter((t) => !t.deleted && t.codeIds.includes(codeId));
+  }
+
+  // app/js/refi/koali-mapping.js
+  var EXTRAS_PATH = "koali/extras.json";
+  var renderPath = (sourceGuid) => `koali/render/${sourceGuid}.json`;
+  var arr = (v) => Array.isArray(v) ? v : [];
+  var MAX_CODE_DEPTH = 100;
+  var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote = (s) => `“${s}”`;
+  function guidRegistry() {
+    const taken = /* @__PURE__ */ new Set();
+    let clashes = 0;
+    return {
+      claim(preferred, seed) {
+        let g = normalizeGuid(preferred) || uuidv5(`generated:${seed}`);
+        if (taken.has(g)) {
+          clashes++;
+          g = uuidv5(`dedup:${seed}:${g}`);
+        }
+        while (taken.has(g)) g = uuidv5(`dedup:${g}`);
+        taken.add(g);
+        return g;
+      },
+      get clashes() {
+        return clashes;
+      }
+    };
+  }
+  function dedupeById(items, prefer = () => false) {
+    const byId2 = /* @__PURE__ */ new Map();
+    let dropped = 0;
+    for (const item of arr(items)) {
+      if (!item || item.id == null) {
+        dropped++;
+        continue;
+      }
+      const existing = byId2.get(item.id);
+      if (!existing) byId2.set(item.id, item);
+      else {
+        dropped++;
+        if (!prefer(existing) && prefer(item)) byId2.set(item.id, item);
+      }
+    }
+    return [[...byId2.values()], dropped];
+  }
+  function koaliToRefi(input, opts = {}) {
+    const { origin = "Koali", pdfAsText = true, includeDocx = true, crlf = false } = opts;
+    const htmlToText = opts.htmlToText || ((h) => String(h ?? "").replace(/<[^>]*>/g, ""));
+    const report = [];
+    const warn = (message) => report.push({ level: "warn", message });
+    const info = (message) => report.push({ level: "info", message });
+    const projectId = input.project?.projectId || "koali-project";
+    const files = [];
+    const guids = guidRegistry();
+    const users = /* @__PURE__ */ new Map();
+    for (const u of arr(input.users)) {
+      const g = normalizeGuid(u?.id);
+      if (g && !users.has(g)) users.set(g, { guid: guids.claim(g, `user:${u.id}`), name: u.name || "Coder" });
+    }
+    const userRef = (id) => {
+      const g = normalizeGuid(id);
+      if (!g) return void 0;
+      if (!users.has(g)) users.set(g, { guid: guids.claim(g, `user:${id}`), name: `Coder ${g.slice(0, 4)}` });
+      return users.get(g).guid;
+    };
+    const isLiveFlag = (c) => !c.deleted && !c.mergedInto;
+    const [codesIn, dupCodes] = dedupeById(input.codes, isLiveFlag);
+    const codeById = new Map(codesIn.map((c) => [c.id, c]));
+    const liveCache = /* @__PURE__ */ new Map();
+    function isLive(c) {
+      if (liveCache.has(c)) return liveCache.get(c);
+      const chain = [];
+      const seen = /* @__PURE__ */ new Set();
+      let cur = c, live = true;
+      while (cur && !seen.has(cur)) {
+        if (liveCache.has(cur)) {
+          live = liveCache.get(cur);
+          break;
+        }
+        seen.add(cur);
+        chain.push(cur);
+        if (!isLiveFlag(cur)) {
+          live = false;
+          break;
+        }
+        cur = cur.parentId != null ? codeById.get(cur.parentId) : null;
+      }
+      for (const x2 of chain) liveCache.set(x2, live);
+      return live;
+    }
+    const resolveCode = (id) => {
+      const seen = /* @__PURE__ */ new Set();
+      let c = codeById.get(id);
+      while (c && c.mergedInto && !seen.has(c)) {
+        seen.add(c);
+        c = codeById.get(c.mergedInto);
+      }
+      return c && isLive(c) ? c : null;
+    };
+    const liveCodes = codesIn.filter(isLive);
+    const liveIds = new Set(liveCodes.map((c) => c.id));
+    const codeGuid = new Map(liveCodes.map((c) => [c.id, guids.claim(c.id, `code:${c.id}`)]));
+    const [notesIn] = dedupeById(input.notes, (n) => !n.deleted);
+    const liveNotes = notesIn.filter((n) => !n.deleted);
+    const noteGuid = new Map(liveNotes.map((n) => [n.id, guids.claim(n.id, `note:${n.id}`)]));
+    const notesByTarget = /* @__PURE__ */ new Map();
+    for (const n of liveNotes) {
+      const t = n.linkedTo;
+      if (!t || t.id == null) continue;
+      const key = `${t.type}:${t.id}`;
+      if (!notesByTarget.has(key)) notesByTarget.set(key, []);
+      notesByTarget.get(key).push(noteGuid.get(n.id));
+    }
+    const notesFor = (type, id) => notesByTarget.get(`${type}:${id}`) || [];
+    const childrenOf = /* @__PURE__ */ new Map();
+    for (const c of liveCodes) {
+      const parent = c.parentId != null && liveIds.has(c.parentId) && !createsCycle(c, codeById) ? c.parentId : null;
+      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+      childrenOf.get(parent).push(c);
+    }
+    const codeNode = (c) => ({
+      guid: codeGuid.get(c.id),
+      name: c.name || "Unnamed code",
+      isCodable: true,
+      color: safeColor(c.color, null) || void 0,
+      description: c.description || void 0,
+      noteGuids: notesFor("code", c.id),
+      children: []
+    });
+    const codes = [];
+    let flattened = 0;
+    const stack = [...childrenOf.get(null) || []].reverse().map((c) => ({ c, parent: null, depth: 1 }));
+    while (stack.length) {
+      const { c, parent, depth } = stack.pop();
+      const node = codeNode(c);
+      (parent ? parent.children : codes).push(node);
+      const kids2 = [...childrenOf.get(c.id) || []].reverse();
+      for (const k of kids2) {
+        if (depth >= MAX_CODE_DEPTH) {
+          flattened++;
+          stack.push({ c: k, parent, depth });
+        } else stack.push({ c: k, parent: node, depth: depth + 1 });
+      }
+    }
+    if (flattened) warn(`${plural(flattened, "code was", "codes were")} nested more than ${MAX_CODE_DEPTH} levels deep, so ${flattened === 1 ? "it was" : "they were"} placed at level ${MAX_CODE_DEPTH} in the export.`);
+    const variables = /* @__PURE__ */ new Map();
+    const variableFor = (name) => {
+      if (!variables.has(name)) variables.set(name, { guid: guids.claim(uuidv5(`variable:${projectId}:${name}`), `variable:${name}`), name, type: "Text" });
+      return variables.get(name).guid;
+    };
+    const attrValue = (v) => v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    const sources = [];
+    const extrasSources = {};
+    const sourceGuid = /* @__PURE__ */ new Map();
+    const exportedSegmentIds = /* @__PURE__ */ new Set();
+    const deletedCodeSegmentIds = /* @__PURE__ */ new Set();
+    const unplacedSegmentIds = /* @__PURE__ */ new Set();
+    const seenSegmentIds = /* @__PURE__ */ new Set();
+    const allSegmentIds = /* @__PURE__ */ new Set();
+    let duplicateSegments = 0;
+    const [sourcesIn, dupSources] = dedupeById(input.sources, (s) => !s.deleted);
+    for (const src of sourcesIn) {
+      if (src.deleted) continue;
+      const segs = arr(input.codings?.[src.id]?.segments);
+      for (const seg of segs) if (seg && seg.id != null) allSegmentIds.add(seg.id);
+      if (typeof src.text !== "string") {
+        for (const seg of segs) if (seg && !seg.deleted && seg.id != null && !resolveCode(seg.codeId)) deletedCodeSegmentIds.add(seg.id);
+        if (!src.textMissingReported) warn(`${quote(src.title)} wasn’t exported because Koali couldn’t read its text.`);
+        continue;
+      }
+      const guid = guids.claim(src.id, `source:${src.id}`);
+      sourceGuid.set(src.id, guid);
+      const text = src.text.replace(/^\uFEFF/, "⁠");
+      const mapper = positionMapper(text);
+      const selections = /* @__PURE__ */ new Map();
+      let badPositions = 0;
+      for (const seg of segs) {
+        if (!seg || seg.deleted) continue;
+        if (seg.id == null || seenSegmentIds.has(seg.id)) {
+          duplicateSegments++;
+          continue;
+        }
+        seenSegmentIds.add(seg.id);
+        const code = resolveCode(seg.codeId);
+        if (!code) {
+          deletedCodeSegmentIds.add(seg.id);
+          continue;
+        }
+        if (seg.unplaced) {
+          unplacedSegmentIds.add(seg.id);
+          continue;
+        }
+        const s = seg.start?.offset, e = seg.end?.offset;
+        if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > text.length || s >= e) {
+          badPositions++;
+          continue;
+        }
+        const key = String(seg.selectionId ?? `segment:${seg.id}`);
+        let sel = selections.get(key);
+        if (sel && (sel.uStart !== s || sel.uEnd !== e)) sel = selections.get(`segment:${seg.id}`);
+        if (!sel) {
+          const selKey = selections.has(key) ? `segment:${seg.id}` : key;
+          const r = toRefiRange(mapper, s, e);
+          sel = {
+            guid: guids.claim(seg.selectionId ?? uuidv5(`selection:${seg.id}`), `selection:${seg.id}`),
+            uStart: s,
+            uEnd: e,
+            start: r.startPosition,
+            end: r.endPosition,
+            creatingUser: userRef(seg.createdBy),
+            creationDateTime: seg.created,
+            codings: [],
+            noteGuids: []
+          };
+          selections.set(selKey, sel);
+        }
+        sel.codings.push({ guid: guids.claim(seg.id, `coding:${seg.id}`), codeGuid: codeGuid.get(code.id), creatingUser: userRef(seg.createdBy), creationDateTime: seg.created });
+        for (const ng of notesFor("segment", seg.id)) if (!sel.noteGuids.includes(ng)) sel.noteGuids.push(ng);
+        exportedSegmentIds.add(seg.id);
+      }
+      if (badPositions) warn(`${plural(badPositions, "coded segment", "coded segments")} in ${quote(src.title)} couldn’t be exported because ${badPositions === 1 ? "its position in the document isn’t valid" : "their positions in the document aren’t valid"}.`);
+      const selectionList = [...selections.values()].sort((a, b) => a.uStart - b.uStart || a.uEnd - b.uEnd).map(({ uStart, uEnd, ...rest }) => rest);
+      const attrs = /* @__PURE__ */ new Map();
+      for (const [k, v] of Object.entries(src.attributes && typeof src.attributes === "object" ? src.attributes : {})) {
+        const name = String(k).trim();
+        if (name) attrs.set(name, attrValue(v));
+      }
+      const variableValues = [...attrs].map(([k, v]) => ({ variableGuid: variableFor(k), type: "Text", value: v }));
+      const common = {
+        name: src.title || src.originalName || "Untitled source",
+        description: src.description || void 0,
+        creatingUser: userRef(src.importedBy),
+        creationDateTime: src.imported,
+        modifyingUser: userRef(src.modifiedBy),
+        modifiedDateTime: src.modified,
+        noteGuids: notesFor("source", src.id),
+        variableValues
+      };
+      const txtData = crlf ? text.replace(/\n/g, "\r\n") : text;
+      if (src.type === "pdf" && !pdfAsText && src.originalBytes) {
+        const repGuid = guids.claim(uuidv5(`representation:${src.id}`), `representation:${src.id}`);
+        const pdfGuid = uuidv5(`pdf:${src.id}`);
+        files.push({ path: `sources/${pdfGuid}.pdf`, data: src.originalBytes });
+        files.push({ path: `sources/${repGuid}.txt`, data: txtData });
+        sources.push({
+          type: "pdf",
+          guid,
+          ...common,
+          path: `internal://${pdfGuid}.pdf`,
+          representation: { type: "text", guid: repGuid, plainTextPath: `internal://${repGuid}.txt`, textLength: mapper.codePointLength, selections: selectionList }
+        });
+      } else {
+        if (src.type === "pdf" && !pdfAsText) info(`${quote(src.title)} was exported as text because its PDF file isn’t available.`);
+        const textSource = { type: "text", guid, ...common, plainTextPath: `internal://${guid}.txt`, textLength: mapper.codePointLength, selections: selectionList };
+        if (src.type === "docx" && includeDocx && src.originalBytes) {
+          const docxGuid = uuidv5(`richtext:${src.id}`);
+          files.push({ path: `sources/${docxGuid}.docx`, data: src.originalBytes });
+          textSource.richTextPath = `internal://${docxGuid}.docx`;
+        }
+        files.push({ path: `sources/${guid}.txt`, data: txtData });
+        sources.push(textSource);
+      }
+      if (src.render) files.push({ path: renderPath(guid), data: JSON.stringify(src.render) });
+      extrasSources[guid] = { type: src.type, speakers: arr(src.speakers), originalName: src.originalName || null };
+    }
+    if (deletedCodeSegmentIds.size) {
+      const n = deletedCodeSegmentIds.size;
+      info(`${plural(n, "coded segment uses a code", "coded segments use codes")} you’ve deleted, so ${n === 1 ? "it wasn’t" : "they weren’t"} exported.`);
+    }
+    const exportedSourceIds = new Set(sourceGuid.keys());
+    const notes = liveNotes.map((n) => ({
+      guid: noteGuid.get(n.id),
+      name: n.title || "Untitled note",
+      plainTextContent: htmlToText(n.content || ""),
+      creatingUser: userRef(n.createdBy),
+      creationDateTime: n.created,
+      modifyingUser: userRef(n.modifiedBy),
+      modifiedDateTime: n.modified
+    }));
+    for (const n of liveNotes) {
+      const t = n.linkedTo;
+      if (!t || t.id == null) continue;
+      if (t.type === "segment" && !exportedSegmentIds.has(t.id)) {
+        info(allSegmentIds.has(t.id) ? `The note ${quote(n.title)} is about a coded segment that wasn’t exported, so it’s exported as a general note.` : `The note ${quote(n.title)} was attached to something you’ve since deleted, so it’s exported as a general note.`);
+      } else if (t.type === "code" && !liveIds.has(t.id) || t.type === "source" && !exportedSourceIds.has(t.id)) {
+        info(`The note ${quote(n.title)} was attached to something that wasn’t exported, so it’s exported as a general note.`);
+      }
+    }
+    const links = [];
+    const linked = /* @__PURE__ */ new Set();
+    for (const n of liveNotes) {
+      for (const target of arr(n.linkedNotes)) {
+        if (!noteGuid.has(target) || target === n.id || linked.has(`${n.id}\0${target}`)) continue;
+        linked.add(`${n.id}\0${target}`);
+        links.push({ guid: guids.claim(uuidv5(`link:${n.id}:${target}`), `link:${n.id}:${target}`), direction: "OneWay", originGUID: noteGuid.get(n.id), targetGUID: noteGuid.get(target) });
+      }
+    }
+    const sets = [];
+    const extrasSets = {};
+    const [themesIn] = dedupeById(input.themes, (t) => !t.deleted);
+    for (const t of themesIn) {
+      if (t.deleted) continue;
+      const members = [...new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map((c) => codeGuid.get(c.id)))];
+      const guid = guids.claim(t.id, `theme:${t.id}`);
+      sets.push({ guid, name: t.name || "Theme", description: t.description || void 0, memberCodes: members });
+      extrasSets[guid] = { kind: "theme", color: safeColor(t.color, null) };
+    }
+    const [groupsIn] = dedupeById(input.groups, (g) => !g.deleted);
+    for (const g of groupsIn) {
+      if (g.deleted) continue;
+      const guid = guids.claim(g.id, `group:${g.id}`);
+      const members = [...new Set(arr(g.sourceIds).filter((id) => sourceGuid.has(id)).map((id) => sourceGuid.get(id)))];
+      sets.push({ guid, name: g.name || "Group", memberSources: members });
+      extrasSets[guid] = { kind: "group" };
+    }
+    const duplicates = dupCodes + dupSources + duplicateSegments + guids.clashes;
+    if (duplicates) warn(`Koali found ${plural(duplicates, "item", "items")} sharing an ID with something else in this project and exported the first of each. This can happen after merging or copying project files.`);
+    const p = input.project || {};
+    const model = {
+      name: p.name || "Untitled Project",
+      origin,
+      description: p.description || void 0,
+      creatingUserGUID: userRef(arr(p.creators)[0]),
+      creationDateTime: p.created,
+      modifiedDateTime: p.modified,
+      users: [...users.values()],
+      codes,
+      variables: [...variables.values()],
+      sources,
+      notes,
+      links,
+      sets
+    };
+    const extras = {
+      format: "koali-extras",
+      version: 1,
+      project: { projectId, settings: p.settings || {}, members: arr(p.members), independentCoding: !!p.independentCoding },
+      users: Object.fromEntries(arr(input.users).filter((u) => u?.id && users.has(normalizeGuid(u.id))).map((u) => [users.get(normalizeGuid(u.id)).guid, { color: safeColor(u.color, null) }])),
+      sources: extrasSources,
+      sets: extrasSets,
+      notes: Object.fromEntries(liveNotes.map((n) => [noteGuid.get(n.id), { type: n.type || null, tags: arr(n.tags), html: n.content || "" }])),
+      queries: arr(input.queries)
+    };
+    files.push({ path: EXTRAS_PATH, data: JSON.stringify(extras, null, 2) });
+    return { model, files, extras, report, exportedSegmentIds, deletedCodeSegmentIds, unplacedSegmentIds };
+  }
+  function createsCycle(code, byId2) {
+    const seen = /* @__PURE__ */ new Set([code.id]);
+    let p = code.parentId;
+    while (p != null) {
+      if (seen.has(p)) return true;
+      seen.add(p);
+      p = byId2.get(p)?.parentId;
+    }
+    return false;
+  }
+  function koaliToQdcModel({ codes, themes }, { origin = "Koali" } = {}) {
+    const { model } = koaliToRefi({ codes, themes, sources: [], notes: [] }, { origin });
+    const stack = [...model.codes];
+    while (stack.length) {
+      const c = stack.pop();
+      c.noteGuids = [];
+      stack.push(...c.children);
+    }
+    return { origin, codes: model.codes, sets: model.sets.filter((s) => (s.memberCodes || []).length) };
+  }
+
+  // app/js/refi/refi-to-koali.js
+  var IMPORTED_TRANSCRIPT_TYPE = "transcript-refi";
+  var KNOWN_TYPES = /* @__PURE__ */ new Set(["text", "docx", "pdf", "transcript-vtt", "transcript-srt", "transcript-zoom-json", "transcript-teams-docx", IMPORTED_TRANSCRIPT_TYPE]);
+  var NOTE_TYPES = /* @__PURE__ */ new Set(["analytic", "reflexive", "procedural", "theoretical", "other"]);
+  var ORIGINAL_EXT = /\.([a-z0-9]{1,8})$/i;
+  var arr2 = (v) => Array.isArray(v) ? v : [];
+  var isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+  var plural2 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote2 = (s) => `“${s}”`;
+  var cleanName = (s, fallback) => String(s ?? "").replace(/[\r\n\t]+/g, " ").trim() || fallback;
+  var squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  function nameList(names, max2 = 3) {
+    const q = names.slice(0, max2).map(quote2);
+    const rest = names.length - q.length;
+    if (rest > 0) return `${q.join(", ")} and ${plural2(rest, "other", "others")}`;
+    return q.length > 1 ? `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}` : q[0] || "";
+  }
+  function importDate(s) {
+    if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(s.trim())) return null;
+    let v = s.trim();
+    if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) v += "Z";
+    const t = Date.parse(v);
+    if (Number.isNaN(t)) return null;
+    const d = new Date(t);
+    return d.getUTCFullYear() >= 1 && d.getUTCFullYear() <= 9999 ? d.toISOString() : null;
+  }
+  function idRegistry(kind) {
+    const taken = /* @__PURE__ */ new Set();
+    const nextDup = /* @__PURE__ */ new Map();
+    let clashes = 0, generated = 0;
+    return {
+      claim(guid) {
+        let id = guid || uuidv5(`refi-import:${kind}:${++generated}`);
+        if (taken.has(id)) {
+          clashes++;
+          let n = nextDup.get(guid) || 1;
+          do {
+            id = uuidv5(`refi-import-dup:${kind}:${guid}:${n++}`);
+          } while (taken.has(id));
+          nextDup.set(guid, n);
+        }
+        taken.add(id);
+        return id;
+      },
+      get clashes() {
+        return clashes;
+      }
+    };
+  }
+  function prepareImportedText(raw) {
+    const s = String(raw ?? "").replace(/^\uFEFF/, "");
+    const text = replaceIllegalChars(s.includes("\r") ? s.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : s);
+    const m = positionMapper(text);
+    const viaLf = (cp) => Number.isInteger(cp) && cp >= 0 && cp <= m.codePointLength ? m.toUtf16(cp) : null;
+    const mappers = [viaLf];
+    if (s.includes("\r\n")) {
+      const rawMap = positionMapper(s);
+      let n = 0;
+      for (let i2 = s.indexOf("\r\n"); i2 !== -1; i2 = s.indexOf("\r\n", i2 + 2)) n++;
+      const dropped = new Uint32Array(n);
+      n = 0;
+      for (let i2 = s.indexOf("\r\n"); i2 !== -1; i2 = s.indexOf("\r\n", i2 + 2)) dropped[n++] = i2;
+      const droppedBefore = (u) => {
+        let lo = 0, hi = dropped.length;
+        while (lo < hi) {
+          const mid = lo + hi >> 1;
+          if (dropped[mid] < u) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      };
+      mappers.push((cp) => {
+        if (!Number.isInteger(cp) || cp < 0 || cp > rawMap.codePointLength) return null;
+        const u = rawMap.toUtf16(cp);
+        return u - droppedBefore(u);
+      });
+    }
+    return { text, mappers };
+  }
+  function mapRange(map, start, end, length) {
+    const endCp = END_EXCLUSIVE ? end : end + 1;
+    const lo = Math.min(start, endCp), hi = Math.max(start, endCp);
+    const s = map(lo);
+    if (s == null) return null;
+    const e = map(hi);
+    return e == null ? { s, e: length, clamped: true } : { s, e, clamped: false };
+  }
+  var WORD = /[\p{L}\p{N}]/u;
+  var splitsWord = (text, i2) => i2 > 0 && i2 < text.length && WORD.test(text[i2 - 1]) && WORD.test(text[i2]);
+  function boundaryScore(text, ranges) {
+    let score = 0;
+    for (const r of ranges) {
+      if (!r) {
+        score -= 2;
+        continue;
+      }
+      if (r.clamped) score -= 1;
+      if (!splitsWord(text, r.s)) score++;
+      if (!splitsWord(text, r.e)) score++;
+    }
+    return score;
+  }
+  function validateRender(text, r) {
+    if (!isObj(r)) return null;
+    const int = Number.isInteger;
+    const len = text.length;
+    const ms = (v) => int(v) && v >= 0 ? v : null;
+    if (r.kind === "plain") return { v: 1, kind: "plain" };
+    if (r.kind === "transcript") {
+      const cues = [];
+      let prev = 0;
+      for (const c of arr2(r.cues)) {
+        if (!isObj(c) || ![c.start, c.speakerStart, c.textStart, c.end].every(int)) return null;
+        if (!(prev <= c.start && c.start <= c.speakerStart && c.speakerStart <= c.textStart && c.textStart <= c.end && c.end <= len)) return null;
+        prev = c.end;
+        cues.push({ start: c.start, speakerStart: c.speakerStart, textStart: c.textStart, end: c.end, startMs: ms(c.startMs), endMs: ms(c.endMs), speaker: typeof c.speaker === "string" ? c.speaker : null });
+      }
+      return cues.length ? { v: 1, kind: "transcript", cues } : null;
+    }
+    if (r.kind === "pdf") {
+      const pages = [];
+      let prev = 0;
+      for (const p of arr2(r.pages)) {
+        if (!isObj(p) || ![p.start, p.end].every(int) || !(prev <= p.start && p.start <= p.end && p.end <= len)) return null;
+        prev = p.end;
+        pages.push({ pageNum: int(p.pageNum) ? p.pageNum : pages.length + 1, start: p.start, end: p.end });
+      }
+      return pages.length ? { v: 1, kind: "pdf", pages } : null;
+    }
+    if (r.kind === "html") {
+      if (typeof r.html !== "string" || htmlTextContent(r.html) !== text) return null;
+      return { v: 1, kind: "html", html: r.html };
+    }
+    return null;
+  }
+  function rangeAt(ranges, offset) {
+    let lo = 0, hi = ranges.length - 1, found = -1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      if (ranges[mid].start <= offset) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found >= 0 && offset <= ranges[found].end ? found : -1;
+  }
+  function locatePassage(render, s, e) {
+    if (render?.kind === "transcript") {
+      const i2 = rangeAt(render.cues, s), j = rangeAt(render.cues, Math.max(s, e - 1));
+      return {
+        start: i2 >= 0 ? { cueIndex: i2 } : {},
+        end: j >= 0 ? { cueIndex: j } : {},
+        speaker: i2 >= 0 ? render.cues[i2].speaker || null : null
+      };
+    }
+    if (render?.kind === "pdf") {
+      const p = rangeAt(render.pages, s);
+      return { start: p >= 0 ? { page: render.pages[p].pageNum } : {}, end: {}, speaker: null };
+    }
+    return { start: {}, end: {}, speaker: null };
+  }
+  function setOwn(obj, key, value) {
+    Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+  }
+  function readJson(text) {
+    if (typeof text !== "string") return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  function refiToKoali(pkg, opts = {}) {
+    const model = pkg?.model || {};
+    const now = opts.now || (/* @__PURE__ */ new Date()).toISOString();
+    const userId = opts.userId || null;
+    const htmlToText = opts.htmlToText || ((h) => String(h ?? "").replace(/<[^>]*>/g, ""));
+    const sanitizeHtml = opts.sanitizeHtml || ((h) => String(h ?? ""));
+    const plainToHtml = opts.plainToHtml || ((t2) => String(t2 ?? "").split("\n").map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") || "<br>"}</p>`).join(""));
+    const readText2 = (ref) => {
+      if (!ref) return null;
+      let r = pkg.readText?.(ref) || null;
+      if (!r && !/^internal:\/\//i.test(ref)) {
+        const base = String(ref).split(/[\\/]/).pop();
+        if (base) r = pkg.readText?.(`internal://${base}`) || null;
+      }
+      return r;
+    };
+    const extras = (() => {
+      const e = readJson(pkg.readKoali?.(EXTRAS_PATH));
+      return isObj(e) && e.format === "koali-extras" ? e : null;
+    })();
+    const extraFor = (section, guid) => extras && isObj(extras[section]) && isObj(extras[section][guid]) ? extras[section][guid] : null;
+    const notices = [];
+    const missing = (message) => notices.push({ level: "missing", message });
+    const check = (message) => notices.push({ level: "check", message });
+    const note = (message) => notices.push({ level: "info", message });
+    const tally = {
+      pictures: [],
+      mediaNoTranscript: [],
+      transcriptsOf: [],
+      mediaCodings: 0,
+      pdfNoText: [],
+      noText: [],
+      lossy: [],
+      pdfAreas: 0,
+      outside: 0,
+      empty: 0,
+      clamped: 0,
+      unknownCode: 0,
+      duplicateCodings: 0,
+      crowdedNotes: 0,
+      uncodedNotes: 0,
+      memos: 0,
+      codedNotes: 0,
+      otherLinks: 0,
+      noteMembers: 0,
+      caseNoDocs: 0,
+      caseGroupAttrs: 0,
+      caseByName: [],
+      caseRefs: 0,
+      notCodable: 0,
+      missingSync: 0,
+      unknownVariables: 0,
+      crlfReread: [],
+      crlfGuessed: [],
+      splitWords: []
+    };
+    const users = [];
+    const userSeen = /* @__PURE__ */ new Set();
+    for (const u of arr2(model.users)) {
+      if (!u?.guid || userSeen.has(u.guid)) continue;
+      userSeen.add(u.guid);
+      const color2 = safeColor(extraFor("users", u.guid)?.color, null);
+      users.push({ id: u.guid, name: cleanName(u.name, "Coder"), ...color2 ? { color: color2 } : {} });
+    }
+    const noteIds = idRegistry("note");
+    const noteModels = arr2(model.notes).filter(isObj);
+    const noteIdByGuid = /* @__PURE__ */ new Map();
+    const noteIdOf = /* @__PURE__ */ new Map();
+    for (const n of noteModels) {
+      const id = noteIds.claim(n.guid);
+      noteIdOf.set(n, id);
+      if (n.guid && !noteIdByGuid.has(n.guid)) noteIdByGuid.set(n.guid, id);
+    }
+    const noteTargets = /* @__PURE__ */ new Map();
+    let danglingNoteRefs = 0;
+    const targetNote = (guid, linkedTo) => {
+      const id = noteIdByGuid.get(guid);
+      if (!id) {
+        danglingNoteRefs++;
+        return null;
+      }
+      if (!noteTargets.has(id)) noteTargets.set(id, linkedTo);
+      return id;
+    };
+    const codeIds = idRegistry("code");
+    const codes = [];
+    const codeIdByGuid = /* @__PURE__ */ new Map();
+    const codeNoteRefs = [];
+    const stack = arr2(model.codes).slice().reverse().map((c) => ({ c, parentId: null }));
+    while (stack.length) {
+      const { c, parentId } = stack.pop();
+      if (!isObj(c)) continue;
+      const id = codeIds.claim(c.guid);
+      if (c.guid && !codeIdByGuid.has(c.guid)) codeIdByGuid.set(c.guid, id);
+      if (c.isCodable === false) tally.notCodable++;
+      codes.push({
+        id,
+        name: cleanName(c.name, "Unnamed code"),
+        description: typeof c.description === "string" ? c.description : "",
+        color: safeColor(c.color, null) || nextColor(),
+        parentId,
+        created: now,
+        createdBy: userId,
+        modified: now,
+        modifiedBy: userId,
+        children: [],
+        deleted: false
+      });
+      codeNoteRefs.push([id, arr2(c.noteGuids)]);
+      for (const ch of arr2(c.children).slice().reverse()) stack.push({ c: ch, parentId: id });
+    }
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    for (const c of codes) if (c.parentId) codeById.get(c.parentId)?.children.push(c.id);
+    const variableName = new Map(arr2(model.variables).filter((v) => v?.guid).map((v) => [v.guid, cleanName(v.name, "Variable")]));
+    const sourceIds = idRegistry("source");
+    const segmentIds = idRegistry("segment");
+    const sources = [];
+    const codings = {};
+    const sourceIdsByGuid = /* @__PURE__ */ new Map();
+    const addSourceGuid = (guid, id) => {
+      if (!guid) return;
+      if (!sourceIdsByGuid.has(guid)) sourceIdsByGuid.set(guid, []);
+      sourceIdsByGuid.get(guid).push(id);
+    };
+    function addDocument2({ args, prepared, readings, diff }) {
+      const { guid, renderGuid, name, lossy, selections, wholeCodings, noteGuids, variableValues, description, type, original, created, createdBy } = args;
+      const id = sourceIds.claim(guid);
+      const text = prepared.text;
+      if (lossy) tally.lossy.push(name);
+      let ranges;
+      if (!readings) {
+        ranges = selections.map((sel) => mapRange(prepared.mappers[0], sel.start, sel.end, text.length));
+      } else {
+        const clear = Math.abs(diff) >= 4;
+        const choice = clear ? diff > 0 ? 1 : 0 : projectReading;
+        ranges = readings[choice];
+        const differs = readings[0].some((r, i2) => r?.s !== readings[1][i2]?.s || r?.e !== readings[1][i2]?.e);
+        if (differs && choice === 1) tally.crlfReread.push(name);
+        if (differs && !clear) tally.crlfGuessed.push(name);
+      }
+      let render = validateRender(text, readJson(pkg.readKoali?.(renderPath(renderGuid || guid))));
+      if (!render || render.kind === "plain") render = detectTranscript(text) || render;
+      const docType = KNOWN_TYPES.has(type) ? type : render?.kind === "transcript" ? IMPORTED_TRANSCRIPT_TYPE : type || "text";
+      const segments = [];
+      const attachNoteToPassage = (noteGuid, candidates) => {
+        if (!noteIdByGuid.has(noteGuid)) {
+          danglingNoteRefs++;
+          return;
+        }
+        const free = candidates.find((s) => !s.noteId);
+        if (!free) {
+          if (candidates.length) tally.crowdedNotes++;
+          else tally.uncodedNotes++;
+          targetNote(noteGuid, { type: "source", id });
+          return;
+        }
+        const noteId = targetNote(noteGuid, { type: "segment", id: free.id, sourceId: id });
+        if (noteId && noteTargets.get(noteId)?.id === free.id) free.noteId = noteId;
+      };
+      const memoFor = (sel, index, candidates) => {
+        if (typeof sel.description !== "string" || !sel.description.trim()) return;
+        tally.memos++;
+        const memoGuid = uuidv5(`refi-import-memo:${id}:${index}:${sel.guid || ""}`);
+        const memo = { guid: memoGuid, name: "Coding memo", plainTextContent: sel.description, creatingUser: sel.creatingUser, creationDateTime: sel.creationDateTime };
+        const memoId = noteIds.claim(memoGuid);
+        noteIdOf.set(memo, memoId);
+        noteIdByGuid.set(memoGuid, memoId);
+        memoNotes.push(memo);
+        attachNoteToPassage(memoGuid, candidates);
+      };
+      const makeSegments = (sel, s, e, list3, unused = []) => {
+        const loc = locatePassage(render, s, e);
+        const out = [];
+        const codesHere = /* @__PURE__ */ new Set();
+        for (const c of arr2(list3)) {
+          const codeId = codeIdByGuid.get(c?.codeGuid);
+          if (!codeId) {
+            tally.unknownCode++;
+            unused.push(c);
+            continue;
+          }
+          if (codesHere.has(codeId)) {
+            tally.duplicateCodings++;
+            unused.push(c);
+            continue;
+          }
+          codesHere.add(codeId);
+          const seg = {
+            id: segmentIds.claim(c.guid),
+            codeId,
+            start: { offset: s, ...loc.start },
+            end: { offset: e, ...loc.end },
+            text: text.slice(s, e),
+            speaker: loc.speaker,
+            created: importDate(c.creationDateTime) || importDate(sel?.creationDateTime) || now,
+            createdBy: c.creatingUser || sel?.creatingUser || null,
+            noteId: null,
+            selectionId: sel?.guid || null
+          };
+          out.push({ seg, coding: c });
+        }
+        return out;
+      };
+      selections.forEach((sel, i2) => {
+        const r = ranges[i2];
+        if (!r || r.s >= r.e) {
+          if (!r) tally.outside++;
+          else tally.empty++;
+          for (const c of arr2(sel.codings)) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, []);
+          for (const g of arr2(sel.noteGuids)) attachNoteToPassage(g, []);
+          memoFor(sel, i2, []);
+          return;
+        }
+        if (r.clamped) tally.clamped++;
+        const unused = [];
+        const made = makeSegments(sel, r.s, r.e, sel.codings, unused);
+        segments.push(...made.map((m) => m.seg));
+        const segs = made.map((m) => m.seg);
+        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg, ...segs.filter((x2) => x2 !== seg)]);
+        for (const c of unused) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, segs);
+        for (const g of arr2(sel.noteGuids)) attachNoteToPassage(g, segs);
+        memoFor(sel, i2, segs);
+      });
+      if (arr2(wholeCodings).length && text.length) {
+        const unused = [];
+        const made = makeSegments(null, 0, text.length, wholeCodings, unused);
+        segments.push(...made.map((m) => m.seg));
+        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg]);
+        for (const c of unused) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, []);
+      }
+      for (const g of arr2(noteGuids)) targetNote(g, { type: "source", id });
+      if (segments.length >= 5) {
+        const split = segments.reduce((n, sg) => n + splitsWord(text, sg.start.offset) + splitsWord(text, sg.end.offset), 0);
+        if (split / (2 * segments.length) > 0.2) tally.splitWords.push(name);
+      }
+      const attributes = {};
+      for (const vv of arr2(variableValues)) {
+        const n = variableName.get(vv?.variableGuid);
+        if (!n) {
+          tally.unknownVariables++;
+          continue;
+        }
+        setOwn(attributes, n, String(vv.value ?? ""));
+      }
+      const files = { textFile: `${id}.txt` };
+      if (render) files.renderFile = `${id}.render.json`;
+      let originalOut = null;
+      if (original?.bytes?.length) {
+        const ext = (String(original.ref || "").match(ORIGINAL_EXT)?.[1] || "bin").toLowerCase();
+        files.originalFile = `${id}.original.${ext}`;
+        originalOut = { file: files.originalFile, bytes: original.bytes };
+      }
+      const speakers = arr2(extraFor("sources", guid)?.speakers).filter((s) => typeof s === "string");
+      const entry = {
+        id,
+        filename: files.textFile,
+        originalName: cleanName(extraFor("sources", guid)?.originalName, name),
+        title: name,
+        type: docType,
+        imported: now,
+        importedBy: userId,
+        created: importDate(created) || null,
+        createdBy: createdBy || null,
+        size: new TextEncoder().encode(text).length,
+        pageCount: render?.kind === "pdf" ? render.pages.length : null,
+        duration: null,
+        speakers: speakers.length ? speakers : render?.kind === "transcript" ? [...new Set(render.cues.map((c) => c.speaker).filter(Boolean))] : [],
+        attributes,
+        description: typeof description === "string" ? description : "",
+        textModel: "canonical",
+        ...files
+      };
+      sources.push({ entry, text, render, original: originalOut });
+      codings[id] = { sourceId: id, version: 1, modified: now, segments };
+      return id;
+    }
+    const memoNotes = [];
+    const jobs = [];
+    for (const src of arr2(model.sources)) {
+      if (!isObj(src)) continue;
+      const name = cleanName(src.name, "Untitled document");
+      if (src.type === "picture") {
+        tally.pictures.push(name);
+        continue;
+      }
+      if (src.type === "audio" || src.type === "video") {
+        tally.mediaCodings += arr2(src.codings).length + (Number(src.mediaSelectionCodings) || 0);
+        const transcripts = arr2(src.transcripts);
+        if (!transcripts.length) {
+          tally.mediaNoTranscript.push(name);
+          continue;
+        }
+        let added = 0;
+        transcripts.forEach((t2, ti) => {
+          const read2 = t2.plainTextContent != null ? { text: t2.plainTextContent, lossy: false } : readText2(t2.plainTextPath);
+          if (!read2) {
+            tally.noText.push(cleanName(t2.name, `${name} (transcript)`));
+            return;
+          }
+          const sync = new Map(arr2(t2.syncPoints).filter((p) => p?.guid && Number.isInteger(p.position)).map((p) => [p.guid, p.position]));
+          const selections = [];
+          for (const ts of arr2(t2.transcriptSelections)) {
+            const a = sync.get(ts.fromSyncPoint), b = sync.get(ts.toSyncPoint);
+            if (a == null || b == null) {
+              tally.missingSync++;
+              continue;
+            }
+            selections.push({ ...ts, start: a, end: END_EXCLUSIVE ? b : b - 1 });
+          }
+          jobs.push({ srcGuid: src.guid, args: {
+            guid: t2.guid || uuidv5(`refi-import-transcript:${src.guid}:${ti}`),
+            renderGuid: src.guid,
+            name: cleanName(t2.name, transcripts.length > 1 ? `${name} (transcript ${ti + 1})` : `${name} (transcript)`),
+            raw: read2.text,
+            lossy: read2.lossy,
+            selections,
+            wholeCodings: [],
+            noteGuids: [...arr2(src.noteGuids), ...arr2(t2.noteGuids)],
+            variableValues: src.variableValues,
+            description: src.description,
+            type: IMPORTED_TRANSCRIPT_TYPE,
+            created: t2.creationDateTime || src.creationDateTime,
+            createdBy: t2.creatingUser || src.creatingUser
+          } });
+          added++;
+        });
+        if (added) tally.transcriptsOf.push(name);
+        continue;
+      }
+      const isPdf = src.type === "pdf";
+      const textNode = isPdf ? src.representation : src;
+      if (isPdf) tally.pdfAreas += arr2(src.pdfSelections).length;
+      if (!textNode) {
+        tally.pdfNoText.push(name);
+        continue;
+      }
+      const read = textNode.plainTextContent != null ? { text: textNode.plainTextContent, lossy: false } : readText2(textNode.plainTextPath);
+      if (!read) {
+        tally.noText.push(name);
+        continue;
+      }
+      const originalRef = isPdf ? src.path : src.richTextPath;
+      const originalBytes = originalRef ? pkg.readBytes?.(originalRef) : null;
+      const hinted = extraFor("sources", src.guid)?.type;
+      const type = KNOWN_TYPES.has(hinted) ? hinted : isPdf ? "pdf" : /\.docx$/i.test(originalRef || "") ? "docx" : "text";
+      jobs.push({ srcGuid: src.guid, args: {
+        guid: src.guid,
+        name,
+        raw: read.text,
+        lossy: read.lossy,
+        selections: arr2(textNode.selections),
+        wholeCodings: [...arr2(src.codings), ...isPdf ? arr2(textNode.codings) : []],
+        noteGuids: [...arr2(src.noteGuids), ...isPdf ? arr2(textNode.noteGuids) : []],
+        variableValues: src.variableValues,
+        description: src.description,
+        type,
+        original: originalBytes ? { ref: originalRef, bytes: originalBytes } : null,
+        created: src.creationDateTime,
+        createdBy: src.creatingUser
+      } });
+    }
+    let pooled = 0;
+    for (const job of jobs) {
+      job.prepared = prepareImportedText(job.args.raw);
+      job.args.raw = null;
+      if (job.prepared.mappers.length < 2) continue;
+      const len = job.prepared.text.length;
+      job.readings = job.prepared.mappers.map((m) => job.args.selections.map((sel) => mapRange(m, sel.start, sel.end, len)));
+      job.diff = boundaryScore(job.prepared.text, job.readings[1]) - boundaryScore(job.prepared.text, job.readings[0]);
+      pooled += job.diff;
+    }
+    const projectReading = pooled > 0 ? 1 : pooled < 0 ? 0 : /nvivo.*windows/i.test(String(model.origin || "")) ? 1 : 0;
+    for (const job of jobs) {
+      const id = addDocument2(job);
+      addSourceGuid(job.srcGuid, id);
+    }
+    for (const [codeId, guids] of codeNoteRefs) for (const g of guids) targetNote(g, { type: "code", id: codeId });
+    const sourceGuidsByName = /* @__PURE__ */ new Map();
+    for (const src of arr2(model.sources)) {
+      if (!src?.guid) continue;
+      const k = cleanName(src.name, "").toLowerCase();
+      if (!sourceGuidsByName.has(k)) sourceGuidsByName.set(k, []);
+      sourceGuidsByName.get(k).push(src.guid);
+    }
+    const groups = [];
+    const groupIds = idRegistry("group");
+    for (const c of arr2(model.cases)) {
+      if (!isObj(c)) continue;
+      let docs = [...new Set(arr2(c.sourceGuids).flatMap((g) => sourceIdsByGuid.get(g) || []))];
+      if (arr2(c.codeGuids).length || arr2(c.selectionGuids).length) tally.caseRefs++;
+      if (!docs.length && arr2(c.variableValues).length) {
+        const same3 = sourceGuidsByName.get(cleanName(c.name, "").toLowerCase()) || [];
+        const byName = same3.length === 1 ? sourceIdsByGuid.get(same3[0]) || [] : [];
+        if (byName.length === 1) {
+          docs = byName;
+          tally.caseByName.push(cleanName(c.name, "Case"));
+        }
+      }
+      if (docs.length === 1) {
+        const entry = sources.find((s) => s.entry.id === docs[0]).entry;
+        for (const vv of arr2(c.variableValues)) {
+          const n = variableName.get(vv?.variableGuid);
+          if (!n) {
+            tally.unknownVariables++;
+            continue;
+          }
+          if (!Object.hasOwn(entry.attributes, n)) setOwn(entry.attributes, n, String(vv.value ?? ""));
+        }
+      } else if (docs.length > 1) {
+        groups.push({ id: groupIds.claim(c.guid), name: cleanName(c.name, "Case"), sourceIds: docs });
+        if (arr2(c.variableValues).length) tally.caseGroupAttrs++;
+      } else {
+        tally.caseNoDocs++;
+      }
+    }
+    const notesOut = [];
+    const noteById = /* @__PURE__ */ new Map();
+    for (const n of [...noteModels, ...memoNotes]) {
+      const id = noteIdOf.get(n);
+      const plain = n.plainTextContent != null ? n.plainTextContent : readText2(n.plainTextPath)?.text ?? "";
+      const ex = n.guid ? extraFor("notes", n.guid) : null;
+      let content = plainToHtml(plain);
+      if (ex && typeof ex.html === "string" && ex.html.trim()) {
+        const clean = sanitizeHtml(ex.html);
+        if (squash(htmlToText(clean)) === squash(plain)) content = clean;
+      }
+      if (arr2(n.selections).length || arr2(n.codings).length) tally.codedNotes++;
+      const created = importDate(n.creationDateTime) || now;
+      const note2 = {
+        id,
+        type: NOTE_TYPES.has(ex?.type) ? ex.type : "analytic",
+        title: cleanName(n.name, "Untitled note"),
+        content,
+        linkedTo: noteTargets.get(id) || null,
+        created,
+        createdBy: n.creatingUser || userId,
+        modified: importDate(n.modifiedDateTime) || created,
+        modifiedBy: n.modifyingUser || n.creatingUser || userId,
+        tags: arr2(ex?.tags).filter((t2) => typeof t2 === "string"),
+        linkedNotes: []
+      };
+      notesOut.push(note2);
+      noteById.set(id, note2);
+    }
+    for (const l of arr2(model.links)) {
+      const a = noteIdByGuid.get(l?.originGUID), b = noteIdByGuid.get(l?.targetGUID);
+      if (!a || !b || a === b) {
+        tally.otherLinks++;
+        continue;
+      }
+      const link2 = (from, to) => {
+        const n = noteById.get(from);
+        if (n && !n.linkedNotes.includes(to)) n.linkedNotes.push(to);
+      };
+      link2(a, b);
+      if (l.direction !== "OneWay") link2(b, a);
+    }
+    const themes = [];
+    const themeIds = idRegistry("theme");
+    for (const s of arr2(model.sets)) {
+      if (!isObj(s)) continue;
+      const memberCodes = [...new Set(arr2(s.memberCodes).map((g) => codeIdByGuid.get(g)).filter(Boolean))];
+      const memberSources = [...new Set(arr2(s.memberSources).flatMap((g) => sourceIdsByGuid.get(g) || []))];
+      tally.noteMembers += arr2(s.memberNotes).length;
+      const ex = extraFor("sets", s.guid);
+      const name = cleanName(s.name, "Set");
+      const wantsTheme = memberCodes.length || !memberSources.length && ex?.kind !== "group";
+      const wantsGroup = memberSources.length || !memberCodes.length && ex?.kind === "group";
+      if (wantsTheme) {
+        themes.push({
+          id: themeIds.claim(s.guid),
+          name,
+          description: typeof s.description === "string" ? s.description : "",
+          color: safeColor(ex?.color, null) || nextThemeColor(),
+          codeIds: memberCodes,
+          created: now,
+          createdBy: userId,
+          modified: now,
+          modifiedBy: userId,
+          noteId: null,
+          deleted: false
+        });
+      }
+      if (wantsGroup) groups.push({ id: groupIds.claim(wantsTheme ? uuidv5(`refi-import-group:${s.guid}`) : s.guid), name, sourceIds: memberSources });
+    }
+    const queries = arr2(extras?.queries).filter((q) => isObj(q) && typeof q.id === "string" && typeof q.name === "string");
+    const exProject = isObj(extras?.project) ? extras.project : {};
+    const members = arr2(exProject.members).filter((m) => isObj(m) && typeof m.userId === "string" && typeof m.role === "string");
+    const project = {
+      koaliVersion: "1.0",
+      projectId: opts.projectId || uuidv5(`refi-import-project:${now}:${model.name}`),
+      name: cleanName(model.name, "Imported project"),
+      description: typeof model.description === "string" ? model.description : "",
+      created: importDate(model.creationDateTime) || now,
+      modified: now,
+      creators: userId ? [userId] : [],
+      settings: { defaultLanguage: "en", timestampFormat: "ISO8601", ...isObj(exProject.settings) ? exProject.settings : {} },
+      ...members.length ? { members } : {},
+      users,
+      importedFrom: { origin: typeof model.origin === "string" ? model.origin : null, date: now }
+    };
+    const segmentCount = Object.values(codings).reduce((n, c) => n + c.segments.length, 0);
+    const t = tally;
+    const isAre = (n) => n === 1 ? "is" : "are";
+    const wasWere = (n) => n === 1 ? "was" : "were";
+    const itsDoc = (n) => n === 1 ? "its document" : "their documents";
+    const names = (list3) => `: ${nameList(list3)}`;
+    if (t.noText.length) missing(`${plural2(t.noText.length, "document", "documents")} whose text isn’t in the file${names(t.noText)}`);
+    if (t.pdfNoText.length) missing(`${plural2(t.pdfNoText.length, "PDF", "PDFs")} with no text version${names(t.pdfNoText)}`);
+    if (t.pictures.length) missing(`${plural2(t.pictures.length, "picture", "pictures")}${names(t.pictures)}`);
+    if (t.transcriptsOf.length) missing(`${plural2(t.transcriptsOf.length, "audio or video recording", "audio or video recordings")}${names(t.transcriptsOf)} (${t.transcriptsOf.length === 1 ? "its transcript is" : "their transcripts are"} imported as ${t.transcriptsOf.length === 1 ? "a document" : "documents"})`);
+    if (t.mediaNoTranscript.length) missing(`${plural2(t.mediaNoTranscript.length, "recording", "recordings")} with no transcript${names(t.mediaNoTranscript)}`);
+    if (t.mediaCodings) missing(`${plural2(t.mediaCodings, "code", "codes")} applied to recordings rather than transcripts`);
+    if (t.pdfAreas) missing(`${plural2(t.pdfAreas, "coded area", "coded areas")} drawn on PDF pages`);
+    if (t.outside) missing(`${plural2(t.outside, "coded passage", "coded passages")} pointing outside ${itsDoc(t.outside)}`);
+    if (t.missingSync) missing(`${plural2(t.missingSync, "coded passage", "coded passages")} in transcripts with missing timestamps`);
+    if (t.empty) missing(`${plural2(t.empty, "empty coded passage", "empty coded passages")}`);
+    if (t.unknownCode) missing(`${plural2(t.unknownCode, "coding", "codings")} using a code that isn’t in the codebook`);
+    if (t.codedNotes) missing(`Codes inside ${plural2(t.codedNotes, "note", "notes")} (the ${t.codedNotes === 1 ? "note is" : "notes are"} imported)`);
+    if (t.otherLinks) missing(`${plural2(t.otherLinks, "link", "links")} between codes, documents or passages`);
+    if (t.noteMembers) missing(`${plural2(t.noteMembers, "note", "notes")} in sets`);
+    if (t.caseNoDocs) missing(`${plural2(t.caseNoDocs, "case", "cases")} not linked to any document`);
+    if (t.caseGroupAttrs) missing(`Attributes of ${plural2(t.caseGroupAttrs, "case", "cases")} made of several documents (now document ${t.caseGroupAttrs === 1 ? "group" : "groups"})`);
+    if (t.caseRefs) missing(`Links from ${plural2(t.caseRefs, "case", "cases")} to codes or passages`);
+    if (t.unknownVariables) missing(`${plural2(t.unknownVariables, "attribute value", "attribute values")} for variables the file doesn’t define`);
+    if (Number(model.graphCount) > 0) missing(`${plural2(model.graphCount, "diagram", "diagrams")}`);
+    if (t.caseByName.length) check(`${plural2(t.caseByName.length, "case", "cases")} with no linked document ${wasWere(t.caseByName.length)} matched to the document of the same name${names(t.caseByName)}`);
+    if (t.splitWords.length) check(`Many coded passages start or end mid-word in${names(t.splitWords)}. The other tool may have counted positions differently there.`);
+    if (t.crlfGuessed.length) check(`Too few coded passages for Koali to be sure how line breaks were counted in${names(t.crlfGuessed)}`);
+    if (t.lossy.length) check(`Some characters couldn’t be read (shown as �) in${names(t.lossy)}, so nearby passages may be slightly out of place`);
+    if (t.memos) note(`${plural2(t.memos, "coding memo", "coding memos")} became ${t.memos === 1 ? "a note" : "notes"}`);
+    if (t.uncodedNotes) note(`${plural2(t.uncodedNotes, "note", "notes")} about uncoded text ${isAre(t.uncodedNotes)} attached to ${itsDoc(t.uncodedNotes)}`);
+    if (t.crowdedNotes) note(`${plural2(t.crowdedNotes, "note", "notes")} on passages that already had one ${isAre(t.crowdedNotes)} attached to ${itsDoc(t.crowdedNotes)} (Koali shows one note per passage)`);
+    if (t.clamped) note(`${plural2(t.clamped, "coded passage", "coded passages")} ran past the end of ${itsDoc(t.clamped)} and ${wasWere(t.clamped)} shortened`);
+    if (t.duplicateCodings) note(`${plural2(t.duplicateCodings, "passage", "passages")} coded twice with the same code ${isAre(t.duplicateCodings)} kept once`);
+    if (t.notCodable) note(`${plural2(t.notCodable, "heading code", "heading codes")} (not for coding) ${t.notCodable === 1 ? "is an ordinary code" : "are ordinary codes"} in Koali`);
+    if (danglingNoteRefs) note(`${plural2(danglingNoteRefs, "reference", "references")} to notes missing from the file ${wasWere(danglingNoteRefs)} ignored`);
+    const clashes = codeIds.clashes + sourceIds.clashes + segmentIds.clashes + noteIds.clashes + themeIds.clashes + groupIds.clashes;
+    if (clashes) note(`${plural2(clashes, "item", "items")} that shared an ID ${wasWere(clashes)} given ${clashes === 1 ? "a new one" : "new ones"}`);
+    return {
+      project,
+      codebook: { version: 1, modified: now, modifiedBy: userId, codes },
+      sources,
+      codings,
+      notes: { manifest: notesOut.map((n) => ({ id: n.id })), items: Object.fromEntries(notesOut.map((n) => [n.id, n])) },
+      themes: { version: 1, themes },
+      groups,
+      queries: { saved: queries },
+      report: {
+        counts: { documents: sources.length, codes: codes.length, segments: segmentCount, notes: notesOut.length, themes: themes.length, groups: groups.length },
+        notices
+      }
+    };
+  }
+  function mergeImportedCodebook({ codes = [], themes = [] }, book, { userId = null, now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
+    const notices = [];
+    const out = codes.map((c) => ({ ...c, children: arr2(c.children).slice() }));
+    const live = out.filter((c) => !c.deleted && !c.mergedInto);
+    const liveById = new Map(live.map((c) => [c.id, c]));
+    const allIds = new Set(out.map((c) => c.id));
+    const key = (name) => cleanName(name, "").toLowerCase();
+    const pathOf = /* @__PURE__ */ new Map();
+    for (const c of live) {
+      const parts = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = c; cur && !seen.has(cur.id); cur = liveById.get(cur.parentId)) {
+        seen.add(cur.id);
+        parts.unshift(key(cur.name));
+      }
+      const p = parts.join("\0");
+      if (!pathOf.has(p)) pathOf.set(p, c.id);
+    }
+    let added = 0, matched = 0, notCodable = 0;
+    const addedNow = /* @__PURE__ */ new Set();
+    const resolved = /* @__PURE__ */ new Map();
+    const stack = arr2(book?.codes).slice().reverse().map((c) => ({ c, parentId: null, parentPath: null }));
+    while (stack.length) {
+      const { c, parentId, parentPath } = stack.pop();
+      if (!isObj(c)) continue;
+      const name = cleanName(c.name, "Unnamed code");
+      const path = parentPath == null ? key(name) : `${parentPath}\0${key(name)}`;
+      let id = (c.guid && liveById.has(c.guid) ? c.guid : null) || pathOf.get(path) || null;
+      if (id) {
+        if (!addedNow.has(id)) matched++;
+      } else {
+        id = c.guid && !allIds.has(c.guid) ? c.guid : uuidv5(`refi-import-code:${c.guid || path}`);
+        while (allIds.has(id)) id = uuidv5(`refi-import-code:${id}`);
+        allIds.add(id);
+        const code = {
+          id,
+          name,
+          description: typeof c.description === "string" ? c.description : "",
+          color: safeColor(c.color, null) || nextColor(),
+          parentId,
+          created: now,
+          createdBy: userId,
+          modified: now,
+          modifiedBy: userId,
+          children: [],
+          deleted: false
+        };
+        out.push(code);
+        addedNow.add(id);
+        liveById.set(id, code);
+        pathOf.set(path, id);
+        if (parentId) liveById.get(parentId)?.children.push(id);
+        added++;
+        if (c.isCodable === false) notCodable++;
+      }
+      if (c.guid && !resolved.has(c.guid)) resolved.set(c.guid, id);
+      const childPath = pathOf.get(path) === id ? path : (() => {
+        const parts = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (let cur = liveById.get(id); cur && !seen.has(cur.id); cur = liveById.get(cur.parentId)) {
+          seen.add(cur.id);
+          parts.unshift(key(cur.name));
+        }
+        return parts.join("\0");
+      })();
+      for (const ch of arr2(c.children).slice().reverse()) stack.push({ c: ch, parentId: id, parentPath: childPath });
+    }
+    const themesOut = themes.map((t) => ({ ...t, codeIds: arr2(t.codeIds).slice() }));
+    const liveThemes = themesOut.filter((t) => !t.deleted);
+    let themesAdded = 0, themesUpdated = 0;
+    const themeIdsTaken = new Set(themesOut.map((t) => t.id));
+    for (const s of arr2(book?.sets)) {
+      if (!isObj(s)) continue;
+      const members = [...new Set(arr2(s.memberCodes).map((g) => resolved.get(g)).filter(Boolean))];
+      if (!members.length) continue;
+      const existing = liveThemes.find((t) => t.id === s.guid) || liveThemes.find((t) => key(t.name) === key(s.name));
+      if (existing) {
+        const missing = members.filter((m) => !existing.codeIds.includes(m));
+        if (missing.length) {
+          existing.codeIds.push(...missing);
+          existing.modified = now;
+          existing.modifiedBy = userId;
+          themesUpdated++;
+        }
+        continue;
+      }
+      let id = s.guid && !themeIdsTaken.has(s.guid) ? s.guid : uuidv5(`refi-import-theme:${s.guid || s.name}`);
+      while (themeIdsTaken.has(id)) id = uuidv5(`refi-import-theme:${id}`);
+      themeIdsTaken.add(id);
+      const theme = {
+        id,
+        name: cleanName(s.name, "Theme"),
+        description: typeof s.description === "string" ? s.description : "",
+        color: nextThemeColor(),
+        codeIds: members,
+        created: now,
+        createdBy: userId,
+        modified: now,
+        modifiedBy: userId,
+        noteId: null,
+        deleted: false
+      };
+      themesOut.push(theme);
+      liveThemes.push(theme);
+      themesAdded++;
+    }
+    if (notCodable) notices.push(`${plural2(notCodable, "code was", "codes were")} marked as a heading (not for coding) in the other tool. In Koali ${notCodable === 1 ? "it’s an ordinary code" : "they’re ordinary codes"}.`);
+    return { codes: out, themes: themesOut, added, matched, themesAdded, themesUpdated, notices };
+  }
+
+  // app/js/project/legacy-remap.js
+  var BADGE = "📝";
+  var MAX_BADGE_SHIFTS = 40;
+  var legacySelectionId = (segmentId) => uuidv5(`koali-legacy-selection:${segmentId}`);
+  var str = (v) => v == null ? "" : String(v);
+  function legacyKind(sourceType, parsed) {
+    if ((sourceType || "").startsWith("transcript-") || parsed.cues) return "transcript";
+    if (parsed.html) return "html";
+    if (parsed.pages && parsed.pages.length > 1) return "pages";
+    return "plain";
+  }
+  function buildLegacyMapping(sourceType, parsed) {
+    const kind = legacyKind(sourceType, parsed);
+    if (kind === "transcript") {
+      const cues = Array.isArray(parsed.cues) ? parsed.cues.filter(Boolean) : [];
+      const built2 = buildTranscript(cues);
+      const pieces = [];
+      let pos2 = 0, oldText = "";
+      cues.forEach((cue, i2) => {
+        const time = str(cue.startTime), speaker = str(cue.speaker), text = str(cue.text);
+        const nc = built2.render.cues[i2];
+        const newTimeLen = nc.speakerStart - nc.start - 3;
+        const newSpeakerLen = nc.textStart - nc.speakerStart - (cue.speaker ? 2 : 0);
+        pieces.push({
+          oldStart: pos2,
+          oldSpeakerStart: pos2 + time.length,
+          oldTextStart: pos2 + time.length + speaker.length,
+          oldEnd: pos2 + time.length + speaker.length + text.length,
+          newLine: nc.start,
+          newTimeLen,
+          newSpeakerStart: nc.speakerStart,
+          newSpeakerLen,
+          newTextStart: nc.textStart,
+          newEnd: nc.end
+        });
+        oldText += time + speaker + text;
+        pos2 += time.length + speaker.length + text.length;
+      });
+      const map = (o, isEnd) => {
+        const p = findPiece(pieces, o, isEnd);
+        if (!p) return isEnd ? built2.text.length : 0;
+        if (isEnd ? o <= p.oldSpeakerStart : o < p.oldSpeakerStart) return p.newLine + 1 + Math.min(o - p.oldStart, p.newTimeLen);
+        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) {
+          if (!p.newSpeakerLen) return isEnd ? p.newLine + 1 + p.newTimeLen : p.newTextStart;
+          return p.newSpeakerStart + Math.min(o - p.oldSpeakerStart, p.newSpeakerLen);
+        }
+        return Math.min(p.newTextStart + (o - p.oldTextStart), p.newEnd);
+      };
+      return { kind, oldText, text: built2.text, render: built2.render, map };
+    }
+    if (kind === "pages") {
+      const pages = parsed.pages.filter(Boolean);
+      const built2 = buildPdf(pages);
+      const pieces = [];
+      let pos2 = 0, oldText = "";
+      pages.forEach((page, i2) => {
+        const label = `Page ${str(page.pageNum)}`, text = str(page.text);
+        const np = built2.render.pages[i2];
+        const prev = i2 > 0 ? built2.render.pages[i2 - 1].end : np.start;
+        pieces.push({
+          oldStart: pos2,
+          oldTextStart: pos2 + label.length,
+          oldEnd: pos2 + label.length + text.length,
+          newStart: np.start,
+          newPrevEnd: prev,
+          newEnd: np.end,
+          nl: normalizeNewlines(text).mapOffset
+        });
+        oldText += label + text;
+        pos2 += label.length + text.length;
+      });
+      const map = (o, isEnd) => {
+        const p = findPiece(pieces, o, isEnd);
+        if (!p) return isEnd ? built2.text.length : 0;
+        if (isEnd ? o <= p.oldTextStart : o < p.oldTextStart) return isEnd ? p.newPrevEnd : p.newStart;
+        return Math.min(p.newStart + p.nl(o - p.oldTextStart), p.newEnd);
+      };
+      return { kind, oldText, text: built2.text, render: built2.render, map };
+    }
+    if (kind === "html") {
+      const built2 = buildDocx(parsed.html);
+      const ins = built2.insertions;
+      const map = (o, isEnd) => Math.min(o + (isEnd ? countLess(ins, o) : countLessOrEqual(ins, o)), built2.text.length);
+      return { kind, oldText: htmlTextContent(parsed.html), text: built2.text, render: built2.render, map };
+    }
+    const raw = str(parsed.text ?? parsed.pages?.[0]?.text);
+    if (sourceType === "pdf") {
+      const pages = Array.isArray(parsed.pages) && parsed.pages.length ? parsed.pages : [{ pageNum: 1, text: raw }];
+      const built2 = buildPdf(pages);
+      const { mapOffset } = normalizeNewlines(raw);
+      return { kind, oldText: raw, text: built2.text, render: built2.render, map: (o) => Math.min(mapOffset(o), built2.text.length) };
+    }
+    const built = buildPlain(raw);
+    return { kind, oldText: raw, text: built.text, render: built.render, map: (o) => Math.min(built.mapOffset(o), built.text.length) };
+  }
+  function findPiece(pieces, o, isEnd) {
+    let lo = 0, hi = pieces.length - 1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1, p = pieces[mid];
+      if (isEnd ? o <= p.oldStart : o < p.oldStart) hi = mid - 1;
+      else if (isEnd ? o > p.oldEnd : o >= p.oldEnd) lo = mid + 1;
+      else return p;
+    }
+    if (!pieces.length) return null;
+    return o <= 0 ? pieces[0] : pieces[pieces.length - 1];
+  }
+  function countLess(sorted, v) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const m = lo + hi >> 1;
+      if (sorted[m] < v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
+  function countLessOrEqual(sorted, v) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const m = lo + hi >> 1;
+      if (sorted[m] <= v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
+  var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  var squash2 = (s) => str(s).split(BADGE).join("").replace(LONE_SURROGATE, "").replace(/\s+/g, "");
+  var upper = (s) => s.toUpperCase();
+  function squashWithIndex(text, toUpper = false) {
+    let out = "";
+    const idx = [];
+    for (let i2 = 0; i2 < text.length; i2++) {
+      if (text.startsWith(BADGE, i2)) {
+        i2 += BADGE.length - 1;
+        continue;
+      }
+      const code = text.charCodeAt(i2);
+      let ch = text[i2];
+      if (code >= 55296 && code <= 56319 && i2 + 1 < text.length) {
+        const next = text.charCodeAt(i2 + 1);
+        if (next >= 56320 && next <= 57343) {
+          ch = text.slice(i2, i2 + 2);
+        }
+      }
+      if (ch.length === 1 && (/\s/.test(ch) || code >= 55296 && code <= 57343)) continue;
+      const piece = toUpper ? ch.toUpperCase() : ch;
+      for (let k = 0; k < piece.length; k++) idx.push(i2);
+      out += piece;
+      i2 += ch.length - 1;
+    }
+    idx.push(text.length);
+    return { out, idx };
+  }
+  function keptPrefix(text, toUpper = false) {
+    const keep = new Uint32Array(text.length + 1);
+    let n = 0;
+    for (let i2 = 0; i2 < text.length; i2++) {
+      keep[i2] = n;
+      if (text.startsWith(BADGE, i2)) {
+        keep[i2 + 1] = n;
+        i2 += 1;
+        continue;
+      }
+      const code = text.charCodeAt(i2);
+      const lone = code >= 55296 && code <= 56319 && !(text.charCodeAt(i2 + 1) >= 56320 && text.charCodeAt(i2 + 1) <= 57343) || code >= 56320 && code <= 57343 && !(text.charCodeAt(i2 - 1) >= 55296 && text.charCodeAt(i2 - 1) <= 56319);
+      if (!/\s/.test(text[i2]) && !lone) {
+        if (!toUpper) n++;
+        else {
+          const isPair = code >= 55296 && code <= 56319;
+          const ch = isPair ? text.slice(i2, i2 + 2) : text[i2];
+          n += ch.toUpperCase().length;
+          if (isPair) {
+            keep[i2 + 1] = n;
+            i2++;
+          }
+        }
+      }
+    }
+    keep[text.length] = n;
+    return keep;
+  }
+  function trimRange(text, start, end) {
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    return { start, end };
+  }
+  function remapSegments(mapping, segments, opts = {}) {
+    const { oldText, text, map } = mapping;
+    const noteCreated = opts.noteCreated || /* @__PURE__ */ new Map();
+    const list3 = (Array.isArray(segments) ? segments : []).filter((s) => s && typeof s === "object");
+    const noted = list3.filter((s) => s.noteId);
+    const K = Math.min(noted.length, MAX_BADGE_SHIFTS);
+    const keep = keptPrefix(oldText);
+    let keepUpper = null;
+    let index = null, indexUpper = null;
+    const counts = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
+    const placed = [];
+    const unplaced = [];
+    const expectedBadges = (seg) => {
+      const when = seg.created ? Date.parse(seg.created) : NaN;
+      let n = 0;
+      for (const other of noted) {
+        if (other === seg || !(other.end?.offset <= seg.start?.offset)) continue;
+        const nc = noteCreated.get(other.noteId);
+        if (nc && !Number.isNaN(when) && Date.parse(nc) > when) continue;
+        n++;
+      }
+      return Math.min(n, K);
+    };
+    const unplace = (seg) => {
+      counts.unplaced++;
+      unplaced.push({ ...seg, legacyText: seg.text, status: "unplaced" });
+    };
+    for (const seg of list3) {
+      const target = squash2(seg.text);
+      const targetUpper = upper(target);
+      const oS = seg.start?.offset, oE = seg.end?.offset;
+      const hasOffsets = Number.isInteger(oS) && Number.isInteger(oE);
+      let found = null, status = null;
+      if (!target) {
+        if (hasOffsets && oS >= 0 && oE <= oldText.length && oS < oE) {
+          found = [oS, oE];
+          status = "exact";
+        }
+      } else if (hasOffsets) {
+        const matchesExact = (s, e) => s >= 0 && e <= oldText.length && s < e && keep[e] - keep[s] === target.length && squash2(oldText.slice(s, e)) === target;
+        const matchesUpper = (s, e) => {
+          if (!(s >= 0 && e <= oldText.length && s < e)) return false;
+          keepUpper ||= keptPrefix(oldText, true);
+          return keepUpper[e] - keepUpper[s] === targetUpper.length && upper(squash2(oldText.slice(s, e))) === targetUpper;
+        };
+        for (const matches of [matchesExact, matchesUpper]) {
+          const cands = [];
+          for (let a = 0; a <= K; a++) {
+            for (let b = a; b <= K; b++) {
+              const s = oS - 2 * a, e = oE - 2 * b;
+              if (matches(s, e) && !cands.some((c) => c.s === s && c.e === e)) cands.push({ s, e, a });
+            }
+          }
+          if (!cands.length) continue;
+          if (cands.length === 1) {
+            found = [cands[0].s, cands[0].e];
+            status = cands[0].a === 0 && cands[0].e === oE ? "exact" : "shifted";
+          } else {
+            const want = expectedBadges(seg);
+            const pick = cands.reduce((x2, y) => Math.abs(y.a - want) < Math.abs(x2.a - want) ? y : x2);
+            found = [pick.s, pick.e];
+            status = "ambiguous";
+          }
+          break;
+        }
+      }
+      if (!found && target) {
+        const hint = hasOffsets ? Math.max(0, oS - 2 * expectedBadges(seg)) : 0;
+        for (const [useUpper, needle] of [[false, target], [true, targetUpper]]) {
+          const ix = useUpper ? indexUpper ||= squashWithIndex(oldText, true) : index ||= squashWithIndex(oldText);
+          const hits = [];
+          for (let i2 = ix.out.indexOf(needle); i2 !== -1; i2 = ix.out.indexOf(needle, i2 + 1)) hits.push(i2);
+          if (!hits.length) continue;
+          const best = hits.reduce((b, i2) => Math.abs(ix.idx[i2] - hint) < Math.abs(ix.idx[b] - hint) ? i2 : b, hits[0]);
+          const s = ix.idx[best];
+          const last = ix.idx[best + needle.length - 1];
+          const e = last + (oldText.codePointAt(last) > 65535 ? 2 : 1);
+          found = [s, e];
+          status = hits.length === 1 ? "relocated" : "ambiguous";
+          break;
+        }
+      }
+      if (!found) {
+        unplace(seg);
+        continue;
+      }
+      let ns = map(found[0], false), ne = map(found[1], true);
+      if (ne < ns) ne = ns;
+      ({ start: ns, end: ne } = trimRange(text, ns, ne));
+      if (ne <= ns) {
+        unplace(seg);
+        continue;
+      }
+      const newText = text.slice(ns, ne);
+      counts[status]++;
+      const out = {
+        ...seg,
+        start: { ...seg.start || {}, offset: ns },
+        end: { ...seg.end || {}, offset: ne },
+        text: newText,
+        selectionId: legacySelectionId(seg.id),
+        status
+      };
+      if (status !== "exact" || squash2(newText) !== target) out.legacyText = seg.text;
+      placed.push(out);
+    }
+    return { segments: placed, unplaced, counts };
+  }
+
+  // app/js/refi/xml-writer.js
+  function el(name, attrs = {}, children = []) {
+    return { name, attrs, children: children.filter(Boolean) };
+  }
+  function textEl(name, text, attrs = {}, { allowEmpty = false } = {}) {
+    if (text == null || text === "" && !allowEmpty) return null;
+    return { name, attrs, children: [], text: String(text) };
+  }
+  var escapeLineSeparators = (s) => s.replace(/\u0085/g, "&#x85;").replace(/\u2028/g, "&#x2028;").replace(/\u2029/g, "&#x2029;");
+  function escapeXmlText(s) {
+    return escapeLineSeparators(replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#13;"));
+  }
+  function escapeXmlAttr(s) {
+    return replaceIllegalChars(String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;").replace(/[\u0085\u2028\u2029]/g, (c) => `&#x${c.charCodeAt(0).toString(16)};`);
+  }
+  function attrsToString(attrs) {
+    let out = "";
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === void 0 || v === null || v === "") continue;
+      out += ` ${k}="${escapeXmlAttr(typeof v === "boolean" ? String(v) : v)}"`;
+    }
+    return out;
+  }
+  function serializeElement(root, baseIndent = "") {
+    const out = [];
+    const stack = [{ node: root, indent: baseIndent, i: -1 }];
+    while (stack.length) {
+      const f = stack[stack.length - 1];
+      const { node, indent } = f;
+      if (f.i === -1) {
+        const open2 = `<${node.name}${attrsToString(node.attrs)}`;
+        if (node.text != null) {
+          out.push(`${indent}${open2}>${escapeXmlText(node.text)}</${node.name}>`);
+          stack.pop();
+          continue;
+        }
+        if (!node.children.length) {
+          out.push(`${indent}${open2}/>`);
+          stack.pop();
+          continue;
+        }
+        out.push(`${indent}${open2}>`);
+        f.i = 0;
+      }
+      if (f.i < node.children.length) {
+        stack.push({ node: node.children[f.i++], indent: indent.length < 80 ? `${indent}  ` : indent, i: -1 });
+      } else {
+        out.push(`${indent}</${node.name}>`);
+        stack.pop();
+      }
+    }
+    return out.join("\n");
+  }
+  function serializeDocument(root) {
+    return `<?xml version="1.0" encoding="utf-8"?>
+${serializeElement(root)}
+`;
+  }
+  function xmlDateTime(value) {
+    if (value == null || value === "") return void 0;
+    let d;
+    if (value instanceof Date) d = value;
+    else if (typeof value === "string") {
+      const s = value.trim();
+      d = new Date(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s) ? `${s}Z` : s);
+    } else return void 0;
+    if (Number.isNaN(d.getTime())) return void 0;
+    const year = d.getUTCFullYear();
+    if (year < 1 || year > 9999) return void 0;
+    return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
+  // app/js/refi/serialize.js
+  var PROJECT_NS = "urn:QDA-XML:project:1.0";
+  var CODEBOOK_NS = "urn:QDA-XML:codebook:1.0";
+  var GUID_RE = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})$/;
+  var RGB_RE = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
+  var DIRECTIONS = /* @__PURE__ */ new Set(["Associative", "OneWay", "Bidirectional"]);
+  var VALUE_ELEMENT = {
+    Text: "TextValue",
+    Boolean: "BooleanValue",
+    Integer: "IntegerValue",
+    Float: "FloatValue",
+    Date: "DateValue",
+    DateTime: "DateTimeValue"
+  };
+  var VALUE_FORMS = {
+    Boolean: /^(true|false|1|0)$/,
+    Integer: /^[+-]?\d+$/,
+    Float: /^[+-]?(\d+(\.\d*)?|\.\d+)$/,
+    Date: /^\d{4}-\d{2}-\d{2}(Z|[+-]\d{2}:\d{2})?$/
+  };
+  var guidKey = (g) => String(g ?? "").replace(/^\{|\}$/g, "").toLowerCase();
+  var color = (c) => typeof c === "string" && RGB_RE.test(c.trim()) ? c.trim() : void 0;
+  var nameOr = (n, fallback) => n != null && String(n).trim() !== "" ? String(n) : fallback;
+  function makeContext(model) {
+    const users = new Set((model.users || []).map((u) => guidKey(u.guid)));
+    return { user: (g) => g && users.has(guidKey(g)) ? g : void 0 };
+  }
+  var noteRefs2 = (guids) => (guids || []).map((g) => el("NoteRef", { targetGUID: g }));
+  function codingEl(c, ctx) {
+    return el("Coding", { guid: c.guid, creatingUser: ctx.user(c.creatingUser), creationDateTime: xmlDateTime(c.creationDateTime) }, [
+      el("CodeRef", { targetGUID: c.codeGuid }),
+      ...noteRefs2(c.noteGuids)
+    ]);
+  }
+  function selectionEl(s, ctx) {
+    return el("PlainTextSelection", {
+      guid: s.guid,
+      name: s.name,
+      startPosition: s.start,
+      endPosition: s.end,
+      creatingUser: ctx.user(s.creatingUser),
+      creationDateTime: xmlDateTime(s.creationDateTime),
+      modifyingUser: ctx.user(s.modifyingUser),
+      modifiedDateTime: xmlDateTime(s.modifiedDateTime)
+    }, [
+      textEl("Description", s.description),
+      ...(s.codings || []).map((c) => codingEl(c, ctx)),
+      ...noteRefs2(s.noteGuids)
+    ]);
+  }
+  function variableValueEl(v) {
+    const type = VALUE_ELEMENT[v.type] ? v.type : "Text";
+    let value = v.value == null ? "" : String(v.value);
+    if (type === "DateTime") value = xmlDateTime(value) || "";
+    else if (VALUE_FORMS[type]) value = value.trim();
+    if (type !== "Text" && !(type === "DateTime" ? value : VALUE_FORMS[type].test(value))) return null;
+    return el("VariableValue", {}, [
+      el("VariableRef", { targetGUID: v.variableGuid }),
+      textEl(VALUE_ELEMENT[type], value, {}, { allowEmpty: true })
+    ]);
+  }
+  var sourceDateAttrs = (s, ctx) => ({
+    creatingUser: ctx.user(s.creatingUser),
+    creationDateTime: xmlDateTime(s.creationDateTime),
+    modifyingUser: ctx.user(s.modifyingUser),
+    modifiedDateTime: xmlDateTime(s.modifiedDateTime)
+  });
+  function textSourceEl(tag, s, ctx) {
+    const hasPath = !!s.plainTextPath;
+    return el(tag, {
+      guid: s.guid,
+      name: s.name,
+      richTextPath: s.richTextPath,
+      plainTextPath: s.plainTextPath,
+      ...sourceDateAttrs(s, ctx)
+    }, [
+      textEl("Description", s.description),
+      hasPath ? null : textEl("PlainTextContent", s.plainTextContent ?? "", {}, { allowEmpty: true }),
+      ...(s.selections || []).map((sel) => selectionEl(sel, ctx)),
+      ...(s.codings || []).map((c) => codingEl(c, ctx)),
+      ...noteRefs2(s.noteGuids),
+      ...(s.variableValues || []).map(variableValueEl)
+    ]);
+  }
+  function sourceEl(s, ctx) {
+    if (s.type === "pdf") {
+      return el("PDFSource", { guid: s.guid, name: s.name, path: s.path, currentPath: s.currentPath, ...sourceDateAttrs(s, ctx) }, [
+        textEl("Description", s.description),
+        s.representation ? textSourceEl("Representation", s.representation, ctx) : null,
+        ...(s.codings || []).map((c) => codingEl(c, ctx)),
+        ...noteRefs2(s.noteGuids),
+        ...(s.variableValues || []).map(variableValueEl)
+      ]);
+    }
+    return textSourceEl("TextSource", s, ctx);
+  }
+  function codeEls(codes, { withNotes }) {
+    const roots = [];
+    const stack = [...codes || []].reverse().map((c) => ({ c, parent: null }));
+    while (stack.length) {
+      const { c, parent } = stack.pop();
+      const e = el("Code", { guid: c.guid, name: nameOr(c.name, "Unnamed code"), isCodable: c.isCodable !== false, color: color(c.color) }, [
+        textEl("Description", c.description),
+        ...withNotes ? noteRefs2(c.noteGuids) : []
+      ]);
+      (parent ? parent.children : roots).push(e);
+      for (const ch of [...c.children || []].reverse()) stack.push({ c: ch, parent: e });
+    }
+    return roots;
+  }
+  var nonEmpty = (name, items) => items && items.length ? el(name, {}, items) : null;
+  function failIfProblems(problems, what) {
+    if (!problems.length) return;
+    const err2 = new Error(`${what} failed its integrity check:
+- ${problems.slice(0, 20).join("\n- ")}`);
+    err2.problems = problems;
+    throw err2;
+  }
+  function toQde(model) {
+    failIfProblems(checkIntegrity(model), "REFI-QDA project");
+    const ctx = makeContext(model);
+    const root = el("Project", {
+      xmlns: PROJECT_NS,
+      name: nameOr(model.name, "Untitled Project"),
+      origin: model.origin,
+      creatingUserGUID: ctx.user(model.creatingUserGUID),
+      creationDateTime: xmlDateTime(model.creationDateTime),
+      modifyingUserGUID: ctx.user(model.modifyingUserGUID),
+      modifiedDateTime: xmlDateTime(model.modifiedDateTime)
+    }, [
+      nonEmpty("Users", (model.users || []).map((u) => el("User", { guid: u.guid, name: u.name }))),
+      model.codes && model.codes.length ? el("CodeBook", {}, [el("Codes", {}, codeEls(model.codes, { withNotes: true }))]) : null,
+      nonEmpty("Variables", (model.variables || []).map((v) => el("Variable", { guid: v.guid, name: nameOr(v.name, "Variable"), typeOfVariable: VALUE_ELEMENT[v.type] ? v.type : "Text" }, [textEl("Description", v.description)]))),
+      nonEmpty("Sources", (model.sources || []).map((s) => sourceEl(s, ctx))),
+      nonEmpty("Notes", (model.notes || []).map((n) => textSourceEl("Note", n, ctx))),
+      nonEmpty("Links", (model.links || []).map((l) => el("Link", {
+        guid: l.guid,
+        name: l.name,
+        direction: DIRECTIONS.has(l.direction) ? l.direction : void 0,
+        color: color(l.color),
+        originGUID: l.originGUID,
+        targetGUID: l.targetGUID
+      }, noteRefs2(l.noteGuids)))),
+      nonEmpty("Sets", (model.sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
+        textEl("Description", s.description),
+        ...(s.memberCodes || []).map((g) => el("MemberCode", { targetGUID: g })),
+        ...(s.memberSources || []).map((g) => el("MemberSource", { targetGUID: g })),
+        ...(s.memberNotes || []).map((g) => el("MemberNote", { targetGUID: g }))
+      ]))),
+      textEl("Description", model.description),
+      ...noteRefs2(model.projectNoteGuids)
+    ]);
+    return serializeDocument(root);
+  }
+  function toQdc({ origin, codes, sets }) {
+    const problems = [];
+    const seen = /* @__PURE__ */ new Set();
+    walkCodes(codes, (c) => checkGuid(c.guid, `code "${c.name}"`, problems, seen));
+    const codeGuids = /* @__PURE__ */ new Set();
+    walkCodes(codes, (c) => codeGuids.add(guidKey(c.guid)));
+    for (const s of sets || []) {
+      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
+      for (const g of s.memberCodes || []) if (!codeGuids.has(guidKey(g))) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
+    }
+    if (!codes || !codes.length) problems.push("there are no codes to export");
+    failIfProblems(problems, "REFI-QDA codebook");
+    const root = el("CodeBook", { xmlns: CODEBOOK_NS, origin }, [
+      el("Codes", {}, codeEls(codes, { withNotes: false })),
+      nonEmpty("Sets", (sets || []).map((s) => el("Set", { guid: s.guid, name: nameOr(s.name, "Set") }, [
+        textEl("Description", s.description),
+        ...(s.memberCodes || []).map((g) => el("MemberCode", { guid: g }))
+      ])))
+    ]);
+    return serializeDocument(root);
+  }
+  function walkCodes(codes, fn) {
+    const stack = [...codes || []].reverse();
+    while (stack.length) {
+      const c = stack.pop();
+      fn(c);
+      for (const ch of [...c.children || []].reverse()) stack.push(ch);
+    }
+  }
+  function checkGuid(guid, what, problems, seen) {
+    if (!guid || !GUID_RE.test(guid)) problems.push(`${what} has an invalid GUID: ${guid}`);
+    else if (seen.has(guidKey(guid))) problems.push(`duplicate GUID ${guid} (${what})`);
+    else seen.add(guidKey(guid));
+  }
+  var validPosition = (n) => Number.isSafeInteger(n) && n >= 0;
+  function checkIntegrity(model) {
+    const problems = [];
+    const seen = /* @__PURE__ */ new Set();
+    const codes = /* @__PURE__ */ new Set(), notes = /* @__PURE__ */ new Set(), sources = /* @__PURE__ */ new Set(), variables = /* @__PURE__ */ new Set();
+    const has = (set, g) => set.has(guidKey(g));
+    for (const u of model.users || []) checkGuid(u.guid, `user "${u.name}"`, problems, seen);
+    walkCodes(model.codes, (c) => {
+      checkGuid(c.guid, `code "${c.name}"`, problems, seen);
+      codes.add(guidKey(c.guid));
+    });
+    for (const v of model.variables || []) {
+      checkGuid(v.guid, `variable "${v.name}"`, problems, seen);
+      variables.add(guidKey(v.guid));
+    }
+    for (const n of model.notes || []) {
+      checkGuid(n.guid, `note "${n.name}"`, problems, seen);
+      notes.add(guidKey(n.guid));
+    }
+    const checkNotes = (guids, what) => {
+      for (const g of guids || []) if (!has(notes, g)) problems.push(`${what} refers to a note that doesn't exist (${g})`);
+    };
+    walkCodes(model.codes, (c) => checkNotes(c.noteGuids, `code "${c.name}"`));
+    const checkCoding = (c, what) => {
+      checkGuid(c.guid, `coding in ${what}`, problems, seen);
+      if (!has(codes, c.codeGuid)) problems.push(`a coding in ${what} refers to a code that doesn't exist (${c.codeGuid})`);
+      checkNotes(c.noteGuids, `coding ${c.guid}`);
+    };
+    const checkTextSource = (s, what) => {
+      for (const sel of s.selections || []) {
+        checkGuid(sel.guid, `selection in ${what}`, problems, seen);
+        if (!(validPosition(sel.start) && validPosition(sel.end) && sel.start <= sel.end)) {
+          problems.push(`a selection in ${what} has invalid positions ${sel.start}–${sel.end}`);
+        } else if (Number.isInteger(s.textLength) && sel.end > s.textLength) {
+          problems.push(`a selection in ${what} ends at ${sel.end}, beyond the text length ${s.textLength}`);
+        }
+        for (const c of sel.codings || []) checkCoding(c, what);
+        checkNotes(sel.noteGuids, `selection ${sel.guid}`);
+      }
+      for (const c of s.codings || []) checkCoding(c, what);
+      checkNotes(s.noteGuids, what);
+      for (const vv of s.variableValues || []) if (!has(variables, vv.variableGuid)) problems.push(`${what} refers to a variable that doesn't exist (${vv.variableGuid})`);
+    };
+    for (const s of model.sources || []) {
+      const what = `source "${s.name}"`;
+      checkGuid(s.guid, what, problems, seen);
+      sources.add(guidKey(s.guid));
+      if (s.type === "pdf") {
+        if (!s.path) problems.push(`${what} has no file path`);
+        if (s.representation) {
+          checkGuid(s.representation.guid, `text of ${what}`, problems, seen);
+          checkTextSource(s.representation, `text of ${what}`);
+        }
+        for (const c of s.codings || []) checkCoding(c, what);
+        checkNotes(s.noteGuids, what);
+      } else {
+        checkTextSource(s, what);
+      }
+    }
+    const all = new Set(seen);
+    for (const l of model.links || []) {
+      checkGuid(l.guid, `link ${l.guid}`, problems, seen);
+      for (const g of [l.originGUID, l.targetGUID]) if (!all.has(guidKey(g))) problems.push(`link ${l.guid} refers to something that doesn't exist (${g})`);
+      checkNotes(l.noteGuids, `link ${l.guid}`);
+    }
+    for (const s of model.sets || []) {
+      checkGuid(s.guid, `set "${s.name}"`, problems, seen);
+      for (const g of s.memberCodes || []) if (!has(codes, g)) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
+      for (const g of s.memberSources || []) if (!has(sources, g)) problems.push(`set "${s.name}" refers to a document that doesn't exist (${g})`);
+      for (const g of s.memberNotes || []) if (!has(notes, g)) problems.push(`set "${s.name}" refers to a note that doesn't exist (${g})`);
+    }
+    checkNotes(model.projectNoteGuids, "the project");
+    return problems;
+  }
+
+  // app/js/parsers/text.js
+  async function parseText(file) {
+    const text = await file.text();
+    return {
+      type: "text",
+      text,
+      pages: [{ pageNum: 1, text }]
+    };
+  }
+
+  // app/js/parsers/vtt.js
+  async function parseVTT(file) {
+    const text = typeof file === "string" ? file : await file.text();
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const cues = [];
+    const speakerSet = /* @__PURE__ */ new Set();
+    let i2 = 0;
+    if (lines[i2] && lines[i2].startsWith("WEBVTT")) {
+      i2++;
+      while (i2 < lines.length && lines[i2].trim() !== "") i2++;
+      i2++;
+    }
+    while (i2 < lines.length) {
+      while (i2 < lines.length && lines[i2].trim() === "") i2++;
+      if (i2 >= lines.length) break;
+      let cueId = null;
+      if (i2 + 1 < lines.length && lines[i2 + 1].includes("-->")) {
+        cueId = lines[i2].trim();
+        i2++;
+      }
+      if (!lines[i2] || !lines[i2].includes("-->")) {
+        i2++;
+        continue;
+      }
+      const tsMatch = lines[i2].match(
+        /(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})/
+      );
+      if (!tsMatch) {
+        i2++;
+        continue;
+      }
+      const startTime = normalizeTimestamp(tsMatch[1]);
+      const endTime = normalizeTimestamp(tsMatch[2]);
+      i2++;
+      const textLines = [];
+      while (i2 < lines.length && lines[i2].trim() !== "") {
+        textLines.push(lines[i2]);
+        i2++;
+      }
+      const rawText = textLines.join(" ");
+      const { speaker, text: cueText } = extractSpeaker(rawText);
+      if (speaker) speakerSet.add(speaker);
+      cues.push({
+        index: cues.length,
+        cueId,
+        startTime,
+        endTime,
+        speaker: speaker || null,
+        text: cueText
+      });
+    }
+    return {
+      type: "transcript-vtt",
+      cues,
+      speakers: Array.from(speakerSet),
+      text: cues.map((c) => c.text).join("\n")
+    };
+  }
+  function extractSpeaker(text) {
+    if (text.trimStart().startsWith("<v ")) {
+      const closeAngle = text.indexOf(">");
+      if (closeAngle > 3) {
+        const speaker = text.substring(text.indexOf("<v ") + 3, closeAngle).trim();
+        const rest = text.substring(closeAngle + 1);
+        return { speaker, text: stripHtml(rest).trim() };
+      }
+    }
+    const cleaned = stripHtml(text);
+    const match = cleaned.match(/^([^:]{1,50}):\s*(.+)$/s);
+    if (match) {
+      return { speaker: match[1].trim(), text: match[2].trim() };
+    }
+    return { speaker: null, text: cleaned.trim() };
+  }
+  function stripHtml(text) {
+    return text.replace(/<[^>]*>/g, "");
+  }
+  function normalizeTimestamp(ts) {
+    const parts = ts.replace(",", ".").split(":");
+    if (parts.length === 2) {
+      return "00:" + parts.join(":");
+    }
+    return parts.join(":");
+  }
+
+  // app/js/parsers/srt.js
+  async function parseSRT(file) {
+    const text = typeof file === "string" ? file : await file.text();
+    const blocks = text.replace(/\r\n/g, "\n").trim().split(/\n\s*\n/);
+    const cues = [];
+    const speakerSet = /* @__PURE__ */ new Set();
+    for (const block of blocks) {
+      const lines = block.trim().split("\n");
+      if (lines.length < 3) continue;
+      const tsMatch = lines[1].match(
+        /(\d{2}:\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[.,]\d{3})/
+      );
+      if (!tsMatch) continue;
+      const startTime = tsMatch[1].replace(",", ".");
+      const endTime = tsMatch[2].replace(",", ".");
+      const rawText = lines.slice(2).join(" ").replace(/<[^>]*>/g, "");
+      const { speaker, text: cueText } = extractSpeaker2(rawText);
+      if (speaker) speakerSet.add(speaker);
+      cues.push({
+        index: cues.length,
+        startTime,
+        endTime,
+        speaker: speaker || null,
+        text: cueText
+      });
+    }
+    return {
+      type: "transcript-srt",
+      cues,
+      speakers: Array.from(speakerSet),
+      text: cues.map((c) => c.text).join("\n")
+    };
+  }
+  function extractSpeaker2(text) {
+    const match = text.match(/^([^:]{1,50}):\s*(.+)$/s);
+    if (match) {
+      return { speaker: match[1].trim(), text: match[2].trim() };
+    }
+    return { speaker: null, text: text.trim() };
+  }
+
+  // app/js/parsers/zoom-json.js
+  async function parseZoomJSON(file) {
+    const text = typeof file === "string" ? file : await file.text();
+    const data = JSON.parse(text);
+    const speakerSet = /* @__PURE__ */ new Set();
+    const cues = [];
+    const timeline = data.timeline || data.segments || data.results || [];
+    for (let i2 = 0; i2 < timeline.length; i2++) {
+      const entry = timeline[i2];
+      const speaker = entry.speaker_name || entry.speaker || entry.username || null;
+      if (speaker) speakerSet.add(speaker);
+      const startMs = entry.start_time || entry.start || entry.startTime || 0;
+      const endMs = entry.end_time || entry.end || entry.endTime || 0;
+      cues.push({
+        index: i2,
+        startTime: msToTimestamp(startMs),
+        endTime: msToTimestamp(endMs),
+        speaker,
+        text: (entry.text || entry.content || "").trim()
+      });
+    }
+    return {
+      type: "transcript-zoom-json",
+      cues,
+      speakers: Array.from(speakerSet),
+      meetingTopic: data.meeting_topic || data.topic || "",
+      text: cues.map((c) => c.text).join("\n")
+    };
+  }
+  function msToTimestamp(ms) {
+    const totalSec = Math.floor(ms / 1e3);
+    const hours = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+    const minutes = String(Math.floor(totalSec % 3600 / 60)).padStart(2, "0");
+    const seconds = String(totalSec % 60).padStart(2, "0");
+    const millis = String(ms % 1e3).padStart(3, "0");
+    return `${hours}:${minutes}:${seconds}.${millis}`;
+  }
+
+  // app/js/parsers/docx.js
+  async function parseDOCX(file) {
+    const arrayBuffer = await file.arrayBuffer();
+    const result = await mammoth.convertToHtml({ arrayBuffer });
+    const textResult = await mammoth.extractRawText({ arrayBuffer });
+    const text = textResult.value;
+    if (isTeamsTranscript(text)) {
+      return parseTeamsTranscript(text);
+    }
+    return {
+      type: "docx",
+      html: result.value,
+      text,
+      messages: result.messages,
+      pages: [{ pageNum: 1, text }]
+    };
+  }
+  function isTeamsTranscript(text) {
+    const lines = text.split("\n").slice(0, 30);
+    const tsPattern = /^\d+:\d+:\d+\.\d+\s*-->\s*\d+:\d+:\d+\.\d+/;
+    if (lines.some((l) => l.trim() === "WEBVTT")) return false;
+    const matches = lines.filter((l) => tsPattern.test(l.trim()));
+    return matches.length >= 2;
+  }
+  function parseTeamsTranscript(text) {
+    const lines = text.split("\n");
+    const cues = [];
+    const speakerSet = /* @__PURE__ */ new Set();
+    const tsPattern = /^(\d+:\d+:\d+\.\d+)\s*-->\s*(\d+:\d+:\d+\.\d+)/;
+    let i2 = 0;
+    while (i2 < lines.length) {
+      const line = lines[i2].trim();
+      if (!line) {
+        i2++;
+        continue;
+      }
+      const tsMatch = line.match(tsPattern);
+      if (!tsMatch) {
+        i2++;
+        continue;
+      }
+      const startTime = normalizeTeamsTimestamp(tsMatch[1]);
+      const endTime = normalizeTeamsTimestamp(tsMatch[2]);
+      i2++;
+      while (i2 < lines.length && !lines[i2].trim()) i2++;
+      const speaker = i2 < lines.length ? lines[i2].trim() : "";
+      if (speaker) speakerSet.add(speaker);
+      i2++;
+      const textLines = [];
+      while (i2 < lines.length) {
+        const nextLine = lines[i2].trim();
+        if (!nextLine || tsPattern.test(nextLine)) break;
+        textLines.push(nextLine);
+        i2++;
+      }
+      cues.push({
+        index: cues.length,
+        startTime,
+        endTime,
+        speaker: speaker || null,
+        text: textLines.join(" ")
+      });
+    }
+    return {
+      type: "transcript-teams-docx",
+      cues,
+      speakers: Array.from(speakerSet),
+      text: cues.map((c) => c.text).join("\n")
+    };
+  }
+  function normalizeTeamsTimestamp(ts) {
+    const parts = ts.split(":");
+    while (parts.length < 3) parts.unshift("0");
+    const [h, m, sAndMs] = parts;
+    const [sec, ms] = sAndMs.split(".");
+    return `${h.padStart(2, "0")}:${m.padStart(2, "0")}:${sec.padStart(2, "0")}.${(ms || "0").padEnd(3, "0")}`;
+  }
+
+  // app/js/parsers/pdf.js
+  async function parsePDF(file) {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdfjsLib = window.pdfjsLib;
+    if (!pdfjsLib) throw new Error("PDF.js library not loaded");
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pages = [];
+    const allText = [];
+    for (let i2 = 1; i2 <= pdf.numPages; i2++) {
+      const page = await pdf.getPage(i2);
+      const textContent = await page.getTextContent();
+      const viewport = page.getViewport({ scale: 1 });
+      const items = textContent.items.map((item) => ({
+        str: item.str,
+        x: item.transform[4],
+        y: viewport.height - item.transform[5],
+        width: item.width,
+        height: item.height,
+        fontName: item.fontName
+      }));
+      const pageText = textContent.items.map((item) => item.str).join(" ");
+      allText.push(pageText);
+      pages.push({
+        pageNum: i2,
+        text: pageText,
+        items,
+        width: viewport.width,
+        height: viewport.height
+      });
+    }
+    return {
+      type: "pdf",
+      pages,
+      text: allText.join("\n\n"),
+      pageCount: pdf.numPages
+    };
+  }
+
+  // app/js/utils/export.js
+  function notesToCSV(notes, nameOf = (id) => id) {
+    const header = "Note ID,Title,Type,Tags,Linked Type,Linked ID,Content,Created By,Created,Modified By,Modified";
+    const active2 = (notes || []).filter((n) => !n.deleted);
+    const rows = active2.map((n) => [
+      n.id,
+      csvEscape(n.title || ""),
+      csvEscape(n.type || ""),
+      csvEscape((n.tags || []).join("; ")),
+      csvEscape(n.linkedTo?.type || ""),
+      csvEscape(n.linkedTo?.id || ""),
+      csvEscape(n.content || ""),
+      csvEscape(nameOf(n.createdBy) || ""),
+      n.created || "",
+      csvEscape(nameOf(n.modifiedBy) || ""),
+      n.modified || ""
+    ].join(","));
+    return [header, ...rows].join("\n");
+  }
+  function themesToCSV(themes, codes, codings, nameOf = (id) => id) {
+    const codeMap = {};
+    for (const c of codes || []) codeMap[c.id] = c;
+    const segCounts = {};
+    for (const coding of Object.values(codings || {})) {
+      for (const seg of coding.segments || []) {
+        const cid = seg.codeId;
+        segCounts[cid] = (segCounts[cid] || 0) + 1;
+      }
+    }
+    const header = "Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified";
+    const active2 = (themes || []).filter((t) => !t.deleted);
+    const rows = active2.map((t) => {
+      const codeNames = (t.codeIds || []).map((id) => codeMap[id]?.name || "").filter(Boolean);
+      const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+      return [
+        t.id,
+        csvEscape(t.name || ""),
+        csvEscape(t.description || ""),
+        t.color || "",
+        (t.codeIds || []).length,
+        segCount,
+        csvEscape(codeNames.join("; ")),
+        csvEscape(nameOf(t.createdBy) || ""),
+        t.created || "",
+        csvEscape(nameOf(t.modifiedBy) || ""),
+        t.modified || ""
+      ].join(",");
+    });
+    return [header, ...rows].join("\n");
+  }
+  function allCodedSegmentsToCSV(codings, sources, codes, nameOf = (id) => id) {
+    const sourceMap = {};
+    for (const s of sources || []) sourceMap[s.id] = s;
+    const codeMap = {};
+    for (const c of codes || []) codeMap[c.id] = c;
+    const header = "Segment ID,Document,Location,Speaker,Text,Code,Code Color,Coded By,Coded At";
+    const rows = [];
+    for (const [sourceId, coding] of Object.entries(codings || {})) {
+      const src = sourceMap[sourceId];
+      const docName = src ? src.title : sourceId;
+      for (const seg of coding.segments || []) {
+        if (seg.deleted) continue;
+        const code = codeMap[seg.codeId];
+        const location = seg.start?.page ? `Page ${seg.start.page}` : seg.start?.cueIndex != null ? `Cue ${seg.start.cueIndex}` : `Offset ${seg.start?.offset || 0}`;
+        rows.push([
+          seg.id,
+          csvEscape(docName),
+          csvEscape(location),
+          csvEscape(seg.speaker || ""),
+          csvEscape(seg.text || ""),
+          csvEscape(code?.name || ""),
+          code?.color || "",
+          csvEscape(nameOf(seg.createdBy) || ""),
+          seg.created || ""
+        ].join(","));
+      }
+    }
+    return [header, ...rows].join("\n");
+  }
+  function queryResultsToCSV(results, query, sources, nameOf = (id) => id) {
+    const sourceMap = {};
+    for (const s of sources || []) sourceMap[s.id] = s;
+    const header = "Segment ID,Document,Location,Speaker,Text,Code,Coded By,Coded At";
+    const rows = results.map((r) => {
+      const src = sourceMap[r.sourceId];
+      const docName = src ? src.title : r.sourceId;
+      const location = r.segment.start?.page ? `Page ${r.segment.start.page}` : r.segment.start?.cueIndex != null ? `Cue ${r.segment.start.cueIndex}` : `Offset ${r.segment.start?.offset || 0}`;
+      return [
+        r.segment.id,
         csvEscape(docName),
         csvEscape(location),
-        csvEscape(seg.speaker || ''),
-        csvEscape(seg.text || ''),
-        csvEscape(code?.name || ''),
-        code?.color || '',
-        csvEscape(seg.createdBy || ''),
-        seg.created || ''
-      ].join(','));
-    }
+        csvEscape(r.segment.speaker || ""),
+        csvEscape(r.segment.text),
+        csvEscape(r.code?.name || ""),
+        csvEscape(nameOf(r.segment.createdBy) || ""),
+        r.segment.created
+      ].join(",");
+    });
+    return [header, ...rows].join("\n");
   }
-  return [header, ...rows].join('\n');
-}
-
-function queryResultsToCSV(results, query, sources) {
-  const sourceMap = {};
-  for (const s of (sources || [])) sourceMap[s.id] = s;
-
-  const header = 'Segment ID,Document,Location,Speaker,Text,Code,Coded By,Coded At';
-  const rows = results.map(r => {
-    const src = sourceMap[r.sourceId];
-    const docName = src ? src.title : r.sourceId;
-    const location = r.segment.start?.page ? `Page ${r.segment.start.page}` :
-                     r.segment.start?.cueIndex != null ? `Cue ${r.segment.start.cueIndex}` :
-                     `Offset ${r.segment.start?.offset || 0}`;
-    return [
-      r.segment.id,
-      csvEscape(docName),
-      csvEscape(location),
-      csvEscape(r.segment.speaker || ''),
-      csvEscape(r.segment.text),
-      csvEscape(r.code?.name || ''),
-      r.segment.createdBy,
-      r.segment.created
-    ].join(',');
-  });
-
-  return [header, ...rows].join('\n');
-}
-
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function downloadCSV(csvString, filename) {
-  const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, filename);
-}
-
-function downloadDataURL(dataURL, filename) {
-  const a = document.createElement('a');
-  a.href = dataURL;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-}
-
-/**
- * Generate a printable HTML codebook and open browser print dialog.
- */
-function printCodebookPDF(codes, segmentCounts = {}) {
-  const active = codes.filter(c => !c.deleted);
-  const codeMap = {};
-  for (const c of active) codeMap[c.id] = c;
-
-  function renderCodeRow(code, depth) {
-    const parent = code.parentId ? (codeMap[code.parentId]?.name || '') : '';
-    const count = segmentCounts[code.id] || 0;
-    const indent = depth * 20;
-    return `
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  function downloadCSV(csvString, filename) {
+    const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+    downloadBlob(blob, filename);
+  }
+  function downloadDataURL(dataURL, filename) {
+    const a = document.createElement("a");
+    a.href = dataURL;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  function printCodebookPDF(codes, segmentCounts = {}) {
+    const active2 = codes.filter((c) => !c.deleted);
+    const codeMap = {};
+    for (const c of active2) codeMap[c.id] = c;
+    function renderCodeRow(code, depth) {
+      const parent = code.parentId ? codeMap[code.parentId]?.name || "" : "";
+      const count = segmentCounts[code.id] || 0;
+      const indent = depth * 20;
+      return `
       <tr>
         <td style="padding-left:${indent + 8}px;">
-          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${code.color};margin-right:6px;vertical-align:middle;"></span>
+          <span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${safeColor(code.color)};margin-right:6px;vertical-align:middle;"></span>
           <strong>${esc(code.name)}</strong>
         </td>
         <td>${esc(parent)}</td>
@@ -1699,24 +4779,22 @@ function printCodebookPDF(codes, segmentCounts = {}) {
         <td style="text-align:center;">${count}</td>
       </tr>
     `;
-  }
-
-  function buildTree(codes) {
-    const roots = codes.filter(c => !c.parentId);
-    function children(parentId) {
-      return codes.filter(c => c.parentId === parentId);
     }
-    function renderNode(code, depth) {
-      let html = renderCodeRow(code, depth);
-      for (const child of children(code.id)) {
-        html += renderNode(child, depth + 1);
+    function buildTree(codes2) {
+      const roots = codes2.filter((c) => !c.parentId);
+      function children(parentId) {
+        return codes2.filter((c) => c.parentId === parentId);
       }
-      return html;
+      function renderNode(code, depth) {
+        let html2 = renderCodeRow(code, depth);
+        for (const child of children(code.id)) {
+          html2 += renderNode(child, depth + 1);
+        }
+        return html2;
+      }
+      return roots.map((c) => renderNode(c, 0)).join("");
     }
-    return roots.map(c => renderNode(c, 0)).join('');
-  }
-
-  const html = `<!DOCTYPE html><html><head><title>Codebook</title>
+    const html = `<!DOCTYPE html><html><head><title>Codebook</title>
     <style>
       body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px; padding: 24px; }
       h1 { font-size: 20px; margin-bottom: 16px; }
@@ -1726,840 +4804,4256 @@ function printCodebookPDF(codes, segmentCounts = {}) {
       @media print { body { padding: 0; } }
     </style></head><body>
     <h1>Codebook</h1>
-    <p style="color:#666;margin-bottom:16px;">Generated ${new Date().toLocaleDateString()} &mdash; ${active.length} codes</p>
+    <p style="color:#666;margin-bottom:16px;">Generated ${(/* @__PURE__ */ new Date()).toLocaleDateString()} &mdash; ${active2.length} codes</p>
     <table>
       <thead><tr><th>Code</th><th>Parent</th><th>Description</th><th>Segments</th></tr></thead>
-      <tbody>${buildTree(active)}</tbody>
+      <tbody>${buildTree(active2)}</tbody>
     </table>
   </body></html>`;
+    const win = window.open("", "_blank");
+    win.document.write(html);
+    win.document.close();
+    win.print();
+  }
+  function esc(str3) {
+    if (!str3) return "";
+    return str3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
 
-  const win = window.open('', '_blank');
-  win.document.write(html);
-  win.document.close();
-  win.print();
-}
+  // app/js/version.js
+  var KOALI_VERSION = "0.2.0";
+  var KOALI_ORIGIN = `Koali ${KOALI_VERSION}`;
 
-function esc(str) {
-  if (!str) return '';
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-// ── js/state.js ──
-
-/**
- * KoaliState — path-based pub/sub state container.
- * Components subscribe to dot-separated paths (e.g. 'codebook.codes').
- * Mutations via set() notify all matching subscribers.
- */
-class KoaliState {
-  constructor() {
-    this._data = {
-      user: { id: null, displayName: '', color: '#2196F3' },
-      project: null,
-      codebook: { version: 1, modified: null, modifiedBy: null, codes: [] },
-      sources: { manifest: [], activeSourceId: null, groups: [] },
-      codings: {},
-      notes: { manifest: [], items: {} },
-      themes: { version: 1, themes: [] },
-      queries: { saved: [] },
-      activityLog: [],
-      conflicts: [],
-      ui: {
-        view: 'home',
-        panels: { left: true, right: true },
-        selectedText: null,
-        activeCodeId: null,
-        modal: null,
-        status: '',
-        activeTab: 'sources'
+  // app/js/components/refi-export.js
+  var PARSERS = {
+    "text": parseText,
+    "transcript-vtt": parseVTT,
+    "transcript-srt": parseSRT,
+    "transcript-zoom-json": parseZoomJSON,
+    "docx": parseDOCX,
+    "transcript-teams-docx": parseDOCX,
+    "pdf": parsePDF
+  };
+  var STATUS_LABELS = {
+    exact: "Exported",
+    shifted: "Exported",
+    relocated: "Exported",
+    ambiguous: "Exported — check it’s the right passage",
+    changed: "Exported — the document’s text has changed, check the passage",
+    unplaced: "Not exported — text not found in the document",
+    "missing-document": "Not exported — document couldn’t be read",
+    "deleted-code": "Not exported — its code was deleted"
+  };
+  var CACHE_TIMEOUT_MS = 4e3;
+  var plural3 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var quote3 = (s) => `“${s}”`;
+  var tick = () => new Promise((r) => setTimeout(r, 0));
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
+  }
+  function plausibleParse(type, parsed) {
+    if (!parsed || typeof parsed !== "object") return false;
+    if (type.startsWith("transcript-")) return Array.isArray(parsed.cues);
+    if (type === "docx") return typeof parsed.html === "string" || Array.isArray(parsed.cues);
+    if (type === "pdf") return Array.isArray(parsed.pages) && parsed.pages.every((p) => p && typeof p.text === "string");
+    return typeof parsed.text === "string";
+  }
+  async function loadLegacyDocument(source, storage2, { needBytes = false } = {}) {
+    const type = source.type || "";
+    let parsed = null;
+    try {
+      const cached = await withTimeout(storage2.getCached(`parsed-${source.id}`), CACHE_TIMEOUT_MS);
+      if (plausibleParse(type, cached)) parsed = cached;
+    } catch {
+    }
+    let file = null, problem = null;
+    if (!parsed || needBytes) {
+      try {
+        file = await storage2.readFile(`sources/${source.filename}`);
+      } catch (e) {
+        problem = e?.name === "NotFoundError" || e?.name === "TypeMismatchError" ? "missing" : "unreadable";
       }
-    };
-    this._subscribers = new Map();
-    this._dirty = new Set();
-    this._undoStack = [];
-    this._redoStack = [];
-  }
-
-  get(path) {
-    if (!path) return this._data;
-    const parts = path.split('.');
-    let current = this._data;
-    for (const part of parts) {
-      if (current == null) return undefined;
-      current = current[part];
-    }
-    return current;
-  }
-
-  set(path, value, { silent = false, trackDirty = true } = {}) {
-    const parts = path.split('.');
-    let current = this._data;
-    for (let i = 0; i < parts.length - 1; i++) {
-      if (current[parts[i]] == null) {
-        current[parts[i]] = {};
+      if (file && source.size && file.size !== source.size) {
+        file = null;
+        problem = "replaced";
       }
-      current = current[parts[i]];
     }
-    const lastKey = parts[parts.length - 1];
-    const oldValue = current[lastKey];
-    current[lastKey] = value;
-
-    if (trackDirty && !path.startsWith('ui.')) {
-      this._markDirty(path);
-    }
-
-    if (!silent) {
-      this._notify(path, value, oldValue);
-    }
-  }
-
-  subscribe(path, callback) {
-    if (!this._subscribers.has(path)) {
-      this._subscribers.set(path, new Set());
-    }
-    this._subscribers.get(path).add(callback);
-    return () => this.unsubscribe(path, callback);
-  }
-
-  unsubscribe(path, callback) {
-    const subs = this._subscribers.get(path);
-    if (subs) subs.delete(callback);
-  }
-
-  _notify(changedPath, newValue, oldValue) {
-    for (const [subPath, callbacks] of this._subscribers) {
-      if (changedPath.startsWith(subPath) || subPath.startsWith(changedPath)) {
-        for (const cb of callbacks) {
-          try {
-            cb(this.get(subPath), oldValue, changedPath);
-          } catch (e) {
-            console.error(`State subscriber error for path "${subPath}":`, e);
-          }
+    if (!parsed) {
+      const parser = PARSERS[type];
+      if (!parser) problem = problem || "unsupported";
+      else if (file) {
+        try {
+          parsed = await parser(file);
+        } catch {
+          parsed = null;
+        }
+        if (!plausibleParse(type, parsed) && !plausibleParse(parsed?.type || "", parsed)) {
+          parsed = null;
+          problem = "corrupt";
         }
       }
     }
-  }
-
-  _markDirty(path) {
-    const root = path.split('.')[0];
-    this._dirty.add(root);
-    if (path.startsWith('codings.')) {
-      const sourceId = path.split('.')[1];
-      this._dirty.add(`codings.${sourceId}`);
-    }
-  }
-
-  getDirtyPaths() {
-    return new Set(this._dirty);
-  }
-
-  clearDirty() {
-    this._dirty.clear();
-  }
-
-  get isDirty() {
-    return this._dirty.size > 0;
-  }
-
-  logActivity(action, summary) {
-    const log = this._data.activityLog || [];
-    log.push({
-      timestamp: new Date().toISOString(),
-      userId: this._data.user?.id || null,
-      action,
-      summary
-    });
-    if (log.length > 500) log.splice(0, log.length - 500);
-    this._data.activityLog = log;
-  }
-
-  canEdit() {
-    const project = this._data.project;
-    if (!project || !project.members || project.members.length === 0) return true;
-    const userId = this._data.user?.id;
-    const member = project.members.find(m => m.userId === userId);
-    if (!member) return true; // not in members list = owner/legacy
-    return member.role !== 'viewer';
-  }
-
-  snapshot() {
-    return JSON.parse(JSON.stringify(this._data));
-  }
-
-  restore(snapshot) {
-    this._data = snapshot;
-    this._notify('', this._data, null);
-  }
-
-  pushUndo() {
-    this._undoStack.push(this.snapshot());
-    if (this._undoStack.length > 50) this._undoStack.shift();
-    this._redoStack = [];
-  }
-
-  undo() {
-    if (this._undoStack.length === 0) return false;
-    this._redoStack.push(this.snapshot());
-    this.restore(this._undoStack.pop());
-    return true;
-  }
-
-  redo() {
-    if (this._redoStack.length === 0) return false;
-    this._undoStack.push(this.snapshot());
-    this.restore(this._redoStack.pop());
-    return true;
-  }
-}
-
-// ── js/storage.js ──
-
-/**
- * KoaliStorage — File System Access API + IndexedDB persistence.
- */
-class KoaliStorage {
-  constructor(state) {
-    this.state = state;
-    this.dirHandle = null;
-    this._autosaveTimer = null;
-    this._db = null;
-  }
-
-  get hasFileSystemAccess() {
-    return 'showDirectoryPicker' in window;
-  }
-
-  // ── File System Access API ──
-
-  async pickFolder() {
-    this.dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    return this.dirHandle;
-  }
-
-  async ensureDir(parentHandle, name) {
-    return parentHandle.getDirectoryHandle(name, { create: true });
-  }
-
-  async writeJSON(relativePath, data) {
-    const parts = relativePath.split('/');
-    let dir = this.dirHandle;
-    for (let i = 0; i < parts.length - 1; i++) {
-      dir = await this.ensureDir(dir, parts[i]);
-    }
-    const fileName = parts[parts.length - 1];
-    const fileHandle = await dir.getFileHandle(fileName, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(data, null, 2));
-    await writable.close();
-  }
-
-  async readJSON(relativePath) {
-    try {
-      const parts = relativePath.split('/');
-      let dir = this.dirHandle;
-      for (let i = 0; i < parts.length - 1; i++) {
-        dir = await dir.getDirectoryHandle(parts[i]);
+    let bytes = null;
+    if (parsed && needBytes && file) {
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
       }
-      const fileName = parts[parts.length - 1];
-      const fileHandle = await dir.getFileHandle(fileName);
-      const file = await fileHandle.getFile();
-      const text = await file.text();
-      return JSON.parse(text);
+    }
+    return { parsed, bytes, problem: parsed ? null : problem || "missing" };
+  }
+  async function loadCanonicalDocument(source, storage2, { needBytes = false } = {}) {
+    let text;
+    try {
+      text = await (await storage2.readFile(`sources/${source.textFile}`)).text();
     } catch (e) {
-      if (e.name === 'NotFoundError') return null;
+      return { text: null, problem: e?.name === "NotFoundError" || e?.name === "TypeMismatchError" ? "missing" : "unreadable" };
+    }
+    let render = null;
+    if (source.renderFile) {
+      try {
+        render = JSON.parse(await (await storage2.readFile(`sources/${source.renderFile}`)).text());
+      } catch {
+      }
+    }
+    let bytes = null;
+    if (needBytes && source.originalFile) {
+      try {
+        bytes = new Uint8Array(await (await storage2.readFile(`sources/${source.originalFile}`)).arrayBuffer());
+      } catch {
+      }
+    }
+    return { text, render, bytes, problem: null };
+  }
+  function documentProblemMessage(title, problem, lostCount) {
+    const lost = lostCount ? ` ${lostCount === 1 ? "Its coded segment wasn’t" : `Its ${lostCount} coded segments weren’t`} exported either.` : "";
+    const why = {
+      missing: "its file is missing from your project folder",
+      replaced: "the copy in your project folder has been replaced by a different file with the same name",
+      unreadable: "Koali couldn’t open its file (it may still be downloading from your cloud storage)",
+      corrupt: "its file couldn’t be read (it may be damaged)",
+      unsupported: "Koali can’t read this type of file"
+    }[problem] || "its file couldn’t be read";
+    return `${quote3(title)} wasn’t exported because ${why}.${lost}`;
+  }
+  async function convertLegacyProject(state2, storage2, onProgress = () => {
+  }, opts = {}) {
+    const { pdfAsText = true, includeDocx = true } = opts;
+    const manifest = Array.isArray(state2.get("sources.manifest")) ? state2.get("sources.manifest") : [];
+    const codings = opts.codings || state2.get("codings") || {};
+    const rows = [];
+    const totals = { exact: 0, shifted: 0, relocated: 0, ambiguous: 0, unplaced: 0 };
+    const missingDocs = [];
+    const sources = [];
+    const newCodings = {};
+    const noteCreated = new Map(Object.values(state2.get("notes.items") || {}).filter((n) => n?.id && n.created).map((n) => [n.id, n.created]));
+    const giveUp = (src, segments, problem) => {
+      missingDocs.push({ title: src.title, problem, segmentIds: segments.map((s) => s.id) });
+      sources.push({ ...src, text: null, textMissingReported: true });
+      newCodings[src.id] = { segments };
+      for (const seg of segments) rows.push({ source: src.title, seg, status: "missing-document", newText: "" });
+    };
+    for (let i2 = 0; i2 < manifest.length; i2++) {
+      const src = manifest[i2];
+      if (!src || !src.id) continue;
+      onProgress(`Preparing ${src.title} (${i2 + 1} of ${manifest.length})…`);
+      await tick();
+      const segments = (Array.isArray(codings[src.id]?.segments) ? codings[src.id].segments : []).filter(Boolean);
+      const needBytes = src.type === "docx" && includeDocx || src.type === "pdf" && !pdfAsText;
+      if (src.textModel === "canonical") {
+        const doc2 = await loadCanonicalDocument(src, storage2, { needBytes });
+        if (doc2.text == null) {
+          giveUp(src, segments, doc2.problem);
+          continue;
+        }
+        const checked = segments.map((seg) => {
+          const s = seg.start?.offset, e = seg.end?.offset;
+          if (seg.deleted || seg.unplaced) return seg;
+          if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > doc2.text.length || s >= e) {
+            totals.unplaced++;
+            rows.push({ source: src.title, seg, status: "unplaced", newText: "" });
+            return { ...seg, unplaced: true };
+          }
+          const now = doc2.text.slice(s, e);
+          const status = typeof seg.text === "string" && seg.text !== now ? "changed" : "exact";
+          totals[status] = (totals[status] || 0) + 1;
+          rows.push({ source: src.title, seg, status, newText: now });
+          return seg;
+        });
+        newCodings[src.id] = { segments: checked };
+        sources.push({ ...src, text: doc2.text, render: doc2.render, originalBytes: doc2.bytes });
+        continue;
+      }
+      const doc = await loadLegacyDocument(src, storage2, { needBytes });
+      if (!doc.parsed) {
+        giveUp(src, segments, doc.problem);
+        continue;
+      }
+      let mapping, result;
+      try {
+        mapping = buildLegacyMapping(src.type, doc.parsed);
+        result = remapSegments(mapping, segments, { noteCreated });
+      } catch {
+        giveUp(src, segments, "corrupt");
+        continue;
+      }
+      for (const [k, v] of Object.entries(result.counts)) totals[k] += v;
+      for (const seg of result.segments) rows.push({ source: src.title, seg, status: seg.status, newText: seg.text });
+      for (const seg of result.unplaced) rows.push({ source: src.title, seg, status: "unplaced", newText: "" });
+      newCodings[src.id] = { segments: [...result.segments, ...result.unplaced.map((s) => ({ ...s, unplaced: true }))] };
+      sources.push({ ...src, text: mapping.text, render: mapping.render, originalBytes: doc.bytes });
+    }
+    const me = state2.get("user") || {};
+    const users = me.id ? [{ id: me.id, name: me.displayName || "Me", color: me.color }] : [];
+    const known = Array.isArray(state2.get("project.users")) ? state2.get("project.users") : [];
+    for (const u of known) if (u?.id && u.id !== me.id) users.push({ id: u.id, name: u.name || "Coder", color: u.color });
+    const noteItems = state2.get("notes.items") || {};
+    const noteRefs3 = Array.isArray(state2.get("notes.manifest")) ? state2.get("notes.manifest") : [];
+    const notes = noteRefs3.map((r) => noteItems[r?.id]).filter(Boolean);
+    return {
+      input: {
+        project: state2.get("project") || {},
+        users,
+        codes: state2.get("codebook.codes") || [],
+        sources,
+        codings: newCodings,
+        notes,
+        themes: state2.get("themes.themes") || [],
+        groups: state2.get("sources.groups") || [],
+        queries: state2.get("queries.saved") || []
+      },
+      totals,
+      rows,
+      missingDocs,
+      /** Plain-language problems (for callers that only need "anything wrong?"). */
+      get issues() {
+        return missingDocs.map((d) => documentProblemMessage(d.title, d.problem, d.segmentIds.length));
+      }
+    };
+  }
+  function safeName(s, fallback = "koali-project") {
+    let n = String(s ?? "").replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
+    if (n.length > 100) n = n.slice(0, 100).trim();
+    return n || fallback;
+  }
+  async function chooseSaveTarget(suggestedName, description, mime, ext) {
+    if (typeof window.showSaveFilePicker !== "function") return { download: true, name: suggestedName };
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
+      return { handle, name: handle.name || suggestedName };
+    } catch (e) {
+      if (e?.name === "AbortError") return null;
+      return { download: true, name: suggestedName, fallbackReason: e?.message || "picker unavailable" };
+    }
+  }
+  async function writeTarget(target, bytes, mime) {
+    const blob = new Blob([bytes], { type: mime });
+    if (target.handle) {
+      let writable = null;
+      try {
+        writable = await target.handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return { savedAs: target.name, downloaded: false };
+      } catch (e) {
+        try {
+          await writable?.abort();
+        } catch {
+        }
+        downloadBlob(blob, target.name);
+        return { savedAs: target.name, downloaded: true, writeError: e?.message || String(e) };
+      }
+    }
+    downloadBlob(blob, target.name);
+    return { savedAs: target.name, downloaded: true, fallbackReason: target.fallbackReason };
+  }
+  var exporting = false;
+  function whenDialogFree(state2, fn) {
+    const modal = state2.get("ui.modal");
+    if (modal == null || modal === "settings") {
+      fn();
+      return;
+    }
+    const unsubscribe = state2.subscribe("ui.modal", (m) => {
+      if (m == null) {
+        unsubscribe();
+        fn();
+      }
+    });
+  }
+  async function saveWhenReady(state2, { bytes, name, description, mime, ext }) {
+    const save = async () => {
+      const target = await chooseSaveTarget(name, description, mime, ext);
+      if (!target) return null;
+      return writeTarget(target, bytes, mime);
+    };
+    const activationAlive = typeof navigator !== "undefined" && navigator.userActivation ? navigator.userActivation.isActive : true;
+    if (activationAlive || typeof window.showSaveFilePicker !== "function") return save();
+    return new Promise((resolve) => {
+      whenDialogFree(state2, () => {
+        const modal = document.getElementById("modal-content");
+        modal.innerHTML = `
+        <div class="modal-header"><h2>Your export is ready</h2><button class="modal-close" id="refi-ready-close">&times;</button></div>
+        <div class="modal-body"><p>Choose where to save <strong>${escapeHtml(name)}</strong>.</p></div>
+        <div class="modal-footer">
+          <button class="btn" id="refi-ready-cancel">Cancel</button>
+          <button class="btn btn-primary" id="refi-ready-save">Save…</button>
+        </div>`;
+        state2.set("ui.modal", "refi-ready", { trackDirty: false });
+        let done = false;
+        const finish = (result) => {
+          if (done) return;
+          done = true;
+          resolve(result);
+        };
+        const cancel = () => {
+          state2.set("ui.modal", null, { trackDirty: false });
+          finish(null);
+        };
+        modal.querySelector("#refi-ready-close").addEventListener("click", cancel);
+        modal.querySelector("#refi-ready-cancel").addEventListener("click", cancel);
+        modal.querySelector("#refi-ready-save").addEventListener("click", async () => {
+          const result = await save();
+          if (!result) return;
+          state2.set("ui.modal", null, { trackDirty: false });
+          finish(result);
+        });
+      });
+    });
+  }
+  async function exportProjectQdpx(state2, storage2, { pdfAsText = true, crlf = false } = {}) {
+    if (exporting) return;
+    exporting = true;
+    const setStatus = (s) => state2.set("ui.status", s, { trackDirty: false });
+    try {
+      const conversion = await convertLegacyProject(state2, storage2, setStatus, { pdfAsText, includeDocx: true, codings: active.session?.exportCodings() });
+      setStatus("Building the REFI-QDA project…");
+      await tick();
+      const result = koaliToRefi(conversion.input, { origin: KOALI_ORIGIN, pdfAsText, crlf, htmlToText: htmlToPlainText });
+      const zip = packQdpx({ qde: toQde(result.model), files: result.files });
+      setStatus("Export ready");
+      const saved = await saveWhenReady(state2, {
+        bytes: zip,
+        name: `${safeName(state2.get("project.name"))}.qdpx`,
+        description: "REFI-QDA Project",
+        mime: "application/zip",
+        ext: ".qdpx"
+      });
+      if (!saved) {
+        setStatus("Export cancelled");
+        return;
+      }
+      const notices = [];
+      if (saved.writeError) notices.push(`Koali couldn’t save to the file you chose (${saved.writeError}), so it was downloaded to your Downloads folder instead.`);
+      else if (saved.fallbackReason) notices.push("Your browser didn’t let Koali ask where to save, so the file was downloaded to your Downloads folder.");
+      for (const d of conversion.missingDocs) {
+        const lost = d.segmentIds.filter((id) => !result.deletedCodeSegmentIds.has(id)).length;
+        notices.push(documentProblemMessage(d.title, d.problem, lost));
+      }
+      notices.push(...result.report.map((r) => r.message));
+      const summary = summarize(conversion, result.deletedCodeSegmentIds);
+      setStatus(`Exported ${saved.savedAs}: ${summary.headline}`);
+      whenDialogFree(state2, () => showExportReport(state2, conversion, notices, saved, result.deletedCodeSegmentIds));
+    } finally {
+      exporting = false;
+    }
+  }
+  async function exportCodebookQdc(state2) {
+    const codes = (state2.get("codebook.codes") || []).filter((c) => c && !c.deleted && !c.mergedInto);
+    if (!codes.length) {
+      alert("There are no codes to export yet.");
+      return;
+    }
+    const qdc = toQdc(koaliToQdcModel({ codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [] }, { origin: KOALI_ORIGIN }));
+    const saved = await saveWhenReady(state2, {
+      bytes: new TextEncoder().encode(qdc),
+      name: `${safeName(state2.get("project.name"))}.qdc`,
+      description: "REFI-QDA Codebook",
+      mime: "application/xml",
+      ext: ".qdc"
+    });
+    if (!saved) {
+      state2.set("ui.status", "Export cancelled", { trackDirty: false });
+      return;
+    }
+    state2.set("ui.status", saved.downloaded ? `Codebook downloaded as ${saved.savedAs}` : `Codebook exported to ${saved.savedAs}`, { trackDirty: false });
+  }
+  function summarize(conversion, deletedCodeSegmentIds) {
+    const rows = conversion.rows.filter((r) => !deletedCodeSegmentIds.has(r.seg.id));
+    const total = rows.length;
+    const check = rows.filter((r) => r.status === "ambiguous");
+    const changed = rows.filter((r) => r.status === "changed");
+    const missingPassages = rows.filter((r) => r.status === "unplaced");
+    const notExported = rows.filter((r) => r.status === "unplaced" || r.status === "missing-document").length;
+    let headline;
+    if (total === 0) headline = deletedCodeSegmentIds.size ? "No coded segments were exported." : "This project doesn’t have any coded segments yet.";
+    else if (notExported === 0) headline = total === 1 ? "Your coded segment was exported." : `All ${total} coded segments were exported.`;
+    else headline = `${total - notExported} of ${plural3(total, "coded segment was", "coded segments were")} exported.`;
+    return { total, check, changed, missingPassages, notExported, headline };
+  }
+  var csvCell = (v) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  function reportCsv(conversion, deletedCodeSegmentIds = /* @__PURE__ */ new Set(), codes = []) {
+    const codeName = new Map((codes || []).map((c) => [c.id, c.name]));
+    const lines = ["Document,Code,Coded text,Result,Text as exported"];
+    for (const r of conversion.rows) {
+      const status = deletedCodeSegmentIds.has(r.seg.id) ? "deleted-code" : r.status;
+      lines.push([r.source, codeName.get(r.seg.codeId) || "", r.seg.legacyText ?? r.seg.text, STATUS_LABELS[status] || status, r.newText].map(csvCell).join(","));
+    }
+    return "\uFEFF" + lines.join("\r\n");
+  }
+  function passageList(rows) {
+    const text = (r) => r.seg.legacyText ?? r.seg.text ?? "";
+    return `<ul class="refi-report-list">${rows.slice(0, 100).map((r) => `
+    <li><span class="refi-report-doc">${escapeHtml(r.source)}</span>
+    “${escapeHtml(text(r).slice(0, 140))}${text(r).length > 140 ? "…" : ""}”</li>`).join("")}
+    ${rows.length > 100 ? `<li>…and ${rows.length - 100} more (see the downloaded list)</li>` : ""}</ul>`;
+  }
+  function showExportReport(state2, conversion, notices, saved, deletedCodeSegmentIds = /* @__PURE__ */ new Set()) {
+    const modal = document.getElementById("modal-content");
+    const { total, check, changed, missingPassages, notExported, headline } = summarize(conversion, deletedCodeSegmentIds);
+    const tools = "NVivo, ATLAS.ti, MAXQDA, QualCoder or any other tool that supports REFI-QDA";
+    const where = saved.downloaded ? `<strong>${escapeHtml(saved.savedAs)}</strong> was saved to your Downloads folder. It’s ready to open in ${tools}.` : `<strong>${escapeHtml(saved.savedAs)}</strong> is ready to open in ${tools}.`;
+    modal.innerHTML = `
+    <div class="modal-header"><h2>Project exported</h2><button class="modal-close" id="refi-report-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p>${where}</p>
+      <p class="refi-report-headline">${total && !notExported ? "✓ " : ""}${escapeHtml(headline)}</p>
+      ${check.length ? `
+        <h4>Worth a quick check (${check.length})</h4>
+        <p>${check.length === 1 ? "This passage appears" : "These passages appear"} more than once in ${check.length === 1 ? "its document" : "their documents"}, so Koali used the closest match. Open the exported project and make sure the right passage is coded.</p>
+        ${passageList(check)}` : ""}
+      ${changed.length ? `
+        <h4>Text has changed (${changed.length})</h4>
+        <p>The text of ${changed.length === 1 ? "this passage’s document" : "these passages’ documents"} has changed since ${changed.length === 1 ? "it was" : "they were"} coded, so the exported passage may cover different words. Check ${changed.length === 1 ? "it" : "them"} in the exported project.</p>
+        ${passageList(changed)}` : ""}
+      ${missingPassages.length ? `
+        <h4>Not exported (${missingPassages.length})</h4>
+        <p>Koali couldn’t find ${missingPassages.length === 1 ? "this passage" : "these passages"} in the document${missingPassages.length === 1 ? "" : "s"} any more, so ${missingPassages.length === 1 ? "it was" : "they were"} left out. ${missingPassages.length === 1 ? "It’s" : "They’re"} still in your Koali project.</p>
+        ${passageList(missingPassages)}` : ""}
+      ${notices.length ? `<h4>Also good to know</h4><ul class="refi-report-notes">${notices.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>` : ""}
+      <p class="refi-report-footnote">Your Koali project hasn’t been changed.</p>
+    </div>
+    <div class="modal-footer">
+      ${conversion.rows.length ? '<button class="btn" id="refi-report-csv">Download list of coded segments</button>' : ""}
+      <button class="btn btn-primary" id="refi-report-ok">Done</button>
+    </div>`;
+    state2.set("ui.modal", "refi-report", { trackDirty: false });
+    const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+    modal.querySelector("#refi-report-close").addEventListener("click", close2);
+    modal.querySelector("#refi-report-ok").addEventListener("click", close2);
+    modal.querySelector("#refi-report-csv")?.addEventListener("click", () => {
+      const csv = reportCsv(conversion, deletedCodeSegmentIds, state2.get?.("codebook.codes"));
+      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), "exported-coded-segments.csv");
+    });
+  }
+
+  // app/js/sync/fs.js
+  async function getDir(root, path, { create = false } = {}) {
+    let dir = root;
+    for (const part of String(path).split("/").filter(Boolean)) {
+      try {
+        dir = await dir.getDirectoryHandle(part, { create });
+      } catch (e) {
+        if (!create && (e?.name === "NotFoundError" || e?.name === "TypeMismatchError")) return null;
+        throw e;
+      }
+    }
+    return dir;
+  }
+  async function list(dir) {
+    const out = [];
+    if (!dir) return out;
+    try {
+      for await (const entry of dir.entries()) out.push(entry);
+    } catch {
+    }
+    return out;
+  }
+  async function readText(dir, name) {
+    let handle;
+    try {
+      handle = await dir.getFileHandle(name);
+    } catch (e) {
+      if (e?.name === "NotFoundError" || e?.name === "TypeMismatchError") return null;
+      throw e;
+    }
+    const file = await handle.getFile();
+    return { file, text: await file.text() };
+  }
+  async function stat(handle) {
+    try {
+      const f = await handle.getFile();
+      return { lastModified: f.lastModified, size: f.size, file: f };
+    } catch {
+      return null;
+    }
+  }
+  async function writeFile(dir, name, data) {
+    const handle = await dir.getFileHandle(name, { create: true });
+    const w = await handle.createWritable();
+    try {
+      await w.write(data);
+      await w.close();
+    } catch (e) {
+      try {
+        await w.abort();
+      } catch {
+      }
       throw e;
     }
   }
-
-  async readFile(relativePath) {
-    const parts = relativePath.split('/');
-    let dir = this.dirHandle;
-    for (let i = 0; i < parts.length - 1; i++) {
-      dir = await dir.getDirectoryHandle(parts[i]);
-    }
-    const fileName = parts[parts.length - 1];
-    const fileHandle = await dir.getFileHandle(fileName);
-    return fileHandle.getFile();
+  async function writePath(root, path, data) {
+    const parts = path.split("/");
+    const dir = await getDir(root, parts.slice(0, -1).join("/"), { create: true });
+    await writeFile(dir, parts[parts.length - 1], data);
   }
-
-  async fileExists(relativePath) {
+  async function readPath(root, path) {
+    const parts = path.split("/");
+    const dir = await getDir(root, parts.slice(0, -1).join("/"));
+    return dir ? readText(dir, parts[parts.length - 1]) : null;
+  }
+  async function removePath(root, path) {
+    const parts = path.split("/");
+    const dir = await getDir(root, parts.slice(0, -1).join("/"));
+    if (!dir) return false;
     try {
-      const parts = relativePath.split('/');
-      let dir = this.dirHandle;
-      for (let i = 0; i < parts.length - 1; i++) {
-        dir = await dir.getDirectoryHandle(parts[i]);
-      }
-      await dir.getFileHandle(parts[parts.length - 1]);
+      await dir.removeEntry(parts[parts.length - 1]);
       return true;
     } catch {
       return false;
     }
   }
+  async function sha256(data) {
+    const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
 
-  async listFiles(subdirPath) {
-    let dir = this.dirHandle;
-    if (subdirPath) {
-      for (const part of subdirPath.split('/')) {
-        dir = await dir.getDirectoryHandle(part);
+  // app/js/sync/schema.js
+  var SCHEMA = 1;
+  var JOURNAL_FORMAT = "koali-journal";
+  var BASELINE_FORMAT = "koali-baseline";
+  var FOLDER_FORMAT = "koali-folder";
+  var FOLDER_VERSION = 2;
+  var KINDS = ["project", "user", "code", "source", "seg", "note", "theme", "group", "query"];
+  var keyOf = (kind, id) => kind === "project" ? "project" : `${kind}:${id}`;
+  function splitKey(key) {
+    if (key === "project") return { kind: "project", id: "project" };
+    const i2 = key.indexOf(":");
+    return i2 > 0 ? { kind: key.slice(0, i2), id: key.slice(i2 + 1) } : { kind: null, id: null };
+  }
+  var isObj2 = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+  var HLC_RE = /^\d{13}:\d{4}:./;
+  var isHlc = (h) => typeof h === "string" && HLC_RE.test(h);
+  var isFieldTuple = (t) => Array.isArray(t) && t.length >= 2 && isHlc(t[1]) && (t[2] == null || typeof t[2] === "string");
+  var str2 = (v) => typeof v === "string";
+  var bool = (v) => typeof v === "boolean";
+  var num = (v) => typeof v === "number" && Number.isFinite(v);
+  var FIELD_TYPES = {
+    name: str2,
+    title: str2,
+    description: str2,
+    color: str2,
+    type: str2,
+    content: str2,
+    deleted: bool,
+    checked: bool,
+    independentCoding: bool,
+    parentId: str2,
+    mergedInto: str2,
+    lead: str2,
+    noteId: str2,
+    sameAs: str2,
+    order: num,
+    settings: isObj2,
+    def: isObj2,
+    linkedTo: (v) => isObj2(v) && str2(v.type) && (v.id == null || str2(v.id))
+  };
+  var PREFIX_TYPES = { "m.": bool, "t.": bool, "l.": bool, "a.": (v) => str2(v) || num(v) || bool(v) };
+  var pos = (p) => p == null || isObj2(p) && num(p.offset);
+  var CREATION_TYPES = {
+    seg: (i2) => str2(i2.sourceId) && str2(i2.codeId) && (i2.unplaced === true || pos(i2.start) && pos(i2.end)) && (i2.legacyText == null || str2(i2.legacyText)),
+    source: (i2) => str2(i2.textFile) && (i2.originalName == null || str2(i2.originalName))
+  };
+  function validCreation(key, i2) {
+    if (!isObj2(i2)) return false;
+    const check = CREATION_TYPES[splitKey(key).kind];
+    return !check || check(i2);
+  }
+  function validField(name, value) {
+    if (value == null) return true;
+    const check = FIELD_TYPES[name] || PREFIX_TYPES[name.slice(0, 2)];
+    return !check || check(value);
+  }
+  function cleanEntities(entities) {
+    const out = {};
+    let dropped = 0;
+    if (!isObj2(entities)) return { entities: out, dropped: 0 };
+    for (const [key, fields] of Object.entries(entities)) {
+      const { kind } = splitKey(key);
+      if (!KINDS.includes(kind) || !isObj2(fields)) {
+        dropped++;
+        continue;
       }
+      const clean = {};
+      for (const [name, t] of Object.entries(fields)) {
+        if (name === "_i") {
+          if (isObj2(t) && (CREATION_TYPES[kind] || isObj2)(t)) clean._i = t;
+          else dropped++;
+          continue;
+        }
+        if (name === "_ic") {
+          if (isHlc(t)) clean._ic = t;
+          else dropped++;
+          continue;
+        }
+        if (isFieldTuple(t) && validField(name, t[0])) clean[name] = t;
+        else dropped++;
+      }
+      if (clean._i && !clean._ic) {
+        delete clean._i;
+        dropped++;
+      }
+      out[key] = clean;
     }
-    const files = [];
-    for await (const [name, handle] of dir) {
-      files.push({ name, kind: handle.kind });
-    }
-    return files;
+    return { entities: out, dropped };
   }
-
-  async deleteFile(relativePath) {
-    const parts = relativePath.split('/');
-    let dir = this.dirHandle;
-    for (let i = 0; i < parts.length - 1; i++) {
-      dir = await dir.getDirectoryHandle(parts[i]);
+  function parseJournal(text) {
+    let j;
+    try {
+      j = JSON.parse(text);
+    } catch {
+      return { ok: false, reason: "torn" };
     }
-    await dir.removeEntry(parts[parts.length - 1]);
+    if (!isObj2(j) || j.format !== JOURNAL_FORMAT) return { ok: false, reason: "not-journal" };
+    if (typeof j.schema !== "number" || j.schema > SCHEMA) return { ok: false, reason: "newer" };
+    const count = isObj2(j.entities) ? Object.keys(j.entities).length : -1;
+    if (!isObj2(j.end) || j.end.seq !== j.seq || j.end.count !== count) return { ok: false, reason: "torn" };
+    const { entities, dropped } = cleanEntities(j.entities);
+    return {
+      ok: true,
+      dropped,
+      journal: {
+        projectId: typeof j.projectId === "string" ? j.projectId : null,
+        device: typeof j.device === "string" ? j.device : null,
+        writer: typeof j.writer === "string" ? j.writer : null,
+        user: typeof j.user === "string" ? j.user : null,
+        seq: Number.isInteger(j.seq) ? j.seq : 0,
+        sealed: Number.isInteger(j.sealed) ? j.sealed : 0,
+        written: typeof j.written === "string" ? j.written : null,
+        entities
+      }
+    };
   }
-
-  // ── Project Operations ──
-
-  async createProject(manifest) {
-    await this.writeJSON('koali.json', manifest);
-    await this.writeJSON('settings.json', { users: {} });
-    await this.writeJSON('codebook.json', { version: 1, modified: manifest.created, modifiedBy: manifest.creators[0], codes: [] });
-    await this.ensureDir(this.dirHandle, 'sources');
-    await this.writeJSON('sources/manifest.json', { sources: [] });
-    await this.ensureDir(this.dirHandle, 'coding');
-    await this.ensureDir(this.dirHandle, 'notes');
-    await this.writeJSON('notes/manifest.json', { notes: [] });
-    await this.ensureDir(this.dirHandle, 'queries');
-    await this.writeJSON('queries/saved-queries.json', { queries: [] });
-    await this.writeJSON('themes.json', { version: 1, themes: [] });
-    const koaliDir = await this.ensureDir(this.dirHandle, '.koali');
-    await this.writeJSON('.koali/sync-log.json', {
-      lastSync: manifest.created,
-      users: {},
-      pendingConflicts: []
+  function serializeJournal({ projectId, device, writer, user, seq, sealed = 0, written, entities }) {
+    return JSON.stringify({
+      format: JOURNAL_FORMAT,
+      schema: SCHEMA,
+      projectId,
+      device,
+      writer,
+      user,
+      seq,
+      sealed,
+      written: written || (/* @__PURE__ */ new Date()).toISOString(),
+      entities,
+      end: { seq, count: Object.keys(entities).length }
     });
   }
-
-  async openProject() {
-    const manifest = await this.readJSON('koali.json');
-    if (!manifest) throw new Error('Not a Koali project (missing koali.json)');
-
-    const codebook = await this.readJSON('codebook.json') || { version: 1, codes: [] };
-    const sourcesManifest = await this.readJSON('sources/manifest.json') || { sources: [] };
-    const notesManifest = await this.readJSON('notes/manifest.json') || { notes: [] };
-    const savedQueries = await this.readJSON('queries/saved-queries.json') || { queries: [] };
-    const themesData = await this.readJSON('themes.json') || { version: 1, themes: [] };
-    const syncLog = await this.readJSON('.koali/sync-log.json') || { lastSync: null, users: {}, pendingConflicts: [] };
-
-    // Load all coding files
-    const codings = {};
-    for (const source of sourcesManifest.sources) {
-      const codingFile = `coding/${source.id}.coding.json`;
-      const data = await this.readJSON(codingFile);
-      if (data) {
-        codings[source.id] = data;
-      } else {
-        codings[source.id] = { sourceId: source.id, version: 0, modified: null, segments: [] };
-      }
+  function parseBaseline(text) {
+    let b;
+    try {
+      b = JSON.parse(text);
+    } catch {
+      return { ok: false, reason: "torn" };
     }
-
-    // Load all notes
-    const noteItems = {};
-    for (const noteRef of notesManifest.notes) {
-      const data = await this.readJSON(`notes/${noteRef.id}.json`);
-      if (data) noteItems[noteRef.id] = data;
+    if (!isObj2(b) || b.format !== BASELINE_FORMAT) return { ok: false, reason: "not-baseline" };
+    if (typeof b.schema !== "number" || b.schema > SCHEMA) return { ok: false, reason: "newer" };
+    const count = isObj2(b.entities) ? Object.keys(b.entities).length : -1;
+    if (!isObj2(b.end) || b.end.count !== count) return { ok: false, reason: "torn" };
+    const { entities, dropped } = cleanEntities(b.entities);
+    return { ok: true, dropped, baseline: { projectId: b.projectId || null, entities } };
+  }
+  function serializeBaseline({ projectId, entities }) {
+    return JSON.stringify({ format: BASELINE_FORMAT, schema: SCHEMA, projectId, entities, end: { count: Object.keys(entities).length } });
+  }
+  function parseFormat(text) {
+    let f;
+    try {
+      f = JSON.parse(text);
+    } catch {
+      return null;
     }
-
+    if (!isObj2(f) || f.format !== FOLDER_FORMAT || typeof f.projectId !== "string") return null;
     return {
-      project: manifest,
-      codebook,
-      sources: { manifest: sourcesManifest.sources, activeSourceId: null },
-      codings,
-      notes: { manifest: notesManifest.notes, items: noteItems },
-      themes: themesData,
-      queries: { saved: savedQueries.queries },
-      conflicts: syncLog.pendingConflicts || []
+      version: f.version,
+      projectId: f.projectId,
+      created: f.created || null,
+      baseline: isObj2(f.baseline) ? f.baseline : null,
+      files: Array.isArray(f.files) ? f.files.filter((x2) => isObj2(x2) && typeof x2.path === "string") : [],
+      newer: typeof f.version === "number" && f.version > FOLDER_VERSION
     };
   }
 
-  async importSourceFile(file) {
-    const sourcesDir = await this.ensureDir(this.dirHandle, 'sources');
-    const fileHandle = await sourcesDir.getFileHandle(file.name, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(await file.arrayBuffer());
-    await writable.close();
+  // app/js/sync/hlc.js
+  var BASELINE_HLC = "0000000000000:0000:baseline";
+  var MAX_COUNTER = 9999;
+  function formatHlc(ms, counter, device) {
+    return `${String(ms).padStart(13, "0")}:${String(counter).padStart(4, "0")}:${device}`;
   }
-
-  async removeSourceFile(filename) {
-    try {
-      const sourcesDir = await this.dirHandle.getDirectoryHandle('sources');
-      await sourcesDir.removeEntry(filename);
-    } catch (e) {
-      console.warn('Could not remove source file:', filename, e);
-    }
+  function parseHlc(h) {
+    if (typeof h !== "string") return null;
+    const m = /^(\d{13}):(\d{4}):(.+)$/.exec(h);
+    return m ? { ms: Number(m[1]), counter: Number(m[2]), device: m[3] } : null;
   }
-
-  // ── Autosave ──
-
-  startAutosave(intervalMs = 2000) {
-    if (this._autosaveTimer) clearInterval(this._autosaveTimer);
-    this._autosaveTimer = setInterval(() => this.saveIfDirty(), intervalMs);
+  function aheadBy(h, now = Date.now()) {
+    const p = parseHlc(h);
+    return p ? p.ms - now : 0;
   }
-
-  stopAutosave() {
-    if (this._autosaveTimer) {
-      clearInterval(this._autosaveTimer);
-      this._autosaveTimer = null;
-    }
-  }
-
-  async saveIfDirty() {
-    if (!this.state.isDirty || !this.dirHandle) return;
-    const dirty = this.state.getDirtyPaths();
-    this.state.clearDirty();
-
-    try {
-      const promises = [];
-
-      if (dirty.has('project')) {
-        promises.push(this.writeJSON('koali.json', this.state.get('project')));
-      }
-      if (dirty.has('codebook')) {
-        promises.push(this.writeJSON('codebook.json', this.state.get('codebook')));
-      }
-      if (dirty.has('sources')) {
-        promises.push(this.writeJSON('sources/manifest.json', { sources: this.state.get('sources.manifest') }));
-      }
-      if (dirty.has('notes')) {
-        promises.push(this.writeJSON('notes/manifest.json', { notes: this.state.get('notes.manifest') }));
-        for (const [id, note] of Object.entries(this.state.get('notes.items') || {})) {
-          promises.push(this.writeJSON(`notes/${id}.json`, note));
+  function createClock(device, now = () => Date.now()) {
+    let lastMs = 0, lastCounter = -1;
+    return {
+      device,
+      next(...floors) {
+        let ms = Math.max(now(), lastMs);
+        let counter = ms === lastMs ? lastCounter + 1 : 0;
+        for (const f of floors) {
+          const p = parseHlc(f);
+          if (!p) continue;
+          if (p.ms > ms) {
+            ms = p.ms;
+            counter = p.counter + 1;
+          } else if (p.ms === ms && p.counter >= counter) counter = p.counter + 1;
+        }
+        if (counter > MAX_COUNTER) {
+          ms += 1;
+          counter = 0;
+        }
+        lastMs = ms;
+        lastCounter = counter;
+        return formatHlc(ms, counter, device);
+      },
+      /** Let the clock know about a clock seen elsewhere (keeps later local writes ahead of it). */
+      observe(h) {
+        const p = parseHlc(h);
+        if (!p) return;
+        if (p.ms > lastMs || p.ms === lastMs && p.counter > lastCounter) {
+          lastMs = p.ms;
+          lastCounter = p.counter;
         }
       }
-      if (dirty.has('themes')) {
-        promises.push(this.writeJSON('themes.json', this.state.get('themes')));
-      }
-      if (dirty.has('queries')) {
-        promises.push(this.writeJSON('queries/saved-queries.json', { queries: this.state.get('queries.saved') }));
-      }
+    };
+  }
 
-      // Save individual coding files
-      for (const path of dirty) {
-        if (path.startsWith('codings.')) {
-          const sourceId = path.split('.')[1];
-          if (sourceId) {
-            const data = this.state.get(`codings.${sourceId}`);
-            if (data) {
-              promises.push(this.writeJSON(`coding/${sourceId}.coding.json`, data));
+  // app/js/sync/baseline.js
+  var arr3 = (v) => Array.isArray(v) ? v : [];
+  var B = (value) => [value === void 0 ? null : value, BASELINE_HLC, null];
+  var S = (v, dflt2) => v == null || v === "" ? dflt2 : typeof v === "string" ? v : String(v);
+  var Sn = (v) => v == null || v === "" ? null : String(v);
+  var O = (v, dflt2) => v && typeof v === "object" && !Array.isArray(v) ? v : dflt2;
+  var link = (v) => O(v, null) && typeof v.type === "string" ? { ...v, ...v.id != null ? { id: String(v.id) } : {} } : null;
+  function dedupe(items, report) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const x2 of arr3(items)) {
+      if (!x2 || x2.id == null || x2.id === "" || seen.has(String(x2.id))) {
+        report.duplicates++;
+        continue;
+      }
+      seen.add(String(x2.id));
+      out.push(typeof x2.id === "string" ? x2 : { ...x2, id: String(x2.id) });
+    }
+    return out;
+  }
+  function shapeToBaseline(shape) {
+    const report = { duplicates: 0, orphanCodes: 0, noteLinksMoved: 0, noteLinkConflicts: 0, invalidPassages: 0 };
+    const entities = {};
+    const put = (kind, id, fields) => {
+      entities[keyOf(kind, id)] = fields;
+    };
+    const p = shape.project || {};
+    entities.project = {
+      _i: { created: p.created || null },
+      _ic: BASELINE_HLC,
+      name: B(S(p.name, "Untitled Project")),
+      description: B(S(p.description, "")),
+      settings: B(O(p.settings, {})),
+      lead: B(Sn(p.lead)),
+      independentCoding: B(!!p.independentCoding)
+    };
+    for (const u of dedupe(shape.users, report)) {
+      put("user", u.id, { name: B(Sn(u.name)), ...u.color ? { color: B(S(u.color)) } : {} });
+    }
+    const codes = dedupe(shape.codes, report);
+    const live = new Map(codes.filter((c) => !c.deleted).map((c) => [c.id, c]));
+    codes.forEach((c, index) => {
+      let parentId = Sn(c.parentId);
+      if (parentId != null && (!live.has(parentId) || parentId === c.id)) {
+        if (!c.deleted) report.orphanCodes++;
+        parentId = null;
+      }
+      put("code", c.id, {
+        _i: { created: c.created || null, createdBy: c.createdBy || null, modified: c.modified || null, modifiedBy: c.modifiedBy || null },
+        _ic: BASELINE_HLC,
+        name: B(S(c.name, "Unnamed code")),
+        description: B(S(c.description, "")),
+        color: B(S(c.color, "#999999")),
+        parentId: B(parentId),
+        order: B(typeof c.order === "number" && Number.isFinite(c.order) ? c.order : index + 1),
+        deleted: B(!!c.deleted),
+        ...c.mergedInto ? { mergedInto: B(String(c.mergedInto)) } : {}
+      });
+    });
+    for (const s of dedupe(shape.sources, report)) {
+      const attrs = s.attributes && typeof s.attributes === "object" ? s.attributes : {};
+      const fields = {
+        _i: {
+          type: S(s.type, "text"),
+          textFile: s.textFile,
+          textSha: s.textSha || null,
+          renderFile: s.renderFile || null,
+          originalFile: s.originalFile || null,
+          originalName: Sn(s.originalName) || Sn(s.title),
+          imported: s.imported || null,
+          importedBy: s.importedBy || null,
+          size: s.size || 0,
+          pageCount: s.pageCount ?? null,
+          speakers: arr3(s.speakers),
+          ...s.textMissing ? { textMissing: true } : {},
+          ...s.created ? { created: s.created } : {},
+          ...s.createdBy ? { createdBy: s.createdBy } : {}
+        },
+        _ic: BASELINE_HLC,
+        title: B(S(s.title, "Untitled document")),
+        description: B(S(s.description, "")),
+        deleted: B(!!s.deleted)
+      };
+      for (const [k, v] of Object.entries(attrs)) fields[`a.${k}`] = B(v == null ? null : String(v));
+      put("source", s.id, fields);
+    }
+    const notes = dedupe(shape.notes, report);
+    const noteById = new Map(notes.map((n) => [n.id, n]));
+    const segments = dedupe(shape.segments, report);
+    const linkOverride = /* @__PURE__ */ new Map();
+    for (const seg of segments) {
+      if (!seg.noteId || !noteById.has(seg.noteId)) continue;
+      const n = noteById.get(seg.noteId);
+      const lt = linkOverride.get(n.id) || n.linkedTo;
+      if (lt?.type === "segment" && lt.id === seg.id) continue;
+      if (lt?.type === "segment" && lt.id && lt.id !== seg.id) {
+        report.noteLinkConflicts++;
+        continue;
+      }
+      linkOverride.set(n.id, { type: "segment", id: seg.id, sourceId: seg.sourceId });
+      report.noteLinksMoved++;
+    }
+    for (let seg of segments) {
+      if (seg.sourceId == null || seg.codeId == null) {
+        report.invalidPassages++;
+        continue;
+      }
+      const at = (p2) => p2 && typeof p2 === "object" && typeof p2.offset === "number" && Number.isFinite(p2.offset);
+      if (!seg.unplaced && !(at(seg.start) && at(seg.end))) seg = { ...seg, unplaced: true, legacyText: seg.legacyText ?? seg.text ?? "" };
+      put("seg", seg.id, {
+        _i: {
+          sourceId: Sn(seg.sourceId),
+          codeId: Sn(seg.codeId),
+          start: seg.start ?? null,
+          end: seg.end ?? null,
+          speaker: seg.speaker ?? null,
+          selectionId: seg.selectionId || null,
+          created: seg.created || null,
+          createdBy: seg.createdBy || null,
+          ...seg.unplaced ? { unplaced: true } : {},
+          ...seg.legacyText != null ? { legacyText: String(seg.legacyText) } : {},
+          ...seg.status && seg.status !== "exact" ? { status: seg.status } : {}
+        },
+        _ic: BASELINE_HLC,
+        deleted: B(!!seg.deleted)
+      });
+    }
+    for (const n of notes) {
+      const fields = {
+        _i: { created: n.created || null, createdBy: n.createdBy || null, modified: n.modified || null, modifiedBy: n.modifiedBy || null },
+        _ic: BASELINE_HLC,
+        title: B(S(n.title, "Untitled Note")),
+        type: B(S(n.type, "analytic")),
+        content: B(S(n.content, "")),
+        linkedTo: B(link(linkOverride.get(n.id) || n.linkedTo)),
+        deleted: B(!!n.deleted)
+      };
+      for (const t of new Set(arr3(n.tags))) if (typeof t === "string") fields[`t.${t}`] = B(true);
+      for (const l of new Set(arr3(n.linkedNotes))) if (typeof l === "string" && l !== n.id) fields[`l.${l}`] = B(true);
+      put("note", n.id, fields);
+    }
+    for (const t of dedupe(shape.themes, report)) {
+      const fields = {
+        _i: { created: t.created || null, createdBy: t.createdBy || null, modified: t.modified || null, modifiedBy: t.modifiedBy || null },
+        _ic: BASELINE_HLC,
+        name: B(S(t.name, "Theme")),
+        description: B(S(t.description, "")),
+        color: B(S(t.color, "#8B5CF6")),
+        noteId: B(Sn(t.noteId)),
+        deleted: B(!!t.deleted)
+      };
+      for (const c of new Set(arr3(t.codeIds).filter((x2) => x2 != null).map(String))) fields[`m.${c}`] = B(true);
+      put("theme", t.id, fields);
+    }
+    for (const g of dedupe(shape.groups, report)) {
+      const fields = { _i: { created: g.created || null }, _ic: BASELINE_HLC, name: B(S(g.name, "Group")), deleted: B(!!g.deleted) };
+      for (const s of new Set(arr3(g.sourceIds).filter((x2) => x2 != null).map(String))) fields[`m.${s}`] = B(true);
+      put("group", g.id, fields);
+    }
+    for (const q of dedupe(shape.queries, report)) {
+      put("query", q.id, { _i: { created: q.created || null }, _ic: BASELINE_HLC, name: B(S(q.name, "Query")), def: B(O(q.query, null) || O(q.def, {})), deleted: B(!!q.deleted) });
+    }
+    return { entities, report };
+  }
+
+  // app/js/project/folder.js
+  var SYSTEM_FILES = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
+  var CONVERT_ARRIVAL_MS = 10 * 60 * 1e3;
+  async function detectFolder(root, { now = Date.now() } = {}) {
+    let f;
+    try {
+      f = await readPath(root, "koali/format.json");
+    } catch {
+      return { kind: "syncing" };
+    }
+    if (f) {
+      const format = parseFormat(f.text);
+      if (format) return { kind: format.newer ? "newer" : "v2", format };
+      return { kind: "syncing" };
+    }
+    const legacy = await readPath(root, "koali.json").catch(() => null);
+    if (legacy) {
+      const migrated = await readPath(root, "koali/migrated.json").catch(() => null);
+      if (migrated) {
+        let at = NaN;
+        try {
+          at = Date.parse(JSON.parse(migrated.text).at);
+        } catch {
+        }
+        if (!(Math.abs(now - at) > CONVERT_ARRIVAL_MS)) return { kind: "syncing", converting: true };
+      }
+      return { kind: "legacy" };
+    }
+    const names = (await list(root)).map(([n]) => n).filter((n) => !SYSTEM_FILES.test(n));
+    return { kind: names.length ? "other" : "empty" };
+  }
+  function formatText({ projectId, created, baseline = null, files = [] }) {
+    return JSON.stringify({ format: FOLDER_FORMAT, version: FOLDER_VERSION, projectId, created, baseline, files }, null, 2);
+  }
+  async function createProjectFolder(root) {
+    const format = { projectId: uuid(), created: (/* @__PURE__ */ new Date()).toISOString(), baseline: null, files: [] };
+    await getDir(root, "sources", { create: true });
+    await getDir(root, "koali/coders", { create: true });
+    await writePath(root, "koali/format.json", formatText(format));
+    return parseFormat(formatText(format));
+  }
+  async function missingFiles(root, format) {
+    const needed = [...format.baseline ? [{ path: `koali/baseline/${format.baseline.name}`, size: format.baseline.size, baseline: true }] : [], ...format.files];
+    const missing = [];
+    for (const f of needed) {
+      const parts = f.path.split("/");
+      const dir2 = await getDir(root, parts.slice(0, -1).join("/"));
+      let ok = false;
+      if (dir2) {
+        try {
+          const file = await (await dir2.getFileHandle(parts[parts.length - 1])).getFile();
+          ok = f.size == null || file.size === f.size;
+          if (ok && f.baseline) {
+            const p = parseBaseline(await file.text());
+            ok = p.ok || p.reason === "newer";
+          }
+        } catch {
+          ok = false;
+        }
+      }
+      if (!ok) missing.push(f.path);
+    }
+    const dir = await getDir(root, "koali/baseline");
+    for (const [name, h] of await list(dir)) {
+      const path = `koali/baseline/${name}`;
+      if (h.kind !== "file" || !name.endsWith(".json") || needed.some((f) => f.path === path)) continue;
+      let ok = false;
+      try {
+        const p = parseBaseline(await (await h.getFile()).text());
+        ok = p.ok || p.reason === "newer";
+      } catch {
+        ok = false;
+      }
+      if (!ok) missing.push(path);
+    }
+    return missing;
+  }
+  async function writeProjectFolder(root, { projectId, created, docs, shape, baselineName = "import.json", onProgress = () => {
+  }, skipOriginals = false, writeFormat = true }) {
+    const files = [];
+    const entries = [];
+    let n = 0;
+    const total = docs.length + 2;
+    for (const d of docs) {
+      onProgress(n++, total);
+      const textSha = d.entry.textMissing ? null : await sha256(d.text);
+      await writePath(root, `sources/${d.entry.textFile}`, d.text);
+      if (!d.entry.textMissing) files.push({ path: `sources/${d.entry.textFile}`, size: new TextEncoder().encode(d.text).length, sha256: textSha });
+      if (d.render) await writePath(root, `sources/${d.entry.renderFile}`, JSON.stringify(d.render));
+      if (d.original && !skipOriginals) await writePath(root, `sources/${d.original.file}`, d.original.bytes);
+      entries.push({ ...d.entry, textSha });
+    }
+    onProgress(n++, total);
+    const { entities, report } = shapeToBaseline({ ...shape, sources: entries });
+    const baselineText = serializeBaseline({ projectId, entities });
+    await writePath(root, `koali/baseline/${baselineName}`, baselineText);
+    await getDir(root, "koali/coders", { create: true });
+    const baseline = { name: baselineName, size: new TextEncoder().encode(baselineText).length, sha256: await sha256(baselineText) };
+    onProgress(n++, total);
+    const text = formatText({ projectId, created: created || (/* @__PURE__ */ new Date()).toISOString(), baseline, files });
+    if (writeFormat) await writePath(root, "koali/format.json", text);
+    onProgress(total, total);
+    return { format: parseFormat(text), formatText: text, report, entries, baselineText };
+  }
+  function importResultToShape(result, { lead }) {
+    const p = result.project || {};
+    return {
+      project: { name: p.name, description: p.description, settings: p.settings, lead: lead || null, independentCoding: false, created: p.created },
+      users: Array.isArray(p.users) ? p.users : [],
+      codes: result.codebook.codes,
+      segments: Object.entries(result.codings).flatMap(([sourceId, c]) => c.segments.map((s) => ({ ...s, sourceId }))),
+      notes: Object.values(result.notes.items),
+      themes: result.themes.themes,
+      groups: result.groups,
+      queries: result.queries.saved
+    };
+  }
+
+  // app/js/components/refi-import.js
+  var plural4 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var isZip = (bytes) => bytes.length > 3 && bytes[0] === 80 && bytes[1] === 75;
+  var SYSTEM_FILES2 = /^(\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\._.*)$/i;
+  async function pickFile({ description, accept }) {
+    if (typeof window.showOpenFilePicker === "function") {
+      try {
+        const [handle] = await window.showOpenFilePicker({ types: [{ description, accept }], multiple: false });
+        return handle ? await handle.getFile() : null;
+      } catch (e) {
+        if (e?.name === "AbortError") return null;
+        if (e?.name !== "SecurityError" && e?.name !== "TypeError") throw e;
+      }
+    }
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = Object.values(accept).flat().join(",");
+      input.style.display = "none";
+      const done = (file) => {
+        input.remove();
+        resolve(file);
+      };
+      input.addEventListener("change", () => done(input.files?.[0] || null));
+      input.addEventListener("cancel", () => done(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+  function showModal(state2, id, html) {
+    const modal = document.getElementById("modal-content");
+    modal.innerHTML = html;
+    state2.set("ui.modal", id, { trackDirty: false });
+    return modal;
+  }
+  var closeModal = (state2) => state2.set("ui.modal", null, { trackDirty: false });
+  function noticeList(notices, heading = "Good to know") {
+    if (!notices.length) return "";
+    return `<h4>${escapeHtml(heading)}</h4><ul class="refi-report-notes">${notices.map((n) => `<li>${escapeHtml(n.message ?? n)}</li>`).join("")}</ul>`;
+  }
+  function reportSections(notices) {
+    const of = (level) => notices.filter((n) => n.level === level);
+    return noticeList(of("check"), "Check these") + noticeList(of("missing"), "Not imported") + noticeList(of("info"), "Good to know");
+  }
+  var andList = (parts) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+  function countLine(c) {
+    const parts = [
+      plural4(c.documents, "document", "documents"),
+      plural4(c.codes, "code", "codes"),
+      plural4(c.segments, "coded passage", "coded passages"),
+      plural4(c.notes, "note", "notes")
+    ];
+    if (c.themes) parts.push(plural4(c.themes, "theme", "themes"));
+    if (c.groups) parts.push(plural4(c.groups, "document group", "document groups"));
+    return andList(parts);
+  }
+  async function readQdpx(file, user) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!isZip(bytes)) throw new Error("This isn’t a .qdpx file (a REFI-QDA project exported from NVivo, ATLAS.ti, MAXQDA, QualCoder or Koali).");
+    const pkg = unpackQdpx(bytes);
+    const { model, report: parseReport } = fromQde(pkg.qde);
+    const result = refiToKoali(
+      { model, readText: pkg.readText, readBytes: pkg.readBytes, readKoali: pkg.readKoali },
+      { userId: user?.id || null, projectId: uuid(), htmlToText: htmlToPlainText, sanitizeHtml: sanitizeNoteHtml, plainToHtml: plainTextToHtml }
+    );
+    const extra = parseReport.map((n) => ({ level: n.level === "warn" ? "check" : "info", message: n.message }));
+    if (pkg.qdeLossy) extra.push({ level: "check", message: "Some characters in the project file couldn’t be read (shown as �)" });
+    if (pkg.duplicates.length) extra.push({ level: "info", message: `${plural4(pkg.duplicates.length, "file", "files")} in the package with the same name as another (apart from capitals) ${pkg.duplicates.length === 1 ? "was" : "were"} skipped` });
+    result.report.notices.unshift(...extra);
+    return { result, origin: model.origin || null };
+  }
+  async function isEmptyFolder(dir) {
+    for await (const [name] of dir) if (!SYSTEM_FILES2.test(name)) return false;
+    return true;
+  }
+  async function projectFolderIn(parent, projectName) {
+    if (await isEmptyFolder(parent)) return { dir: parent, name: parent.name, created: false };
+    const key = (n) => n.normalize("NFC").toLowerCase();
+    const taken = /* @__PURE__ */ new Set();
+    for await (const [name] of parent) taken.add(key(name));
+    const base = safeName(projectName, "Imported project").normalize("NFC");
+    for (let i2 = 1; i2 < 1e3; i2++) {
+      const name = i2 === 1 ? base : `${base} (${i2})`;
+      if (taken.has(key(name))) continue;
+      const dir = await parent.getDirectoryHandle(name, { create: true });
+      if (await isEmptyFolder(dir)) return { dir, name, created: true, parentName: parent.name };
+      taken.add(key(name));
+    }
+    throw new Error("Koali couldn’t make a new folder for the project there. Choose an empty folder instead.");
+  }
+  function lockWhileSaving(state2, locked) {
+    state2.set("ui.modalLocked", locked, { trackDirty: false });
+    for (const id of ["btn-create-project", "btn-open-project", "btn-import-project"]) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = locked;
+    }
+  }
+  async function importProjectFlow(state2, { openFolder, ensureUser }) {
+    const file = await pickFile({ description: "REFI-QDA project", accept: { "application/zip": [".qdpx"] } });
+    if (!file) return;
+    let read;
+    try {
+      read = await readQdpx(file, state2.get("user"));
+    } catch (e) {
+      console.error("REFI-QDA import failed:", e);
+      alert(`Koali couldn’t import “${file.name}”. ${e.message || e}`);
+      return;
+    }
+    const { result, origin } = read;
+    const from = origin ? ` from ${escapeHtml(origin.replace(/\s+[\d.]+$/, ""))}` : "";
+    const notComing = result.report.notices.filter((n) => n.level === "missing");
+    const modal = showModal(state2, "refi-import", `
+    <div class="modal-header"><h2>Import “${escapeHtml(result.project.name)}”</h2><button class="modal-close" id="refi-import-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p>This project${from} has ${escapeHtml(countLine(result.report.counts))}.</p>
+      ${noticeList(notComing, "Won’t be imported")}
+      <p>Choose a folder to save it in. Nothing already in that folder will be changed.</p>
+      <p class="refi-report-footnote" id="refi-import-progress"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="refi-import-cancel">Cancel</button>
+      <button class="btn btn-primary" id="refi-import-go">Choose folder…</button>
+    </div>`);
+    const progress = modal.querySelector("#refi-import-progress");
+    const goBtn = modal.querySelector("#refi-import-go");
+    let busy = false;
+    const cancel = () => {
+      if (!busy) closeModal(state2);
+    };
+    modal.querySelector("#refi-import-close").addEventListener("click", cancel);
+    modal.querySelector("#refi-import-cancel").addEventListener("click", cancel);
+    goBtn.addEventListener("click", async () => {
+      if (busy) return;
+      let parent;
+      try {
+        ensureUser();
+        parent = await window.showDirectoryPicker({ mode: "readwrite" });
+      } catch (e) {
+        if (e?.name !== "AbortError") alert(e.message || String(e));
+        return;
+      }
+      busy = true;
+      goBtn.disabled = true;
+      modal.querySelector("#refi-import-cancel").disabled = true;
+      lockWhileSaving(state2, true);
+      let target;
+      try {
+        target = await projectFolderIn(parent, result.project.name);
+        const me = state2.get("user");
+        await writeProjectFolder(target.dir, {
+          projectId: result.project.projectId,
+          created: result.project.created,
+          docs: result.sources,
+          shape: importResultToShape(result, { lead: me?.id }),
+          baselineName: "import.json",
+          onProgress: (i2, n) => {
+            progress.textContent = `Saving… ${Math.round(100 * i2 / n)}%`;
+          }
+        });
+        progress.textContent = "Opening the project…";
+        busy = false;
+        lockWhileSaving(state2, false);
+        await openFolder(target.dir);
+      } catch (e) {
+        busy = false;
+        lockWhileSaving(state2, false);
+        console.error("Writing the imported project failed:", e);
+        const where = target ? `the folder “${target.name}”` : "the folder you chose";
+        progress.textContent = "";
+        goBtn.disabled = false;
+        modal.querySelector("#refi-import-cancel").disabled = false;
+        alert(`Koali couldn’t finish saving the project (${e.message || e}). ${target ? `${where} may be incomplete; it won’t open as a project, so you can delete it and try again.` : ""}`);
+        return;
+      }
+      const written = Object.values(state2.get("codings") || {}).reduce((n, c) => n + (c.segments || []).length, 0);
+      const notices = [...result.report.notices];
+      if (written !== result.report.counts.segments || (state2.get("sources.manifest") || []).length !== result.report.counts.documents) {
+        notices.unshift({ level: "check", message: "What Koali read back from the folder doesn’t match what it imported. Check the project, and keep the .qdpx file." });
+      }
+      showImportReport(state2, result, target, notices);
+    });
+  }
+  function showImportReport(state2, result, target, notices) {
+    const where = target.created ? `It’s saved in a new folder, “${escapeHtml(target.name)}”, inside “${escapeHtml(target.parentName)}”.` : `It’s saved in the folder “${escapeHtml(target.name)}”.`;
+    const modal = showModal(state2, "refi-import-report", `
+    <div class="modal-header"><h2>Project imported</h2><button class="modal-close" id="refi-done-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p class="refi-report-headline">✓ Imported ${escapeHtml(countLine(result.report.counts))}.</p>
+      <p>${where} Your .qdpx file hasn’t been changed.</p>
+      ${reportSections(notices)}
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" id="refi-done-ok">Done</button></div>`);
+    const close2 = () => closeModal(state2);
+    modal.querySelector("#refi-done-close").addEventListener("click", close2);
+    modal.querySelector("#refi-done-ok").addEventListener("click", close2);
+  }
+  async function readCodebook(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isZip(bytes)) {
+      const { model } = fromQde(unpackQdpx(bytes).qde);
+      return { codes: model.codes, sets: model.sets };
+    }
+    const text = new TextDecoder().decode(bytes);
+    try {
+      return fromQdc(text).model;
+    } catch (e) {
+      if (!/not a REFI-QDA codebook/.test(e.message)) throw e;
+      try {
+        const { model } = fromQde(text);
+        return { codes: model.codes, sets: model.sets };
+      } catch {
+        throw e;
+      }
+    }
+  }
+  async function importCodebookFlow(state2) {
+    const file = await pickFile({ description: "REFI-QDA codebook", accept: { "application/xml": [".qdc", ".xml"], "application/zip": [".qdpx"] } });
+    if (!file) return;
+    let book;
+    try {
+      book = await readCodebook(file);
+    } catch (e) {
+      console.error("Codebook import failed:", e);
+      alert(`Koali couldn’t import “${file.name}”. ${e.message || e}`);
+      return;
+    }
+    const merged = mergeImportedCodebook(
+      { codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [] },
+      book,
+      { userId: state2.get("user.id") || null }
+    );
+    const changed = merged.added || merged.themesAdded || merged.themesUpdated;
+    if (changed) ops().importCodebook(merged);
+    const lines = [];
+    if (merged.added) lines.push(`${plural4(merged.added, "code was", "codes were")} added.`);
+    if (merged.matched) lines.push(`${plural4(merged.matched, "code was", "codes were")} already in your codebook, so ${merged.matched === 1 ? "it was" : "they were"} left as ${merged.matched === 1 ? "it is" : "they are"}.`);
+    if (merged.themesAdded) lines.push(`${plural4(merged.themesAdded, "theme was", "themes were")} added.`);
+    if (merged.themesUpdated) lines.push(`${plural4(merged.themesUpdated, "existing theme gained", "existing themes gained")} codes from the file.`);
+    if (!lines.length) lines.push("The file has no codes.");
+    const modal = showModal(state2, "refi-codebook-report", `
+    <div class="modal-header"><h2>${changed ? "Codebook imported" : "Nothing new to import"}</h2><button class="modal-close" id="refi-cb-close">&times;</button></div>
+    <div class="modal-body refi-report">
+      <p class="refi-report-headline">${changed ? "✓ " : ""}From “${escapeHtml(file.name)}”:</p>
+      <ul class="refi-report-notes">${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>
+      ${noticeList(merged.notices)}
+      ${changed ? '<p class="refi-report-footnote">Changed your mind? Press Ctrl+Z (⌘Z on a Mac) to undo the import.</p>' : ""}
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" id="refi-cb-ok">Done</button></div>`);
+    const close2 = () => closeModal(state2);
+    modal.querySelector("#refi-cb-close").addEventListener("click", close2);
+    modal.querySelector("#refi-cb-ok").addEventListener("click", close2);
+  }
+
+  // app/js/sync/store.js
+  var MAX_ALTS = 5;
+  function createStore() {
+    const entities = /* @__PURE__ */ new Map();
+    const byKind = /* @__PURE__ */ new Map();
+    const devices = /* @__PURE__ */ new Map();
+    let stamp = 0;
+    const changed = /* @__PURE__ */ new Set();
+    function entity(key, create) {
+      let e = entities.get(key);
+      if (!e && create) {
+        e = { fields: /* @__PURE__ */ new Map(), i: null, ic: null, stamp: 0 };
+        entities.set(key, e);
+        const { kind } = splitKey(key);
+        if (!byKind.has(kind)) byKind.set(kind, /* @__PURE__ */ new Set());
+        byKind.get(kind).add(key);
+      }
+      return e;
+    }
+    const concurrent = (winner, loser) => loser.d !== winner.d && loser.d !== "baseline" && (winner.b == null || winner.b < loser.h);
+    function mergeField(key, name, [v, h, b], d, u) {
+      const e = entity(key, true);
+      const cur = e.fields.get(name);
+      const rec = { v, h, b: b ?? null, d, u };
+      if (!cur) {
+        e.fields.set(name, rec);
+        bump(key, e);
+        return true;
+      }
+      if (h === cur.h) {
+        const a = JSON.stringify(v), b3 = JSON.stringify(cur.v);
+        if (a <= b3) return false;
+        e.fields.set(name, cur.alts ? { ...rec, alts: cur.alts } : rec);
+        bump(key, e);
+        return true;
+      }
+      if (h > cur.h) {
+        const alts = [cur, ...cur.alts || []].filter((a) => concurrent(rec, a));
+        if (alts.length) rec.alts = dedupe2(alts);
+        e.fields.set(name, rec);
+        bump(key, e);
+        return true;
+      }
+      if (concurrent(cur, rec) && !(cur.alts || []).some((a) => a.h === h)) {
+        cur.alts = dedupe2([...cur.alts || [], rec]);
+        bump(key, e);
+      }
+      return false;
+    }
+    function dedupe2(alts) {
+      const seen = /* @__PURE__ */ new Set();
+      return alts.filter((a) => !seen.has(a.h) && seen.add(a.h)).sort((x2, y) => x2.h < y.h ? 1 : -1).slice(0, MAX_ALTS).map(({ alts: _drop, ...a }) => a);
+    }
+    function mergeCreation(key, i2, ic) {
+      const e = entity(key, true);
+      if (e.ic == null || ic < e.ic || ic === e.ic && JSON.stringify(i2) > JSON.stringify(e.i)) {
+        e.i = i2;
+        e.ic = ic;
+        bump(key, e);
+        return true;
+      }
+      return false;
+    }
+    function bump(key, e) {
+      e.stamp = ++stamp;
+      changed.add(key);
+    }
+    function mergeEntities(ents, { device, user = null } = {}) {
+      let n = 0;
+      for (const [key, fields] of Object.entries(ents || {})) {
+        let touched = false;
+        if (fields._i && fields._ic) touched = mergeCreation(key, fields._i, fields._ic) || touched;
+        for (const [name, t] of Object.entries(fields)) {
+          if (name === "_i" || name === "_ic") continue;
+          touched = mergeField(key, name, t, device, user) || touched;
+        }
+        if (touched) n++;
+      }
+      return n;
+    }
+    return {
+      mergeEntities,
+      mergeField,
+      mergeCreation,
+      noteDevice(device, info) {
+        devices.set(device, { ...devices.get(device) || {}, ...info });
+      },
+      devices: () => devices,
+      has: (key) => entities.has(key),
+      get: (key) => entities.get(key) || null,
+      field: (key, name) => entities.get(key)?.fields.get(name) || null,
+      value: (key, name) => entities.get(key)?.fields.get(name)?.v,
+      keys: (kind) => byKind.get(kind) || /* @__PURE__ */ new Set(),
+      /** All field records of an entity whose name starts with `prefix` (set members, attributes). */
+      prefixed(key, prefix) {
+        const out = [];
+        const e = entities.get(key);
+        if (e) {
+          for (const [name, rec] of e.fields) if (name.startsWith(prefix)) out.push([name.slice(prefix.length), rec]);
+        }
+        return out;
+      },
+      get stamp() {
+        return stamp;
+      },
+      takeChanged() {
+        const c = [...changed];
+        changed.clear();
+        return c;
+      },
+      size: () => entities.size
+    };
+  }
+
+  // app/js/sync/journal.js
+  function createJournal({ projectId, device, user, writer }) {
+    let entities = {};
+    let seq = 0, sealed = 0, dirty = false;
+    return {
+      get device() {
+        return device;
+      },
+      get writer() {
+        return writer;
+      },
+      get dirty() {
+        return dirty;
+      },
+      get seq() {
+        return seq;
+      },
+      get sealed() {
+        return sealed;
+      },
+      get entities() {
+        return entities;
+      },
+      setUser(u) {
+        user = u;
+      },
+      setField(key, name, tuple) {
+        (entities[key] ||= {})[name] = tuple;
+        dirty = true;
+      },
+      setCreation(key, i2, ic) {
+        const e = entities[key] ||= {};
+        if (!e._ic || ic < e._ic) {
+          e._i = i2;
+          e._ic = ic;
+          dirty = true;
+        }
+      },
+      /**
+       * Take over the fields already in this device's head file (from an earlier
+       * session), so rewriting the head never drops them. Higher clocks win.
+       */
+      adopt(other, { seq: otherSeq = 0, sealed: otherSealed = 0 } = {}) {
+        for (const [key, fields] of Object.entries(other || {})) {
+          const mine = entities[key] ||= {};
+          for (const [name, t] of Object.entries(fields)) {
+            if (name === "_i" || name === "_ic") continue;
+            if (!mine[name] || t[1] > mine[name][1]) mine[name] = t;
+          }
+          if (fields._ic && (!mine._ic || fields._ic < mine._ic)) {
+            mine._i = fields._i;
+            mine._ic = fields._ic;
+          }
+        }
+        seq = Math.max(seq, otherSeq);
+        sealed = Math.max(sealed, otherSealed);
+      },
+      /** The head file's text; bumps the sequence number. */
+      serialize() {
+        seq++;
+        return serializeJournal({ projectId, device, writer, user, seq, sealed, entities });
+      },
+      markClean() {
+        dirty = false;
+      },
+      markDirty() {
+        dirty = true;
+      },
+      /** A copy of the current fields, to seal (anything written after this stays in the head). */
+      snapshot() {
+        return JSON.parse(JSON.stringify(entities));
+      },
+      /**
+       * After `snapshot` was written as sealed-<n>.json: drop from the head what
+       * that part now holds, keeping anything written meanwhile.
+       */
+      sealed_(n, snapshot) {
+        sealed = n;
+        const next = {};
+        for (const [key, fields] of Object.entries(entities)) {
+          const old = snapshot?.[key] || {};
+          const keep = {};
+          for (const [name, t] of Object.entries(fields)) {
+            if (name === "_i" || name === "_ic") continue;
+            if (!old[name] || old[name][1] !== t[1]) keep[name] = t;
+          }
+          if (fields._ic && old._ic !== fields._ic) {
+            keep._i = fields._i;
+            keep._ic = fields._ic;
+          }
+          if (Object.keys(keep).length) next[key] = keep;
+        }
+        entities = next;
+        dirty = true;
+      },
+      /** Move to a new device id (another session was found writing this device's head). */
+      fork(newDevice, newWriter) {
+        device = newDevice;
+        writer = newWriter;
+        seq = 0;
+        sealed = 0;
+        dirty = true;
+      }
+    };
+  }
+
+  // app/js/sync/engine.js
+  var clone = (v) => v === void 0 ? null : JSON.parse(JSON.stringify(v));
+  function createEngine({ projectId, device, user, writer, now = () => Date.now() }) {
+    const store = createStore();
+    let clock = createClock(device, now);
+    const journal = createJournal({ projectId, device, user, writer });
+    const listeners = /* @__PURE__ */ new Set();
+    let readOnly = null;
+    let me = user;
+    const emit = (ev) => {
+      for (const l of listeners) l(ev);
+    };
+    return {
+      store,
+      journal,
+      get projectId() {
+        return projectId;
+      },
+      get device() {
+        return journal.device;
+      },
+      get user() {
+        return me;
+      },
+      get readOnly() {
+        return readOnly;
+      },
+      setReadOnly(reason) {
+        readOnly = reason || null;
+        emit({ readOnly });
+      },
+      setUser(u) {
+        me = u;
+        journal.setUser(u);
+      },
+      onChange(fn) {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      /**
+       * Apply local changes: [{ key, field, value }] and/or [{ key, create: {...} }].
+       * Returns an undo record, or null if read-only.
+       */
+      write(changes, meta = {}) {
+        if (readOnly) return null;
+        for (const c of changes) {
+          const ok = c.create ? validCreation(c.key, c.create) : validField(c.field, c.value);
+          if (!ok) throw new TypeError(`Koali tried to save an invalid value for ${c.key} ${c.create ? "(new)" : c.field}`);
+        }
+        const record = { label: meta.label || "", changes: [], created: [] };
+        for (const c of changes) {
+          if (c.create) {
+            if (store.get(c.key)?.ic) continue;
+            const ic = clock.next();
+            const i2 = clone(c.create);
+            journal.setCreation(c.key, i2, ic);
+            store.mergeCreation(c.key, i2, ic);
+            record.created.push(c.key);
+            continue;
+          }
+          const cur = store.field(c.key, c.field);
+          const value = clone(c.value);
+          if (cur && JSON.stringify(cur.v) === JSON.stringify(value)) continue;
+          const h = clock.next(cur?.h);
+          const t = [value, h, cur?.h ?? null];
+          journal.setField(c.key, c.field, t);
+          store.mergeField(c.key, c.field, t, journal.device, me);
+          record.changes.push({ key: c.key, field: c.field, before: cur ? clone(cur.v) : void 0, after: value, h });
+        }
+        if (record.changes.length || record.created.length) emit({ local: record, meta });
+        return record;
+      },
+      /** Merge a baseline or another device's journal. */
+      mergeFile(entities, { device: d, user: u = null, seq, written } = {}) {
+        if (d && d !== "baseline") store.noteDevice(d, { user: u, seq, written });
+        const n = store.mergeEntities(entities, { device: d, user: u });
+        if (n) emit({ remote: n });
+        return n;
+      },
+      /** Continue this device's own journal from its head file (fields kept, clock moved past them). */
+      adoptOwn(head) {
+        journal.adopt(head.entities, head);
+        for (const fields of Object.values(head.entities)) {
+          for (const [name, t] of Object.entries(fields)) if (name !== "_i" && name !== "_ic") clock.observe(t[1]);
+          if (fields._ic) clock.observe(fields._ic);
+        }
+        store.mergeEntities(head.entities, { device: journal.device, user: head.user ?? me });
+      },
+      /** Another session writes this device's head: continue as a new device. */
+      fork(newDevice, newWriter) {
+        const old = clock;
+        journal.fork(newDevice, newWriter);
+        clock = createClock(newDevice, now);
+        clock.observe(old.next());
+      }
+    };
+  }
+
+  // app/js/sync/journal-io.js
+  var SEAL_BYTES = 256 * 1024;
+  var FULL_RESCAN_MS = 6e4;
+  var SKEW_NOTICE_MS = 60 * 60 * 1e3;
+  function createJournalIO({ root, engine, now = () => Date.now(), onEvent = () => {
+  }, sealBytes = SEAL_BYTES }) {
+    const seen = /* @__PURE__ */ new Map();
+    const sealedRead = /* @__PURE__ */ new Set();
+    const presence = /* @__PURE__ */ new Map();
+    const status = { unreadable: /* @__PURE__ */ new Set(), torn: /* @__PURE__ */ new Set(), lastPoll: 0, lastFlush: 0, newer: false };
+    let known = null;
+    let ownHeadProblem = false;
+    let lastFullScan = 0;
+    let writes = 0;
+    engine.onChange((ev) => {
+      if (ev.local) writes++;
+    });
+    const ownDir = () => `koali/coders/${engine.device}`;
+    async function readBaselines() {
+      const dir = await getDir(root, "koali/baseline");
+      for (const [name, handle] of await list(dir)) {
+        if (handle.kind !== "file" || !name.endsWith(".json")) continue;
+        const path = `koali/baseline/${name}`;
+        if (sealedRead.has(path)) continue;
+        try {
+          const r = await readText(dir, name);
+          const p = r && parseBaseline(r.text);
+          if (p?.ok) {
+            engine.mergeFile(p.baseline.entities, { device: "baseline" });
+            sealedRead.add(path);
+            status.unreadable.delete(path);
+          } else if (p?.reason === "newer") markNewer();
+          else status.torn.add(path);
+        } catch {
+          status.unreadable.add(path);
+        }
+      }
+    }
+    function markNewer() {
+      if (!status.newer) {
+        status.newer = true;
+        engine.setReadOnly("newer-version");
+        onEvent({ type: "newer-version" });
+      }
+    }
+    async function openOwn() {
+      ownHeadProblem = false;
+      const dir = await getDir(root, ownDir());
+      if (!dir) return;
+      let r;
+      try {
+        r = await readText(dir, "head.json");
+      } catch {
+        ownHeadProblem = true;
+        return;
+      }
+      if (!r) return;
+      const p = parseJournal(r.text);
+      if (!p.ok) {
+        if (p.reason === "newer") markNewer();
+        else ownHeadProblem = true;
+        return;
+      }
+      if (p.journal.projectId && p.journal.projectId !== engine.projectId) {
+        ownHeadProblem = true;
+        return;
+      }
+      engine.adoptOwn(p.journal);
+      known = { writer: p.journal.writer, seq: p.journal.seq };
+    }
+    function mergeJournal(path, j, deviceFromPath) {
+      const device = j.device || deviceFromPath;
+      engine.mergeFile(j.entities, { device, user: j.user, seq: j.seq, written: j.written });
+      let maxAhead = 0;
+      for (const fields of Object.values(j.entities)) for (const [n, t] of Object.entries(fields)) if (n !== "_i" && n !== "_ic") maxAhead = Math.max(maxAhead, aheadBy(t[1], now()));
+      if (maxAhead > SKEW_NOTICE_MS) onEvent({ type: "clock-skew", device, user: j.user, aheadMs: maxAhead });
+    }
+    async function poll({ full = false } = {}) {
+      const t = now();
+      const fullScan = full || t - lastFullScan > FULL_RESCAN_MS;
+      if (fullScan) lastFullScan = t;
+      let merged = 0;
+      await readBaselines();
+      const codersDir = await getDir(root, "koali/coders");
+      for (const [devName, devHandle] of await list(codersDir)) {
+        if (devHandle.kind !== "directory") continue;
+        for (const [name, fh] of await list(devHandle)) {
+          if (fh.kind !== "file" || !/\.json$/i.test(name)) continue;
+          const path = `koali/coders/${devName}/${name}`;
+          const own = devName === engine.device && name === "head.json";
+          if (own) continue;
+          if (sealedRead.has(path)) continue;
+          const st = await stat(fh);
+          if (!st) {
+            status.unreadable.add(path);
+            continue;
+          }
+          const prev = seen.get(path);
+          if (!fullScan && prev && prev.lastModified === st.lastModified && prev.size === st.size) continue;
+          let text;
+          try {
+            text = await st.file.text();
+          } catch {
+            status.unreadable.add(path);
+            continue;
+          }
+          status.unreadable.delete(path);
+          const p = parseJournal(text);
+          if (!p.ok) {
+            if (p.reason === "newer") markNewer();
+            else if (p.reason === "torn") status.torn.add(path);
+            continue;
+          }
+          status.torn.delete(path);
+          seen.set(path, { lastModified: st.lastModified, size: st.size });
+          mergeJournal(path, p.journal, devName);
+          if (/^sealed-\d+\.json$/.test(name)) sealedRead.add(path);
+          merged++;
+        }
+      }
+      await readPresence();
+      status.lastPoll = now();
+      return merged;
+    }
+    async function readPresence() {
+      const dir = await getDir(root, "koali/presence");
+      for (const [name, fh] of await list(dir)) {
+        if (fh.kind !== "file" || !name.endsWith(".json")) continue;
+        const device = name.slice(0, -5);
+        if (device === engine.device) continue;
+        try {
+          const st = await stat(fh);
+          if (!st) continue;
+          const info = JSON.parse(await st.file.text());
+          if (info && typeof info.at === "string") presence.set(device, { userId: info.userId || null, name: info.name || null, at: info.at });
+        } catch {
+        }
+      }
+    }
+    async function flush() {
+      if (engine.readOnly || !engine.journal.dirty) return false;
+      const startWrites = writes;
+      let dir = await getDir(root, ownDir(), { create: true });
+      let foreign = ownHeadProblem;
+      if (!foreign) {
+        let r = null;
+        try {
+          r = await readText(dir, "head.json");
+        } catch {
+          foreign = true;
+        }
+        if (r) {
+          const p = parseJournal(r.text);
+          if (!p.ok) foreign = true;
+          else {
+            const ours = p.journal.writer === engine.journal.writer;
+            const asAdopted = known && p.journal.writer === known.writer && p.journal.seq === known.seq;
+            if (!ours && !asAdopted) {
+              foreign = true;
+              engine.mergeFile(p.journal.entities, { device: p.journal.device, user: p.journal.user, seq: p.journal.seq });
             }
           }
         }
       }
-
-      await Promise.all(promises);
-      this.state.set('ui.status', 'Saved', { trackDirty: false });
-    } catch (e) {
-      console.error('Autosave failed:', e);
-      this.state.set('ui.status', 'Save failed!', { trackDirty: false });
-      // Re-mark as dirty so we retry
-      for (const p of dirty) this.state._dirty.add(p);
+      if (foreign) {
+        engine.fork(uuid(), uuid());
+        ownHeadProblem = false;
+        known = null;
+        onEvent({ type: "forked", device: engine.device });
+        dir = await getDir(root, ownDir(), { create: true });
+      }
+      let text = engine.journal.serialize();
+      if (text.length > sealBytes) {
+        const taken = (await list(dir)).map(([n2]) => /^sealed-(\d+)\.json$/.exec(n2)).filter(Boolean).map((m) => Number(m[1]));
+        const n = Math.max(engine.journal.sealed, ...taken, 0) + 1;
+        const snapshot = engine.journal.snapshot();
+        const sealedText = serializeJournal({
+          projectId: engine.projectId,
+          device: engine.device,
+          writer: engine.journal.writer,
+          user: engine.user,
+          seq: engine.journal.seq,
+          sealed: n,
+          entities: snapshot
+        });
+        await writeFile(dir, `sealed-${n}.json`, sealedText);
+        const back = await readText(dir, `sealed-${n}.json`);
+        if (!back || !parseJournal(back.text).ok) throw new Error("Koali couldn’t verify a saved part of your work. It will try again.");
+        sealedRead.add(`${ownDir()}/sealed-${n}.json`);
+        engine.journal.sealed_(n, snapshot);
+        text = engine.journal.serialize();
+      }
+      await writeFile(dir, "head.json", text);
+      known = { writer: engine.journal.writer, seq: engine.journal.seq };
+      if (writes === startWrites) engine.journal.markClean();
+      status.lastFlush = now();
+      return true;
     }
-  }
-
-  async saveAll() {
-    // Force all paths dirty then save
-    for (const key of ['project', 'codebook', 'sources', 'codings', 'notes', 'themes', 'queries']) {
-      this.state._dirty.add(key);
+    async function heartbeat(name) {
+      await writePath(root, `koali/presence/${engine.device}.json`, JSON.stringify({ device: engine.device, userId: engine.user, name: name || null, at: new Date(now()).toISOString() }));
     }
-    for (const sourceId of Object.keys(this.state.get('codings') || {})) {
-      this.state._dirty.add(`codings.${sourceId}`);
-    }
-    await this.saveIfDirty();
-  }
-
-  // ── Backup ──
-
-  async backupProject() {
-    const backup = {
-      _format: 'koali-backup',
-      _version: 1,
-      _created: new Date().toISOString(),
-      project: this.state.get('project'),
-      codebook: this.state.get('codebook'),
-      sources: { manifest: this.state.get('sources.manifest'), groups: this.state.get('sources.groups') },
-      codings: this.state.get('codings'),
-      notes: { manifest: this.state.get('notes.manifest'), items: this.state.get('notes.items') },
-      themes: this.state.get('themes'),
-      queries: { saved: this.state.get('queries.saved') },
-      activityLog: this.state.get('activityLog') || []
+    return {
+      readBaselines,
+      openOwn,
+      poll,
+      flush,
+      heartbeat,
+      /** Baselines listed but not (yet) readable: the project isn't complete here. */
+      baselinesPending: () => [...status.unreadable, ...status.torn].filter((p) => p.startsWith("koali/baseline/")),
+      presence: () => presence,
+      status,
+      /** Devices seen in the last `ms`, other than this one. */
+      here(ms = 12e4) {
+        const out = [];
+        for (const [device, info] of presence) if (now() - Date.parse(info.at) < ms) out.push({ device, ...info });
+        return out;
+      }
     };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(this.state.get('project.name') || 'koali-project')}.koali-backup.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   }
 
-  // ── IndexedDB Cache ──
-
-  async _openDB() {
-    if (this._db) return this._db;
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open('koali-cache', 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains('parsed-documents')) {
-          db.createObjectStore('parsed-documents');
+  // app/js/sync/projection.js
+  var hlcIso = (h) => {
+    const p = parseHlc(h);
+    return p && p.ms > 0 ? new Date(p.ms).toISOString() : null;
+  };
+  var latest = (e) => {
+    let best = null;
+    for (const r of e.fields.values()) if (!best || r.h > best.h) best = r;
+    return best;
+  };
+  var val = (e, name, dflt2 = void 0) => {
+    const r = e.fields.get(name);
+    return r === void 0 || r.v === null || r.v === void 0 ? dflt2 : r.v;
+  };
+  var fieldH = (e, name) => e.fields.get(name)?.h || "";
+  var byId = (k) => splitKey(k).id;
+  var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function createProjector() {
+    let prev = { segs: /* @__PURE__ */ new Map(), notes: /* @__PURE__ */ new Map(), codings: /* @__PURE__ */ new Map(), parts: {} };
+    function project(store, { texts = /* @__PURE__ */ new Map(), me = null, coderFilter = "all" } = {}) {
+      let skipped = 0;
+      const users = /* @__PURE__ */ new Map();
+      for (const key of [...store.keys("user")].sort()) {
+        const e = store.get(key);
+        users.set(byId(key), { id: byId(key), name: val(e, "name", null), color: val(e, "color", null), sameAs: val(e, "sameAs", null) });
+      }
+      const canonCache = /* @__PURE__ */ new Map();
+      const canon = (id) => {
+        if (!id) return id;
+        if (canonCache.has(id)) return canonCache.get(id);
+        const seen = /* @__PURE__ */ new Set();
+        let cur = id;
+        while (users.get(cur)?.sameAs && !seen.has(cur)) {
+          seen.add(cur);
+          cur = users.get(cur).sameAs;
         }
-        if (!db.objectStoreNames.contains('preferences')) {
-          db.createObjectStore('preferences');
-        }
+        const out = seen.has(cur) ? id : cur;
+        canonCache.set(id, out);
+        return out;
       };
-      req.onsuccess = () => { this._db = req.result; resolve(this._db); };
-      req.onerror = () => reject(req.error);
-    });
+      const pe = store.get("project");
+      const project2 = {
+        name: pe ? val(pe, "name", "Untitled Project") : "Untitled Project",
+        description: pe ? val(pe, "description", "") : "",
+        settings: pe ? val(pe, "settings", {}) : {},
+        lead: pe ? val(pe, "lead", null) : null,
+        independentCoding: pe ? !!val(pe, "independentCoding", false) : false,
+        created: pe?.i?.created || null
+      };
+      const meC = canon(me);
+      const leadC = canon(project2.lead);
+      const independentForMe = project2.independentCoding && meC !== leadC;
+      const rawCodes = /* @__PURE__ */ new Map();
+      for (const key of store.keys("code")) {
+        const e = store.get(key);
+        if (!e.fields.has("name") && !e.i) continue;
+        rawCodes.set(byId(key), e);
+      }
+      const mergeEdge = /* @__PURE__ */ new Map();
+      for (const [id, e] of rawCodes) {
+        const t = val(e, "mergedInto", null);
+        if (t && t !== id && rawCodes.has(t)) mergeEdge.set(id, { to: t, h: fieldH(e, "mergedInto") });
+      }
+      breakCycles(mergeEdge);
+      const resolveMerge = (id) => {
+        const seen = /* @__PURE__ */ new Set();
+        let cur = id;
+        while (mergeEdge.has(cur) && !seen.has(cur)) {
+          seen.add(cur);
+          cur = mergeEdge.get(cur).to;
+        }
+        return cur;
+      };
+      const parentEdge = /* @__PURE__ */ new Map();
+      for (const [id, e] of rawCodes) {
+        const raw = val(e, "parentId", null);
+        if (!raw || !rawCodes.has(raw)) continue;
+        const p = resolveMerge(raw);
+        if (p !== id) parentEdge.set(id, { to: p, h: fieldH(e, "parentId") });
+      }
+      breakCycles(parentEdge);
+      const deleted = (id) => !!val(rawCodes.get(id), "deleted", false);
+      const retired = (id) => mergeEdge.has(id);
+      const parentOf = (id) => parentEdge.get(id)?.to || null;
+      const hiddenCache = /* @__PURE__ */ new Map();
+      const hidden = (id) => {
+        if (hiddenCache.has(id)) return hiddenCache.get(id);
+        const seen = /* @__PURE__ */ new Set();
+        let cur = id, out = false;
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          if (!rawCodes.has(cur) || deleted(cur)) {
+            out = true;
+            break;
+          }
+          cur = parentOf(cur);
+        }
+        hiddenCache.set(id, out);
+        return out;
+      };
+      const liveCode = (id) => rawCodes.has(id) && !retired(id) && !hidden(id);
+      const resolveCode = (id) => {
+        const r = resolveMerge(id);
+        return liveCode(r) ? r : null;
+      };
+      const codes = [];
+      for (const [id, e] of rawCodes) {
+        if (!liveCode(id)) continue;
+        const last = latest(e);
+        const p = parentOf(id);
+        codes.push({
+          id,
+          name: val(e, "name", "Unnamed code"),
+          description: val(e, "description", ""),
+          color: val(e, "color", "#999999"),
+          parentId: p && liveCode(p) ? p : null,
+          order: val(e, "order", null),
+          created: e.i?.created || hlcIso(e.ic) || null,
+          createdBy: canon(e.i?.createdBy) || null,
+          modified: hlcIso(last?.h) || e.i?.modified || null,
+          modifiedBy: canon(last?.u) || canon(e.i?.modifiedBy) || null,
+          children: [],
+          deleted: false
+        });
+      }
+      codes.sort((a, b) => ord(a.order) - ord(b.order) || String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+      const codeIndex = new Map(codes.map((c) => [c.id, c]));
+      const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
+      for (const c of codes) if (c.parentId) codeIndex.get(c.parentId)?.children.push(c.id);
+      const manifest = [];
+      const liveSources = /* @__PURE__ */ new Set();
+      for (const key of store.keys("source")) {
+        const e = store.get(key);
+        if (!e.i || val(e, "deleted", false)) continue;
+        try {
+          const id = byId(key);
+          const attributes = {};
+          for (const [name, rec] of store.prefixed(key, "a.").sort(([x2], [y]) => x2 < y ? -1 : x2 > y ? 1 : 0)) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
+          manifest.push({
+            id,
+            ...e.i,
+            filename: e.i.textFile,
+            textModel: "canonical",
+            title: val(e, "title", e.i.originalName || "Untitled document"),
+            description: val(e, "description", ""),
+            attributes,
+            importedBy: canon(e.i.importedBy) || null,
+            duration: null,
+            textAvailable: texts.has(id)
+          });
+          liveSources.add(id);
+        } catch {
+          skipped++;
+        }
+      }
+      manifest.sort((a, b) => String(a.imported).localeCompare(String(b.imported)) || a.id.localeCompare(b.id));
+      const sourceOrder = new Map(manifest.map((m, k) => [m.id, k]));
+      const groups = [];
+      for (const key of store.keys("group")) {
+        const e = store.get(key);
+        if (val(e, "deleted", false) || !e.fields.has("name")) continue;
+        const sourceIds = store.prefixed(key, "m.").filter(([sid, r]) => r.v === true && liveSources.has(sid)).map(([sid]) => sid).sort((x2, y) => sourceOrder.get(x2) - sourceOrder.get(y));
+        groups.push({ id: byId(key), name: val(e, "name", "Group"), sourceIds, created: e.i?.created || hlcIso(e.fields.get("name")?.h) });
+      }
+      groups.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+      const filter = independentForMe ? "me" : coderFilter || "all";
+      const visible = (seg) => filter === "all" ? true : filter === "me" ? seg.createdBy === meC : seg.createdBy === canon(filter);
+      const noteRaw = [];
+      const noteForSeg = /* @__PURE__ */ new Map();
+      for (const key of store.keys("note")) {
+        const e = store.get(key);
+        if (val(e, "deleted", false) || !e.i && !e.fields.has("title")) continue;
+        const id = byId(key);
+        noteRaw.push([key, e]);
+        const linkedTo = val(e, "linkedTo", null);
+        if (linkedTo?.type === "segment" && typeof linkedTo.id === "string") {
+          const cur = noteForSeg.get(linkedTo.id);
+          const mine = { id, ic: e.ic || "" };
+          if (!cur || mine.ic < cur.ic || mine.ic === cur.ic && id < cur.id) noteForSeg.set(linkedTo.id, mine);
+        }
+      }
+      const liveNotes = new Set(noteRaw.map(([k]) => byId(k)));
+      const noteList = [];
+      const nextNotes = /* @__PURE__ */ new Map();
+      for (const [key, e] of noteRaw) {
+        try {
+          const id = byId(key);
+          const last = latest(e);
+          const createdBy = canon(e.i?.createdBy) || null;
+          const modifiedBy = canon(last?.u) || canon(e.i?.modifiedBy) || null;
+          const linkedNotes = store.prefixed(key, "l.").filter(([n, r]) => r.v === true && liveNotes.has(n)).map(([n]) => n).sort();
+          const fp = `${e.stamp}|${createdBy}|${modifiedBy}|${linkedNotes.join(",")}`;
+          let note = prev.notes.get(id);
+          if (!note || note._fp !== fp) {
+            note = {
+              id,
+              type: val(e, "type", "analytic"),
+              title: val(e, "title", "Untitled Note"),
+              content: val(e, "content", ""),
+              linkedTo: val(e, "linkedTo", null),
+              created: e.i?.created || hlcIso(e.ic),
+              createdBy,
+              modified: hlcIso(last?.h) || e.i?.modified || null,
+              modifiedBy,
+              tags: store.prefixed(key, "t.").filter(([, r]) => r.v === true).map(([t]) => t).sort(),
+              linkedNotes
+            };
+            Object.defineProperty(note, "_fp", { value: fp, enumerable: false });
+          }
+          nextNotes.set(id, note);
+          noteList.push({ note, ic: e.ic || "" });
+        } catch {
+          skipped++;
+        }
+      }
+      const allBySource = /* @__PURE__ */ new Map();
+      const review = { unplaced: [], toCheck: [] };
+      const missingTexts = /* @__PURE__ */ new Set();
+      const visibleSegIds = /* @__PURE__ */ new Set();
+      let pendingSegments = 0;
+      const nextSegs = /* @__PURE__ */ new Map();
+      for (const key of store.keys("seg")) {
+        try {
+          const e = store.get(key);
+          if (!e.i || val(e, "deleted", false)) continue;
+          const i2 = e.i;
+          if (!liveSources.has(i2.sourceId)) continue;
+          const codeId = resolveCode(i2.codeId);
+          if (!codeId) {
+            if (!rawCodes.has(resolveMerge(i2.codeId))) pendingSegments++;
+            continue;
+          }
+          const id = byId(key);
+          const text = texts.get(i2.sourceId);
+          if (text === void 0) missingTexts.add(i2.sourceId);
+          const checked = !!val(e, "checked", false);
+          const noteId = noteForSeg.get(id)?.id || null;
+          const createdBy = canon(i2.createdBy) || null;
+          const segText = i2.unplaced ? i2.legacyText || "" : text === void 0 ? i2.legacyText || "" : text.slice(i2.start?.offset ?? 0, i2.end?.offset ?? 0);
+          const fp = `${e.stamp}|${codeId}|${noteId}|${createdBy}|${segText.length}|${segText.slice(0, 32)}`;
+          let seg = prev.segs.get(id);
+          if (!seg || seg._fp !== fp) {
+            seg = {
+              id,
+              codeId,
+              start: i2.start,
+              end: i2.end,
+              text: segText,
+              speaker: i2.speaker ?? null,
+              created: i2.created || hlcIso(e.ic),
+              createdBy,
+              noteId,
+              selectionId: i2.selectionId || null,
+              ...i2.unplaced ? { unplaced: true } : {},
+              ...i2.legacyText != null ? { legacyText: i2.legacyText } : {},
+              ...i2.status ? { status: i2.status } : {},
+              checked
+            };
+            Object.defineProperty(seg, "_fp", { value: fp, enumerable: false });
+          }
+          nextSegs.set(id, seg);
+          const shown = visible(seg);
+          if (shown) visibleSegIds.add(id);
+          if (i2.unplaced) {
+            if (shown && !checked) review.unplaced.push({ sourceId: i2.sourceId, segment: seg });
+            continue;
+          }
+          if (shown && i2.status === "ambiguous" && !checked) review.toCheck.push({ sourceId: i2.sourceId, segment: seg });
+          if (!allBySource.has(i2.sourceId)) allBySource.set(i2.sourceId, []);
+          allBySource.get(i2.sourceId).push(seg);
+        } catch {
+          skipped++;
+        }
+      }
+      review.unplaced.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
+      review.toCheck.sort((a, b) => a.segment.id.localeCompare(b.segment.id));
+      const codings = {};
+      const nextCodings = /* @__PURE__ */ new Map();
+      for (const src of manifest) {
+        const all = (allBySource.get(src.id) || []).sort((a, b) => (a.start?.offset ?? 0) - (b.start?.offset ?? 0) || a.id.localeCompare(b.id));
+        const segs = filter === "all" ? all : all.filter(visible);
+        const old = prev.codings.get(src.id);
+        const reuse = old && old.segments.length === segs.length && old.segments.every((s, k) => s === segs[k]);
+        const obj = reuse ? old : { sourceId: src.id, version: segs.length, segments: segs };
+        codings[src.id] = obj;
+        nextCodings.set(src.id, obj);
+      }
+      const notesShown = noteList.filter(({ note: n }) => !(independentForMe && n.linkedTo?.type === "segment" && !visibleSegIds.has(n.linkedTo.id)));
+      notesShown.sort((a, b) => String(a.ic).localeCompare(String(b.ic)) || a.note.id.localeCompare(b.note.id));
+      const items = {};
+      for (const { note } of notesShown) items[note.id] = note;
+      const themes = [];
+      for (const key of store.keys("theme")) {
+        const e = store.get(key);
+        if (val(e, "deleted", false) || !e.fields.has("name")) continue;
+        const codeIds = [...new Set(store.prefixed(key, "m.").filter(([, r]) => r.v === true).map(([cid]) => resolveCode(cid)).filter(Boolean))].sort((x2, y) => codeOrder.get(x2) - codeOrder.get(y));
+        const last = latest(e);
+        themes.push({
+          id: byId(key),
+          name: val(e, "name", "Theme"),
+          description: val(e, "description", ""),
+          color: val(e, "color", "#8B5CF6"),
+          codeIds,
+          noteId: val(e, "noteId", null),
+          created: e.i?.created || hlcIso(e.fields.get("name")?.h),
+          createdBy: canon(e.i?.createdBy) || canon(e.fields.get("name")?.u) || null,
+          modified: hlcIso(last?.h) || e.i?.modified || null,
+          modifiedBy: canon(last?.u) || canon(e.i?.modifiedBy) || null,
+          deleted: false
+        });
+      }
+      themes.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+      const saved = [];
+      for (const key of store.keys("query")) {
+        const e = store.get(key);
+        if (val(e, "deleted", false) || !e.fields.has("name")) continue;
+        saved.push({ id: byId(key), name: val(e, "name", "Query"), query: val(e, "def", {}), created: e.i?.created || hlcIso(e.fields.get("name")?.h) });
+      }
+      saved.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+      const coderMap = /* @__PURE__ */ new Map();
+      const addCoder = (id) => {
+        const c = canon(id);
+        if (c && !coderMap.has(c)) coderMap.set(c, { id: c, name: users.get(c)?.name || null, color: users.get(c)?.color || null, segments: 0, aliases: [] });
+        return c;
+      };
+      for (const u of users.keys()) {
+        const c = addCoder(u);
+        if (c !== u) coderMap.get(c).aliases.push(u);
+      }
+      for (const info of store.devices().values()) if (info.user) addCoder(info.user);
+      for (const segs of allBySource.values()) for (const s of segs) {
+        const c = addCoder(s.createdBy);
+        if (c && (!independentForMe || c === meC)) coderMap.get(c).segments++;
+      }
+      if (me) addCoder(me);
+      for (const c of coderMap.values()) c.aliases.sort();
+      const coders = [...coderMap.values()].sort((a, b) => (a.name || "￿").localeCompare(b.name || "￿") || a.id.localeCompare(b.id));
+      const parts = {
+        project: { ...project2, users: [...users.values()], independentForMe, coderFilter: filter },
+        codes,
+        manifest,
+        groups,
+        notesManifest: notesShown.map((n) => ({ id: n.id })),
+        items,
+        themes,
+        saved,
+        review,
+        coders
+      };
+      for (const k of Object.keys(parts)) {
+        const old = prev.parts[k];
+        if (!old) continue;
+        const unchanged = k === "items" ? sameMembers(old, parts[k]) : same(old, parts[k]);
+        if (unchanged) parts[k] = old;
+      }
+      prev = { segs: nextSegs, notes: nextNotes, codings: nextCodings, parts };
+      return {
+        project: parts.project,
+        codebook: { version: 1, codes: parts.codes },
+        sources: { manifest: parts.manifest, groups: parts.groups },
+        codings,
+        codingsAll: Object.fromEntries([...allBySource].map(([sid, segs]) => [sid, { sourceId: sid, segments: segs }])),
+        notes: { manifest: parts.notesManifest, items: parts.items },
+        themes: { version: 1, themes: parts.themes },
+        queries: { saved: parts.saved },
+        review: parts.review,
+        coders: parts.coders,
+        pending: { missingTexts: [...missingTexts], segments: pendingSegments, skipped },
+        canon,
+        resolveCode
+      };
+    }
+    return { project };
+  }
+  var sameMembers = (a, b) => {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k, n) => k === kb[n] && a[k] === b[k]);
+  };
+  var ord = (o) => typeof o === "number" && Number.isFinite(o) ? o : Number.MAX_SAFE_INTEGER;
+  function breakCycles(edges) {
+    const state2 = /* @__PURE__ */ new Map();
+    for (const start of [...edges.keys()]) {
+      if (state2.get(start) === 2) continue;
+      const path = [];
+      let cur = start;
+      while (cur && edges.has(cur) && state2.get(cur) !== 2) {
+        if (state2.get(cur) === 1) {
+          const at = path.indexOf(cur);
+          const cycle = path.slice(at);
+          let newest = cycle[0];
+          for (const id of cycle) if (edges.get(id).h > edges.get(newest).h) newest = id;
+          edges.delete(newest);
+          break;
+        }
+        state2.set(cur, 1);
+        path.push(cur);
+        cur = edges.get(cur).to;
+      }
+      for (const id of path) state2.set(id, 2);
+    }
   }
 
-  async getCached(key) {
-    const db = await this._openDB();
+  // app/js/sync/ops.js
+  var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
+  function createOps(engine, { view, onRecord = () => {
+  } }) {
+    const me = () => engine.user;
+    const write = (changes, label, meta = {}) => {
+      const rec = engine.write(changes, { label, ...meta });
+      if (rec && (rec.changes.length || rec.created.length)) onRecord(rec, meta);
+      return rec;
+    };
+    const f = (kind, id, field, value) => ({ key: keyOf(kind, id), field, value });
+    const liveCodes = () => view().codebook.codes;
+    const codeById = (id) => liveCodes().find((c) => c.id === id) || null;
+    const isLead = () => {
+      const v = view();
+      return v.canon(me()) === v.canon(v.project.lead);
+    };
+    const independentBlocks = () => {
+      const v = view();
+      return v.project.independentCoding && !isLead();
+    };
+    function isSelfOrDescendant2(ancestorId, id) {
+      const byId2 = new Map(liveCodes().map((c) => [c.id, c]));
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = id; cur != null && !seen.has(cur); cur = byId2.get(cur)?.parentId) {
+        if (cur === ancestorId) return true;
+        seen.add(cur);
+      }
+      return false;
+    }
+    const nextOrder = () => liveCodes().reduce((m, c) => typeof c.order === "number" && c.order > m ? c.order : m, 0) + 1;
+    const ops2 = {
+      // ── Codes ──
+      createCode({ id = uuid(), name, description = "", color: color2, parentId = null, order } = {}) {
+        if (parentId && !codeById(parentId)) parentId = null;
+        const changes = [
+          { key: keyOf("code", id), create: { created: nowIso(), createdBy: me() } },
+          f("code", id, "name", String(name || "New Code")),
+          f("code", id, "description", description || ""),
+          f("code", id, "color", color2 || "#999999"),
+          f("code", id, "parentId", parentId),
+          f("code", id, "order", typeof order === "number" ? order : nextOrder())
+        ];
+        return write(changes, `Create code “${name}”`) ? id : null;
+      },
+      updateCode(id, changes) {
+        if (!codeById(id)) return null;
+        const out = [];
+        for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("code", id, k, changes[k]));
+        return write(out, "Edit code");
+      },
+      moveCode(id, newParentId) {
+        if (!codeById(id)) return null;
+        if (newParentId != null && (!codeById(newParentId) || isSelfOrDescendant2(id, newParentId))) return null;
+        return write([f("code", id, "parentId", newParentId || null)], "Move code");
+      },
+      deleteCode(id) {
+        if (!codeById(id) || independentBlocks()) return null;
+        return write([f("code", id, "deleted", true)], "Delete code");
+      },
+      restoreCode(id) {
+        return independentBlocks() ? null : write([f("code", id, "deleted", false)], "Restore code");
+      },
+      /** Merge `sourceId` into `targetId`: its passages show under the target; its sub-codes move. */
+      mergeCodes(sourceId, targetId) {
+        const src = codeById(sourceId), tgt = codeById(targetId);
+        if (!src || !tgt || sourceId === targetId || independentBlocks()) return null;
+        const changes = [f("code", sourceId, "mergedInto", targetId)];
+        for (const child of liveCodes().filter((c) => c.parentId === sourceId)) {
+          const onPath = isSelfOrDescendant2(child.id, targetId);
+          changes.push(f("code", child.id, "parentId", onPath ? src.parentId || null : targetId));
+        }
+        return write(changes, `Merge “${src.name}” into “${tgt.name}”`);
+      },
+      // ── Coded passages ──
+      addSegment({ sourceId, codeId, start, end, speaker = null, selectionId = null }) {
+        if (!codeById(codeId) || !view().sources.manifest.some((s) => s.id === sourceId)) return null;
+        const id = uuid();
+        return write([{ key: keyOf("seg", id), create: { sourceId, codeId, start, end, speaker, selectionId, created: nowIso(), createdBy: me() } }], "Code passage") ? id : null;
+      },
+      removeSegment(id) {
+        return write([f("seg", id, "deleted", true)], "Remove code from passage");
+      },
+      restoreSegment(id) {
+        return write([f("seg", id, "deleted", false)], "Restore passage");
+      },
+      markChecked(id, checked = true) {
+        return write([f("seg", id, "checked", !!checked)], "Mark passage as checked");
+      },
+      // ── Notes ──
+      createNote({ title, type = "analytic", content = "", linkedTo = null, tags = [], linkedNotes = [] } = {}) {
+        const id = uuid();
+        const changes = [
+          { key: keyOf("note", id), create: { created: nowIso(), createdBy: me() } },
+          f("note", id, "title", title || "Untitled Note"),
+          f("note", id, "type", type),
+          f("note", id, "content", content),
+          f("note", id, "linkedTo", linkedTo),
+          ...[...new Set(tags)].map((t) => f("note", id, `t.${t}`, true)),
+          ...[...new Set(linkedNotes)].filter((n) => n !== id).map((n) => f("note", id, `l.${n}`, true))
+        ];
+        return write(changes, `Create note “${title}”`) ? id : null;
+      },
+      /** Only the fields given are written, so a teammate's edit to another field survives. */
+      updateNote(id, changes) {
+        const cur = view().notes.items[id];
+        if (!cur) return null;
+        const out = [];
+        for (const k of ["title", "type", "content", "linkedTo"]) if (k in changes) out.push(f("note", id, k, changes[k]));
+        if ("tags" in changes) {
+          const next = new Set(changes.tags);
+          for (const t of next) if (!cur.tags.includes(t)) out.push(f("note", id, `t.${t}`, true));
+          for (const t of cur.tags) if (!next.has(t)) out.push(f("note", id, `t.${t}`, false));
+        }
+        if ("linkedNotes" in changes) {
+          const next = new Set(changes.linkedNotes.filter((n) => n !== id));
+          for (const n of next) if (!cur.linkedNotes.includes(n)) out.push(f("note", id, `l.${n}`, true));
+          for (const n of cur.linkedNotes) if (!next.has(n)) out.push(f("note", id, `l.${n}`, false));
+        }
+        return write(out, "Edit note");
+      },
+      deleteNote(id) {
+        return write([f("note", id, "deleted", true)], "Delete note");
+      },
+      restoreNote(id) {
+        return write([f("note", id, "deleted", false)], "Restore note");
+      },
+      // ── Themes ──
+      createTheme({ name, description = "", color: color2 = "#8B5CF6", codeIds = [] } = {}) {
+        const id = uuid();
+        const valid = codeIds.filter((c) => codeById(c));
+        const rec = write([
+          { key: keyOf("theme", id), create: { created: nowIso(), createdBy: me() } },
+          f("theme", id, "name", name || "New Theme"),
+          f("theme", id, "description", description),
+          f("theme", id, "color", color2),
+          ...[...new Set(valid)].map((c) => f("theme", id, `m.${c}`, true))
+        ], `Create theme “${name}”`);
+        return rec ? id : null;
+      },
+      updateTheme(id, changes) {
+        const cur = view().themes.themes.find((t) => t.id === id);
+        if (!cur) return null;
+        const out = [];
+        for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("theme", id, k, changes[k]));
+        if ("codeIds" in changes) {
+          const next = new Set(changes.codeIds.filter((c) => codeById(c)));
+          for (const c of next) if (!cur.codeIds.includes(c)) out.push(f("theme", id, `m.${c}`, true));
+          const v = view();
+          const members = engine.store.prefixed(keyOf("theme", id), "m.").filter(([, r]) => r.v === true).map(([c]) => c);
+          for (const c of members) {
+            const r = v.resolveCode ? v.resolveCode(c) : c;
+            if (!r || !next.has(r)) out.push(f("theme", id, `m.${c}`, false));
+          }
+        }
+        return write(out, "Edit theme");
+      },
+      addCodesToTheme(id, codeIds) {
+        const valid = codeIds.filter((c) => codeById(c));
+        if (!valid.length) return null;
+        return write(valid.map((c) => f("theme", id, `m.${c}`, true)), "Add code to theme");
+      },
+      removeCodesFromTheme(id, codeIds) {
+        const v = view();
+        const gone = new Set(codeIds);
+        const members = engine.store.prefixed(keyOf("theme", id), "m.").filter(([, r]) => r.v === true).map(([c]) => c);
+        const out = new Set(codeIds);
+        for (const c of members) if (gone.has(v.resolveCode ? v.resolveCode(c) : c)) out.add(c);
+        return write([...out].map((c) => f("theme", id, `m.${c}`, false)), "Remove code from theme");
+      },
+      deleteTheme(id) {
+        return write([f("theme", id, "deleted", true)], "Delete theme");
+      },
+      restoreTheme(id) {
+        return write([f("theme", id, "deleted", false)], "Restore theme");
+      },
+      // ── Documents and groups ──
+      /** `info`: what's fixed at import (type, files, sha, sizes…); the text file must already be written. */
+      createSource({ id = uuid(), title, description = "", attributes = {}, info }) {
+        const rec = write([
+          { key: keyOf("source", id), create: { imported: nowIso(), importedBy: me(), ...info } },
+          f("source", id, "title", title),
+          f("source", id, "description", description),
+          ...Object.entries(attributes).map(([k, v]) => f("source", id, `a.${k}`, v == null ? null : String(v)))
+        ], `Add document “${title}”`);
+        return rec ? id : null;
+      },
+      updateSource(id, { title, description, attributes } = {}) {
+        const cur = view().sources.manifest.find((s) => s.id === id);
+        if (!cur) return null;
+        const out = [];
+        if (title !== void 0) out.push(f("source", id, "title", title));
+        if (description !== void 0) out.push(f("source", id, "description", description));
+        if (attributes) {
+          for (const [k, v] of Object.entries(attributes)) out.push(f("source", id, `a.${k}`, v == null ? null : String(v)));
+          for (const k of Object.keys(cur.attributes || {})) if (!Object.hasOwn(attributes, k)) out.push(f("source", id, `a.${k}`, null));
+        }
+        return write(out, "Edit document");
+      },
+      deleteSource(id) {
+        return write([f("source", id, "deleted", true)], "Remove document");
+      },
+      restoreSource(id) {
+        return write([f("source", id, "deleted", false)], "Restore document");
+      },
+      createGroup({ name, sourceIds = [] }) {
+        const id = uuid();
+        return write([{ key: keyOf("group", id), create: { created: nowIso(), createdBy: me() } }, f("group", id, "name", name || "Group"), ...sourceIds.map((s) => f("group", id, `m.${s}`, true))], `Create group “${name}”`) ? id : null;
+      },
+      renameGroup(id, name) {
+        return write([f("group", id, "name", name)], "Rename group");
+      },
+      addToGroup(id, sourceId) {
+        return write([f("group", id, `m.${sourceId}`, true)], "Add to group");
+      },
+      removeFromGroup(id, sourceId) {
+        return write([f("group", id, `m.${sourceId}`, false)], "Remove from group");
+      },
+      deleteGroup(id) {
+        return write([f("group", id, "deleted", true)], "Delete group");
+      },
+      // ── Saved queries ──
+      saveQuery({ name, query }) {
+        const id = uuid();
+        return write([{ key: keyOf("query", id), create: { created: nowIso(), createdBy: me() } }, f("query", id, "name", name || "Query"), f("query", id, "def", query || {})], `Save query “${name}”`) ? id : null;
+      },
+      renameQuery(id, name) {
+        return write([f("query", id, "name", name)], "Rename query");
+      },
+      deleteQuery(id) {
+        return write([f("query", id, "deleted", true)], "Delete query");
+      },
+      // ── Project, coders, lead ──
+      setProjectInfo({ name, description, settings } = {}) {
+        const out = [];
+        if (name !== void 0) out.push(f("project", "project", "name", name));
+        if (description !== void 0) out.push(f("project", "project", "description", description));
+        if (settings !== void 0) out.push(f("project", "project", "settings", settings));
+        return write(out, "Edit project details");
+      },
+      setUserName(userId, name) {
+        return write([f("user", userId, "name", String(name || "").trim() || null)], "Name a coder");
+      },
+      setUserColor(userId, color2) {
+        return write([f("user", userId, "color", color2)], "Coder colour");
+      },
+      /** Record that `userId` is the same person as `otherId` (null to undo). */
+      setSameAs(userId, otherId) {
+        if (otherId === userId) return null;
+        return write([f("user", userId, "sameAs", otherId || null)], "Join coders");
+      },
+      takeLead() {
+        return write([f("project", "project", "lead", me())], "Become the lead");
+      },
+      setIndependentCoding(on) {
+        if (!isLead()) return null;
+        return write([f("project", "project", "independentCoding", !!on)], on ? "Turn on independent coding" : "Turn off independent coding");
+      },
+      /** "Use this version" / "Restore" in Recent changes: set one of a short list of fields back. */
+      useVersion(key, field, value) {
+        const ALLOWED = /* @__PURE__ */ new Set(["title", "content", "name", "description", "color", "deleted"]);
+        if (!ALLOWED.has(field)) return null;
+        if (key.startsWith("code:") && field === "deleted" && independentBlocks()) return null;
+        return write([{ key, field, value }], field === "deleted" ? "Restore" : "Use another version");
+      },
+      /** Codebook import: the merge result's new codes and themes, and new theme members, as one change. */
+      importCodebook(merged) {
+        const curCodes = new Set(liveCodes().map((c) => c.id));
+        const curThemes = new Map(view().themes.themes.map((t) => [t.id, t]));
+        const changes = [];
+        let order = nextOrder();
+        for (const c of merged.codes) {
+          if (curCodes.has(c.id) || c.deleted) continue;
+          changes.push(
+            { key: keyOf("code", c.id), create: { created: c.created || nowIso(), createdBy: me() } },
+            f("code", c.id, "name", c.name),
+            f("code", c.id, "description", c.description || ""),
+            f("code", c.id, "color", c.color),
+            f("code", c.id, "parentId", c.parentId || null),
+            f("code", c.id, "order", order++)
+          );
+        }
+        for (const t of merged.themes) {
+          if (t.deleted) continue;
+          const cur = curThemes.get(t.id);
+          if (!cur) {
+            changes.push({ key: keyOf("theme", t.id), create: { created: nowIso(), createdBy: me() } }, f("theme", t.id, "name", t.name), f("theme", t.id, "description", t.description || ""), f("theme", t.id, "color", t.color));
+            for (const c of t.codeIds) changes.push(f("theme", t.id, `m.${c}`, true));
+          } else {
+            for (const c of t.codeIds) if (!cur.codeIds.includes(c)) changes.push(f("theme", t.id, `m.${c}`, true));
+          }
+        }
+        return changes.length ? write(changes, "Import codebook") : null;
+      }
+    };
+    return ops2;
+  }
+
+  // app/js/sync/undo.js
+  var SET_FIELD = /^(m|t|l)\./;
+  var defaultFor = (field) => field === "deleted" || field === "checked" || SET_FIELD.test(field) ? false : null;
+  function createHistory(engine, { usedByOthers = () => false, limit = 100 } = {}) {
+    const undoStack = [];
+    const redoStack = [];
+    function revert(record, direction) {
+      const store = engine.store;
+      const createdKeys = new Set(record.created);
+      const changes = [];
+      const skipped = [], refused = [];
+      if (direction === "undo") {
+        for (const key of record.created) {
+          if (usedByOthers(key)) refused.push(key);
+          else changes.push({ key, field: "deleted", value: true });
+        }
+        for (const c of [...record.changes].reverse()) {
+          if (createdKeys.has(c.key)) continue;
+          const cur = store.field(c.key, c.field);
+          if (cur && cur.h !== c.h) {
+            skipped.push(c);
+            continue;
+          }
+          changes.push({ key: c.key, field: c.field, value: c.before === void 0 ? defaultFor(c.field) : c.before });
+        }
+      } else {
+        const undone = record.undoneAt || {};
+        for (const key of record.created) if (`${key}\0deleted` in undone) changes.push({ key, field: "deleted", value: false });
+        for (const c of record.changes) {
+          if (createdKeys.has(c.key)) continue;
+          const k = `${c.key}\0${c.field}`;
+          if (!(k in undone)) continue;
+          const cur = store.field(c.key, c.field);
+          if (cur && cur.h !== undone[k]) {
+            skipped.push(c);
+            continue;
+          }
+          changes.push({ key: c.key, field: c.field, value: c.after });
+        }
+      }
+      const applied = changes.length ? engine.write(changes, { label: `${direction === "undo" ? "Undo" : "Redo"}: ${record.label}`, history: true }) : null;
+      return { applied, skipped, refused };
+    }
+    function retarget(stack, applied, which) {
+      for (const w of applied?.changes || []) {
+        const v = JSON.stringify(w.after);
+        for (let i2 = stack.length - 1; i2 >= 0; i2--) {
+          const rec = stack[i2];
+          const c = rec.changes.find((x2) => x2.key === w.key && x2.field === w.field);
+          if (!c) continue;
+          if (which === "undo" && JSON.stringify(c.after) === v) c.h = w.h;
+          const k = `${w.key}\0${w.field}`;
+          if (which === "redo" && rec.undoneAt && k in rec.undoneAt && JSON.stringify(c.before === void 0 ? defaultFor(c.field) : c.before) === v) rec.undoneAt[k] = w.h;
+          break;
+        }
+      }
+    }
+    return {
+      push(record) {
+        undoStack.push(record);
+        if (undoStack.length > limit) undoStack.shift();
+        redoStack.length = 0;
+      },
+      get canUndo() {
+        return undoStack.length > 0;
+      },
+      get canRedo() {
+        return redoStack.length > 0;
+      },
+      undo() {
+        const record = undoStack.pop();
+        if (!record) return null;
+        const out = revert(record, "undo");
+        record.undoneAt = {};
+        for (const c of out.applied?.changes || []) record.undoneAt[`${c.key}\0${c.field}`] = c.h;
+        retarget(undoStack, out.applied, "undo");
+        redoStack.push(record);
+        return { label: record.label, ...out };
+      },
+      redo() {
+        const record = redoStack.pop();
+        if (!record) return null;
+        const out = revert(record, "redo");
+        const written = new Map((out.applied?.changes || []).map((c) => [`${c.key}\0${c.field}`, c.h]));
+        for (const c of record.changes) {
+          const h = written.get(`${c.key}\0${c.field}`);
+          if (h) c.h = h;
+        }
+        retarget(redoStack, out.applied, "redo");
+        undoStack.push(record);
+        return { label: record.label, ...out };
+      },
+      clear() {
+        undoStack.length = 0;
+        redoStack.length = 0;
+      }
+    };
+  }
+
+  // app/js/sync/identity.js
+  function overrides() {
+    try {
+      if (typeof window !== "undefined" && typeof window.name === "string" && window.name.startsWith("koali-test:")) return JSON.parse(window.name.slice(11));
+    } catch {
+    }
+    return {};
+  }
+  var namespace = () => overrides().ns || "";
+  var storeGet = (key) => ls(key);
+  var storeSet = (key, value) => {
+    ls(key, value);
+  };
+  function ls(key, value) {
+    try {
+      if (value === void 0) return localStorage.getItem(namespace() + key);
+      if (value === null) localStorage.removeItem(namespace() + key);
+      else localStorage.setItem(namespace() + key, value);
+    } catch {
+      return null;
+    }
+    return value;
+  }
+  function deviceId() {
+    const o = overrides();
+    if (o.device) return o.device;
+    let d = ls("koali-device");
+    if (!d) {
+      d = uuid();
+      ls("koali-device", d);
+    }
+    return d;
+  }
+  function saveDeviceId(id) {
+    if (overrides().device || !id) return;
+    ls("koali-device", id);
+  }
+  function userFor(projectId, globalUser) {
+    const o = overrides();
+    if (o.user) return o.user;
+    return ls(`koali-identity:${projectId}`) || globalUser?.id || null;
+  }
+  function rememberIdentity(projectId, userId) {
+    ls(`koali-identity:${projectId}`, userId);
+  }
+  function hasChosenIdentity(projectId) {
+    return !!overrides().user || !!ls(`koali-identity:${projectId}`);
+  }
+
+  // app/js/sync/mirror.js
+  var DB = "koali-sync";
+  var STORE = "mirrors";
+  function open() {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('parsed-documents', 'readonly');
-      const req = tx.objectStore('parsed-documents').get(key);
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("no IndexedDB"));
+        return;
+      }
+      const req = indexedDB.open(namespace() + DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+      };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
   }
+  async function tx(mode, fn) {
+    const db = await open();
+    try {
+      return await new Promise((resolve, reject) => {
+        const t = db.transaction(STORE, mode);
+        const r = fn(t.objectStore(STORE));
+        t.oncomplete = () => resolve(r?.result);
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject(t.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function saveMirror(projectId, device, root, text, seq) {
+    try {
+      await tx("readwrite", (s) => s.put({ handle: root, text, seq, savedAt: (/* @__PURE__ */ new Date()).toISOString() }, `${projectId}:${device}`));
+    } catch {
+    }
+  }
+  async function loadMirror(projectId, device) {
+    try {
+      return await tx("readonly", (s) => s.get(`${projectId}:${device}`));
+    } catch {
+      return null;
+    }
+  }
+  async function sameFolder(mirror, root) {
+    try {
+      return !!mirror?.handle && typeof mirror.handle.isSameEntry === "function" && await mirror.handle.isSameEntry(root);
+    } catch {
+      return false;
+    }
+  }
 
-  async setCached(key, value) {
-    const db = await this._openDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('parsed-documents', 'readwrite');
-      tx.objectStore('parsed-documents').put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+  // app/js/sync/session.js
+  var FLUSH_MS = 5e3;
+  var POLL_VISIBLE_MS = 3e3;
+  var POLL_HIDDEN_MS = 15e3;
+  var HEARTBEAT_MS = 3e4;
+  async function openSession({ root, state: state2, format, user, confirmRestore = async () => false, onEvent = () => {
+  } }) {
+    const projectId = format.projectId;
+    const device = deviceId();
+    const engine = createEngine({ projectId, device, user: userFor(projectId, user), writer: uuid() });
+    const events = [];
+    const io = createJournalIO({ root, engine, onEvent: (e) => {
+      if (e.type === "forked") saveDeviceId(e.device);
+      events.push(e);
+      onEvent(e);
+    } });
+    await io.readBaselines();
+    await io.openOwn();
+    await io.poll({ full: true });
+    const mirror = await loadMirror(projectId, engine.device);
+    if (mirror && await sameFolder(mirror, root)) {
+      const folderHead = await readPath(root, `koali/coders/${engine.device}/head.json`).catch(() => null);
+      const folderSeq = folderHead ? parseJournal(folderHead.text).journal?.seq ?? 0 : -1;
+      const m = parseJournal(mirror.text);
+      if (m.ok && m.journal.seq > folderSeq && await confirmRestore({ savedAt: mirror.savedAt })) {
+        engine.adoptOwn(m.journal);
+        engine.journal.markDirty();
+      }
+    }
+    const projector = createProjector();
+    const texts = /* @__PURE__ */ new Map();
+    const textProblems = /* @__PURE__ */ new Map();
+    let view = null;
+    const project = () => view = projector.project(engine.store, { texts, me: engine.user, coderFilter: state2.get("ui.coderFilter") || "all" });
+    const usedByOthers = (key) => {
+      const v = view || project();
+      const me = v.canon(engine.user);
+      const [kind, id] = key.split(":");
+      const segs = Object.values(v.codingsAll).flatMap((c) => c.segments);
+      if (kind === "code") return segs.some((s) => s.codeId === id && s.createdBy !== me) || v.codebook.codes.some((c) => c.parentId === id && c.createdBy !== me);
+      if (kind === "source") return (v.codingsAll[id]?.segments || []).some((s) => s.createdBy !== me);
+      return false;
+    };
+    const history = createHistory(engine, { usedByOthers });
+    const ops2 = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => {
+      if (!meta.history) history.push(rec);
+    } });
+    let last = {};
+    function applyToState() {
+      const v = view || project();
+      state2.batch(() => {
+        const projectState = { ...v.project, projectId, koaliVersion: "2.0", created: v.project.created || format.created };
+        if (v.project !== last.project) state2.set("project", projectState);
+        if (v.codebook.codes !== last.codes) state2.set("codebook", v.codebook);
+        if (v.sources.manifest !== last.manifest || v.sources.groups !== last.groups) {
+          state2.set("sources", { ...v.sources, activeSourceId: state2.get("sources.activeSourceId") ?? null });
+        }
+        if (v.notes.manifest !== last.notesManifest || v.notes.items !== last.notesItems) state2.set("notes", v.notes);
+        const ids = Object.keys(v.codings);
+        const prevIds = last.codings ? Object.keys(last.codings) : null;
+        const changed = prevIds ? ids.filter((id) => v.codings[id] !== last.codings[id]) : ids;
+        const documentsChanged = !prevIds || ids.length !== prevIds.length || ids.some((id) => !last.codings[id]);
+        if (documentsChanged || changed.length > 1) state2.set("codings", v.codings);
+        else if (changed.length === 1) state2.set(`codings.${changed[0]}`, v.codings[changed[0]]);
+        if (v.themes.themes !== last.themes) state2.set("themes", v.themes);
+        if (v.queries.saved !== last.queries) state2.set("queries", v.queries);
+        if (v.review !== last.review) state2.set("review", v.review);
+        if (v.coders !== last.coders) state2.set("coders", v.coders);
+      });
+      last = {
+        project: v.project,
+        codes: v.codebook.codes,
+        manifest: v.sources.manifest,
+        groups: v.sources.groups,
+        codings: v.codings,
+        notesManifest: v.notes.manifest,
+        notesItems: v.notes.items,
+        themes: v.themes.themes,
+        queries: v.queries.saved,
+        review: v.review,
+        coders: v.coders
+      };
+    }
+    const canSee = (v) => (kind, e) => {
+      if (!v.project.independentForMe || kind !== "note") return true;
+      const lt = e.fields.get("linkedTo")?.v;
+      if (lt?.type !== "segment") return true;
+      const seg = engine.store.get(`seg:${lt.id}`);
+      return !!seg?.i && v.canon(seg.i.createdBy) === v.canon(engine.user);
+    };
+    let pendingRemote = false;
+    let dragging = false;
+    const busy = () => {
+      if (typeof document === "undefined") return false;
+      if (dragging) return true;
+      if (!document.getElementById("modal-overlay")?.classList.contains("hidden")) return true;
+      if (!document.getElementById("context-menu")?.classList.contains("hidden")) return true;
+      if (document.querySelector(".segment-popover")) return true;
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed && document.getElementById("document-viewer")?.contains(sel.anchorNode)) return true;
+      return false;
+    };
+    function applyRemoteWhenFree() {
+      if (!pendingRemote || busy()) return;
+      pendingRemote = false;
+      project();
+      applyToState();
+      loadMissingTexts();
+    }
+    engine.onChange((ev) => {
+      if (ev.local) {
+        project();
+        applyToState();
+        loadMissingTexts();
+        setStatus();
+      } else if (ev.remote) {
+        pendingRemote = true;
+        applyRemoteWhenFree();
+      } else if ("readOnly" in ev) setStatus();
+    });
+    const loading = /* @__PURE__ */ new Set();
+    async function loadText(source) {
+      if (texts.has(source.id) || loading.has(source.id)) return;
+      loading.add(source.id);
+      try {
+        const dir = await getDir(root, "sources");
+        const r = dir ? await readText(dir, source.textFile) : null;
+        if (!r) {
+          textProblems.set(source.id, "missing");
+          return;
+        }
+        if (source.textSha && await sha256(r.text) !== source.textSha) textProblems.set(source.id, "mismatch");
+        else textProblems.delete(source.id);
+        texts.set(source.id, r.text);
+      } catch {
+        textProblems.set(source.id, "missing");
+      } finally {
+        loading.delete(source.id);
+      }
+    }
+    let textsTimer = null;
+    function loadMissingTexts() {
+      const v = view || project();
+      const todo = v.sources.manifest.filter((s) => !texts.has(s.id) && !loading.has(s.id));
+      if (!todo.length) return Promise.resolve();
+      return Promise.all(todo.map(loadText)).then(() => {
+        clearTimeout(textsTimer);
+        textsTimer = setTimeout(() => {
+          project();
+          applyToState();
+        }, 0);
+      });
+    }
+    let saveError = null, saveFailures = 0, pollFailures = 0;
+    function setStatus(extra = {}) {
+      const here = io.here();
+      state2.set("ui.sync", {
+        readOnly: engine.readOnly,
+        dirty: engine.journal.dirty,
+        lastPoll: io.status.lastPoll,
+        lastFlush: io.status.lastFlush,
+        unreadable: io.status.unreadable.size,
+        torn: io.status.torn.size,
+        here,
+        missingTexts: [...textProblems].filter(([, p]) => p === "missing").map(([id]) => id),
+        mismatch: [...textProblems].filter(([, p]) => p === "mismatch").map(([id]) => id),
+        error: saveError,
+        saveFailures,
+        pollFailures,
+        ...extra
+      }, { trackDirty: false });
+    }
+    let flushing = null;
+    async function flush() {
+      while (flushing) {
+        await flushing;
+        if (!engine.journal.dirty || engine.readOnly) return false;
+      }
+      flushing = (async () => {
+        try {
+          const wrote = await io.flush();
+          if (wrote) {
+            const head = await readPath(root, `koali/coders/${engine.device}/head.json`).catch(() => null);
+            if (head) saveMirror(projectId, engine.device, root, head.text, engine.journal.seq);
+          }
+          saveError = null;
+          saveFailures = 0;
+          setStatus();
+          return wrote;
+        } catch (e) {
+          console.error("Saving failed:", e);
+          saveError = e.message || String(e);
+          saveFailures++;
+          setStatus();
+          return false;
+        }
+      })();
+      try {
+        return await flushing;
+      } finally {
+        flushing = null;
+      }
+    }
+    async function poll(opts) {
+      try {
+        await io.poll(opts);
+        pollFailures = 0;
+      } catch (e) {
+        pollFailures++;
+        console.warn("Checking for changes failed:", e);
+      }
+      setStatus();
+    }
+    let closed = false;
+    let releaseLock = null;
+    async function takeLock() {
+      if (typeof navigator === "undefined" || !navigator.locks?.request) return;
+      const name = `koali:${namespace()}${projectId}:${engine.device}`;
+      const got = await new Promise((resolve) => {
+        navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+          if (!lock) {
+            resolve(false);
+            return void 0;
+          }
+          resolve(true);
+          return new Promise((release) => {
+            releaseLock = release;
+          });
+        }).catch(() => resolve(true));
+      });
+      if (got) return;
+      engine.setReadOnly("other-tab");
+      navigator.locks.request(name, async () => {
+        if (closed) return;
+        await io.openOwn();
+        await io.poll({ full: true });
+        engine.setReadOnly(null);
+        return new Promise((release) => {
+          releaseLock = release;
+        });
+      });
+    }
+    await takeLock();
+    const visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+    let pollTimer;
+    const schedulePoll = () => {
+      pollTimer = setTimeout(async () => {
+        if (closed) return;
+        await poll();
+        schedulePoll();
+      }, visible() ? POLL_VISIBLE_MS : POLL_HIDDEN_MS);
+    };
+    const flushTimer = setInterval(() => {
+      if (engine.journal.dirty) flush();
+    }, FLUSH_MS);
+    const myName = () => state2.get("coders")?.find((c) => c.id === engine.user)?.name || user?.displayName || null;
+    const heartbeatTimer = setInterval(() => {
+      if (!engine.readOnly) io.heartbeat(myName()).catch(() => {
+      });
+    }, HEARTBEAT_MS);
+    const freeTimer = setInterval(applyRemoteWhenFree, 1e3);
+    const onVisibility = () => {
+      if (!visible()) flush();
+    };
+    const onBeforeUnload = (e) => {
+      if (engine.journal.dirty) {
+        flush();
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    const onDragStart = () => {
+      dragging = true;
+    };
+    const onDragEnd = () => {
+      dragging = false;
+      setTimeout(applyRemoteWhenFree, 0);
+    };
+    const onFree = () => setTimeout(applyRemoteWhenFree, 0);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+      window.addEventListener("beforeunload", onBeforeUnload);
+      document.addEventListener("dragstart", onDragStart, true);
+      document.addEventListener("dragend", onDragEnd, true);
+      document.addEventListener("drop", onDragEnd, true);
+      document.addEventListener("mouseup", onFree, true);
+      document.addEventListener("keyup", onFree, true);
+    }
+    schedulePoll();
+    project();
+    applyToState();
+    await loadMissingTexts();
+    project();
+    applyToState();
+    setStatus();
+    if (!engine.readOnly) io.heartbeat(myName()).catch(() => {
+    });
+    return {
+      root,
+      engine,
+      io,
+      ops: ops2,
+      history,
+      projectId,
+      format,
+      events,
+      get view() {
+        return view || project();
+      },
+      get readOnly() {
+        return engine.readOnly;
+      },
+      text: (sourceId) => texts.get(sourceId),
+      textProblem: (sourceId) => textProblems.get(sourceId) || null,
+      /** Use this coder identity in this project on this browser (the "Which of these is you?" choice). */
+      setIdentity(userId) {
+        rememberIdentity(projectId, userId);
+        engine.setUser(userId);
+        history.clear();
+        project();
+        applyToState();
+        setStatus();
+        if (!engine.readOnly) io.heartbeat(myName()).catch(() => {
+        });
+      },
+      /** Give yourself a name in this project if you don't have one yet (never overwrites a name). */
+      ensureMyName(name) {
+        const v = view || project();
+        if (engine.readOnly || !name || v.project.users.some((u) => u.id === engine.user && u.name)) return;
+        engine.write([{ key: `user:${engine.user}`, field: "name", value: name }], { label: "Your name" });
+      },
+      /**
+       * Values that lost to a teammate's edit made at the same time (they hadn't
+       * seen yours, or you theirs), for "Recent changes". Newest first.
+       */
+      otherVersions() {
+        const v = view || project();
+        const sees = canSee(v);
+        const FIELDS = { note: ["title", "content"], code: ["name", "description", "color"], source: ["title", "description"], theme: ["name", "description"], group: ["name"], query: ["name"], project: ["name", "description"] };
+        const out = [];
+        for (const [kind, fields] of Object.entries(FIELDS)) {
+          const keys = kind === "project" ? ["project"] : [...engine.store.keys(kind)];
+          for (const key of keys) {
+            const e = engine.store.get(key);
+            if (!e || e.fields.get("deleted")?.v === true || !sees(kind, e)) continue;
+            for (const field of fields) {
+              const rec = e.fields.get(field);
+              if (!rec?.alts?.length) continue;
+              out.push({ key, kind, id: splitKey(key).id, field, label: labelOf(v, kind, splitKey(key).id, e), current: { v: rec.v, u: v.canon(rec.u), h: rec.h }, others: rec.alts.map((a) => ({ v: a.v, u: v.canon(a.u), h: a.h })) });
+            }
+          }
+        }
+        return out.sort((a, b) => a.current.h < b.current.h ? 1 : -1);
+      },
+      /** Things deleted in the last `days` days, newest first, so they can be restored. */
+      recentlyDeleted({ days = 30 } = {}) {
+        const v = view || project();
+        const since = Date.now() - days * 864e5;
+        const sees = canSee(v);
+        const out = [];
+        const kinds = v.project.independentForMe ? ["note", "source", "theme", "group", "query"] : ["code", "note", "source", "theme", "group", "query"];
+        for (const kind of kinds) {
+          for (const key of engine.store.keys(kind)) {
+            const e = engine.store.get(key);
+            const d = e.fields.get("deleted");
+            if (d?.v !== true || !sees(kind, e)) continue;
+            const ms = Number(String(d.h).slice(0, 13));
+            if (!(ms >= since)) continue;
+            out.push({ key, kind, id: splitKey(key).id, label: labelOf(v, kind, splitKey(key).id, e), by: v.canon(d.u), at: new Date(ms).toISOString() });
+          }
+        }
+        return out.sort((a, b) => b.at.localeCompare(a.at));
+      },
+      /** Forget a document's text and read it again (after it was repaired). */
+      async reloadText(sourceId) {
+        texts.delete(sourceId);
+        textProblems.delete(sourceId);
+        const src = (view || project()).sources.manifest.find((s) => s.id === sourceId);
+        if (src) await loadText(src);
+        project();
+        applyToState();
+        setStatus();
+        return texts.get(sourceId);
+      },
+      async loadText(sourceId) {
+        const src = (view || project()).sources.manifest.find((s) => s.id === sourceId);
+        if (src) await loadText(src);
+        return texts.get(sourceId);
+      },
+      /** Passages for exports: everyone's, unless you're coding independently and aren't the lead. */
+      exportCodings() {
+        const v = view || project();
+        return v.project.independentForMe ? v.codings : v.codingsAll;
+      },
+      refresh() {
+        project();
+        applyToState();
+      },
+      flush,
+      poll,
+      async close() {
+        closed = true;
+        clearTimeout(pollTimer);
+        clearInterval(flushTimer);
+        clearInterval(heartbeatTimer);
+        clearInterval(freeTimer);
+        clearTimeout(textsTimer);
+        if (typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", onVisibility);
+          window.removeEventListener("beforeunload", onBeforeUnload);
+          document.removeEventListener("dragstart", onDragStart, true);
+          document.removeEventListener("dragend", onDragEnd, true);
+          document.removeEventListener("drop", onDragEnd, true);
+          document.removeEventListener("mouseup", onFree, true);
+          document.removeEventListener("keyup", onFree, true);
+        }
+        await flush();
+        releaseLock?.();
+      }
+    };
+  }
+  function labelOf(v, kind, id, e) {
+    const f = (name) => e.fields.get(name)?.v;
+    if (kind === "project") return "the project";
+    if (kind === "note") return `the note “${f("title") || "Untitled"}”`;
+    if (kind === "code") return `the code “${f("name") || "Unnamed"}”`;
+    if (kind === "source") return `the document “${f("title") || e.i?.originalName || "Untitled"}”`;
+    if (kind === "theme") return `the theme “${f("name") || "Theme"}”`;
+    if (kind === "group") return `the group “${f("name") || "Group"}”`;
+    if (kind === "query") return `the saved query “${f("name") || "Query"}”`;
+    return kind;
+  }
+
+  // app/js/project/legacy-read.js
+  async function listLegacyFiles(root) {
+    const out = [];
+    for (const name of ["koali.json", "codebook.json", "themes.json", "settings.json"]) {
+      try {
+        await root.getFileHandle(name);
+        out.push(name);
+      } catch {
+      }
+    }
+    const sources = await getDir(root, "sources");
+    if (sources) {
+      try {
+        await sources.getFileHandle("manifest.json");
+        out.push("sources/manifest.json");
+      } catch {
+      }
+    }
+    for (const dirName of ["coding", "notes", "queries", ".koali"]) {
+      const dir = await getDir(root, dirName);
+      for (const [name, h] of await list(dir)) if (h.kind === "file") out.push(`${dirName}/${name}`);
+    }
+    return out;
+  }
+  async function readFiles(root, paths) {
+    const files = {};
+    const unreadable = [];
+    for (const path of paths) {
+      const parts = path.split("/");
+      try {
+        const dir = await getDir(root, parts.slice(0, -1).join("/"));
+        const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+        files[path] = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        unreadable.push(path);
+      }
+    }
+    return { files, unreadable };
+  }
+  function parseLegacy(files) {
+    const torn = [];
+    const json = (path, fallback) => {
+      const bytes = files[path];
+      if (!bytes) return fallback;
+      try {
+        const v = JSON.parse(new TextDecoder().decode(bytes));
+        if (v && typeof v === "object" && !Array.isArray(v)) return v;
+      } catch {
+      }
+      torn.push(path);
+      return fallback;
+    };
+    const project = json("koali.json", null);
+    if (!project || typeof project !== "object") throw new Error("This folder’s koali.json can’t be read.");
+    const codebook = json("codebook.json", { version: 1, codes: [] });
+    const sourcesManifest = json("sources/manifest.json", { sources: [] });
+    const notesManifest = json("notes/manifest.json", { notes: [] });
+    const queries = json("queries/saved-queries.json", { queries: [] });
+    const themes = json("themes.json", { version: 1, themes: [] });
+    const sources = Array.isArray(sourcesManifest.sources) ? sourcesManifest.sources : [];
+    const codings = {};
+    for (const s of sources) {
+      const c = json(`coding/${s?.id}.coding.json`, null);
+      codings[s?.id] = c && Array.isArray(c.segments) ? c : { sourceId: s?.id, version: 0, segments: [] };
+    }
+    const items = {};
+    const missingNotes = [];
+    const noteRefs3 = Array.isArray(notesManifest.notes) ? notesManifest.notes : [];
+    for (const ref of noteRefs3) {
+      const path = `notes/${ref?.id}.json`;
+      const n = json(path, null);
+      if (n) items[ref.id] = n;
+      else if (!files[path]) missingNotes.push(ref?.title || ref?.id || "?");
+    }
+    for (const path of Object.keys(files)) {
+      if (!/\.json$/i.test(path) || torn.includes(path) || path.startsWith(".koali/")) continue;
+      try {
+        JSON.parse(new TextDecoder().decode(files[path]));
+      } catch {
+        torn.push(path);
+      }
+    }
+    return {
+      torn,
+      missingNotes,
+      project,
+      codebook: { codes: Array.isArray(codebook.codes) ? codebook.codes : [] },
+      sources: { manifest: sources, groups: Array.isArray(sourcesManifest.groups) ? sourcesManifest.groups : [] },
+      codings,
+      notes: { manifest: noteRefs3, items },
+      themes: { themes: Array.isArray(themes.themes) ? themes.themes : [] },
+      queries: { saved: Array.isArray(queries.queries) ? queries.queries : [] }
+    };
+  }
+  function legacyStateView(data, user) {
+    const paths = {
+      project: data.project,
+      user,
+      "sources.manifest": data.sources.manifest,
+      "sources.groups": data.sources.groups,
+      codings: data.codings,
+      "codebook.codes": data.codebook.codes,
+      "notes.manifest": data.notes.manifest,
+      "notes.items": data.notes.items,
+      "themes.themes": data.themes.themes,
+      "queries.saved": data.queries.saved,
+      "project.users": Array.isArray(data.project.users) ? data.project.users : []
+    };
+    return { get: (p) => paths[p] };
+  }
+
+  // app/js/project/convert.js
+  var CLAIM_FRESH_MS = 10 * 60 * 1e3;
+  var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  var same2 = (a, b) => a && b && a.length === b.length && a.every((x2, i2) => x2 === b[i2]);
+  var ConversionStopped = class extends Error {
+    constructor(reason, message) {
+      super(message);
+      this.reason = reason;
+    }
+  };
+  async function readClaims(root, { now = Date.now() } = {}) {
+    const out = [];
+    for (const [name, h] of await list(await getDir(root, "koali/converting"))) {
+      if (h.kind !== "file" || !name.endsWith(".json")) continue;
+      try {
+        const c = JSON.parse(await (await h.getFile()).text());
+        const age = now - Date.parse(c.at);
+        out.push({ ...c, done: c.done === true, fresh: Math.abs(age) < CLAIM_FRESH_MS });
+      } catch {
+      }
+    }
+    return out.sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.device).localeCompare(String(b.device)));
+  }
+  async function prepareConversion(root, { storage: storage2, user, onProgress = () => {
+  } }) {
+    const paths = await listLegacyFiles(root);
+    const { files, unreadable } = await readFiles(root, paths);
+    if (unreadable.length) {
+      throw new ConversionStopped("unreadable", `${unreadable.length === 1 ? "One of this project’s files" : `${unreadable.length} of this project’s files`} couldn’t be read. If the project is in OneDrive, Dropbox or Google Drive, they may still be downloading; try again in a moment.`);
+    }
+    const data = parseLegacy(files);
+    if (data.torn.length) {
+      throw new ConversionStopped("torn", `${data.torn.length === 1 ? `This project’s file ${data.torn[0]} is` : `${data.torn.length} of this project’s files are`} incomplete or damaged, so Koali can’t update it safely. If the project is in OneDrive, Dropbox or Google Drive, ${data.torn.length === 1 ? "it" : "they"} may still be downloading; try again in a moment. Nothing was changed.`);
+    }
+    const conversion = await convertLegacyProject(legacyStateView(data, user), storage2, onProgress, { pdfAsText: true, includeDocx: false });
+    const busyDocs = conversion.missingDocs.filter((d) => d.problem === "unreadable");
+    if (busyDocs.length) {
+      throw new ConversionStopped("unreadable", `${busyDocs.length === 1 ? `“${busyDocs[0].title}”` : `${busyDocs.length} documents`} couldn’t be read just now. If the project is in OneDrive, Dropbox or Google Drive, ${busyDocs.length === 1 ? "it" : "they"} may still be downloading; try again in a moment. Nothing was changed.`);
+    }
+    const docs = [];
+    const segments = [];
+    for (const src of conversion.input.sources) {
+      const text = typeof src.text === "string" ? src.text : "";
+      const render = typeof src.text === "string" ? src.render || null : null;
+      docs.push({
+        entry: {
+          ...typeof src.text === "string" ? {} : { textMissing: true },
+          id: src.id,
+          title: src.title || src.originalName || "Untitled document",
+          type: src.type || "text",
+          textFile: `${src.id}.txt`,
+          renderFile: render ? `${src.id}.render.json` : null,
+          originalFile: src.filename || null,
+          originalName: src.originalName || src.title || null,
+          imported: src.imported || null,
+          importedBy: src.importedBy || null,
+          size: src.size || 0,
+          pageCount: src.pageCount ?? null,
+          speakers: Array.isArray(src.speakers) ? src.speakers : [],
+          description: src.description || "",
+          attributes: src.attributes || {}
+        },
+        text,
+        render,
+        original: null
+      });
+      const unreadableDoc = typeof src.text !== "string";
+      for (const seg of conversion.input.codings[src.id]?.segments || []) {
+        if (unreadableDoc || seg.unplaced) segments.push({ ...seg, sourceId: src.id, unplaced: true, legacyText: seg.legacyText ?? seg.text ?? "" });
+        else segments.push({ ...seg, sourceId: src.id });
+      }
+    }
+    const me = user?.id || null;
+    const creators = new Set([...Array.isArray(data.project.creators) ? data.project.creators : [], ...segments.map((s) => s.createdBy), ...data.codebook.codes.map((c) => c?.createdBy), ...Object.values(data.notes.items).map((n) => n?.createdBy)].filter(Boolean));
+    const named = new Map((Array.isArray(data.project.users) ? data.project.users : []).filter((u) => u?.id).map((u) => [u.id, u.name || null]));
+    if (me) named.set(me, user.displayName || named.get(me) || null);
+    const users = [.../* @__PURE__ */ new Set([...creators, ...named.keys()])].map((id) => ({ id, name: named.get(id) || null }));
+    const noteIds = new Set(data.notes.manifest.map((r) => r?.id));
+    const shape = {
+      project: {
+        name: data.project.name || "Untitled Project",
+        description: data.project.description || "",
+        settings: data.project.settings || {},
+        lead: me,
+        independentCoding: false,
+        created: data.project.created || null
+      },
+      users,
+      codes: data.codebook.codes,
+      segments,
+      notes: Object.values(data.notes.items).filter((n) => noteIds.has(n?.id)),
+      themes: data.themes.themes,
+      groups: data.sources.groups,
+      queries: data.queries.saved
+    };
+    const t = conversion.totals;
+    const unplaced = segments.filter((s) => s.unplaced).length;
+    const summary = {
+      projectName: shape.project.name,
+      documents: docs.length,
+      passages: segments.length,
+      placed: segments.length - unplaced,
+      check: t.ambiguous || 0,
+      unplaced,
+      missingDocs: conversion.missingDocs.map((d) => ({ title: d.title, problem: d.problem })),
+      missingNotes: data.missingNotes,
+      codes: data.codebook.codes.filter((c) => c && !c.deleted).length,
+      notes: shape.notes.length
+    };
+    return { projectId: data.project.projectId || null, created: data.project.created || null, paths, files, docs, shape, summary, conversion };
+  }
+  var ALREADY = "Someone else has already updated this project. Close it and open it again in a minute (once your cloud app has caught up).";
+  async function alreadyConverted(root) {
+    if (await readPath(root, "koali/format.json").catch(() => "unreadable")) return true;
+    return (await readClaims(root)).some((c) => c.done);
+  }
+  async function claim(root, { device, user, wait }) {
+    if (await alreadyConverted(root)) throw new ConversionStopped("done", ALREADY);
+    const earlier = (await readClaims(root)).find((c) => c.fresh && !c.done && c.device !== device);
+    if (earlier) throw new ConversionStopped("claimed", `${earlier.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: now }));
+    await wait();
+    const claims = await readClaims(root);
+    const done = claims.find((c) => c.done);
+    const first = claims.filter((c) => c.fresh && !c.done)[0];
+    if (done || first && first.device !== device) {
+      await removePath(root, `koali/converting/${device}.json`);
+      if (done) throw new ConversionStopped("done", ALREADY);
+      throw new ConversionStopped("claimed", `${first.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
+    }
+  }
+  async function backup(root, files, zipName) {
+    const bytes = zipSync(files, { level: 6 });
+    await writePath(root, zipName, bytes);
+    const back = await readPath(root, zipName);
+    const unzipped = unzipSync(new Uint8Array(await back.file.arrayBuffer()));
+    for (const [path, b] of Object.entries(files)) {
+      if (!same2(unzipped[path], b)) throw new ConversionStopped("backup", "Koali couldn’t check the backup of the old files, so nothing was changed. Try again.");
+    }
+  }
+  async function verify(root, prepared, written) {
+    const b = await readPath(root, `koali/baseline/${written.format.baseline.name}`);
+    const parsed = b && parseBaseline(b.text);
+    if (!parsed?.ok) throw new ConversionStopped("verify", "The updated project couldn’t be read back, so the old project was left as it was.");
+    const meant = JSON.parse(written.baselineText).entities;
+    if (b.text !== written.baselineText || parsed.dropped || Object.keys(parsed.baseline.entities).length !== Object.keys(meant).length || Object.keys(meant).some((k) => JSON.stringify(parsed.baseline.entities[k]) !== JSON.stringify(meant[k]))) {
+      throw new ConversionStopped("verify", "Some of the project didn’t save correctly, so the old project was left as it was.");
+    }
+    const texts = /* @__PURE__ */ new Map();
+    for (const d of prepared.docs) {
+      const r = await readPath(root, `sources/${d.entry.textFile}`);
+      if (!r || r.text !== d.text) throw new ConversionStopped("verify", `The text of “${d.entry.title}” didn’t save correctly, so the old project was left as it was.`);
+      const entry = written.entries.find((e) => e.id === d.entry.id);
+      if (!d.entry.textMissing && entry.textSha !== await sha256(r.text)) throw new ConversionStopped("verify", "A document’s text didn’t check out, so the old project was left as it was.");
+      texts.set(d.entry.id, r.text);
+    }
+    const store = createStore();
+    store.mergeEntities(parsed.baseline.entities, { device: "baseline" });
+    const v = createProjector().project(store, { texts, me: prepared.shape.project.lead });
+    const expected = new Map(prepared.shape.segments.filter((s) => !s.unplaced && !s.deleted).map((s) => [s.id, s.text]));
+    const got = Object.values(v.codingsAll).flatMap((c) => c.segments);
+    for (const seg of got) {
+      if (expected.has(seg.id) && expected.get(seg.id) !== seg.text) throw new ConversionStopped("verify", "A coded passage didn’t land on the same words after updating, so the old project was left as it was.");
+    }
+    if (v.pending.skipped) throw new ConversionStopped("verify", "Part of the updated project couldn’t be shown, so the old project was left as it was.");
+    if (v.sources.manifest.length !== prepared.docs.length) throw new ConversionStopped("verify", "Not every document made it into the updated project, so the old project was left as it was.");
+  }
+  async function unchangedSince(root, prepared) {
+    const now = await listLegacyFiles(root);
+    if (now.length !== prepared.paths.length || now.some((p) => !prepared.files[p])) return false;
+    const { files, unreadable } = await readFiles(root, now);
+    if (unreadable.length) return false;
+    return now.every((p) => same2(files[p], prepared.files[p]));
+  }
+  async function removeAll(root, paths) {
+    const order = [...paths.filter((p) => p === "koali.json"), ...paths.filter((p) => p !== "koali.json")];
+    for (const p of order) await removePath(root, p);
+    for (const dir of ["coding", "notes", "queries", ".koali"]) {
+      const d = await getDir(root, dir);
+      if (d && !(await list(d)).length) await removePath(root, dir);
+    }
+  }
+  async function commitConversion(root, prepared, { device, user, wait = () => sleep(5e3), onProgress = () => {
+  } }) {
+    const projectId = prepared.projectId || uuid();
+    onProgress("Checking nobody else is updating this project…");
+    await claim(root, { device, user, wait });
+    let committed = false;
+    try {
+      const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+      const zipName = `legacy-backup/${stamp}.zip`;
+      onProgress("Backing up the old files…");
+      await backup(root, prepared.files, zipName);
+      onProgress("Saving the updated project…");
+      const written = await writeProjectFolder(root, {
+        projectId,
+        created: prepared.created,
+        docs: prepared.docs,
+        shape: prepared.shape,
+        baselineName: `conversion-${device}.json`,
+        skipOriginals: true,
+        writeFormat: false
+      });
+      onProgress("Checking the updated project…");
+      await verify(root, prepared, written);
+      if (!await unchangedSince(root, prepared)) {
+        throw new ConversionStopped("changed", "Someone saved changes to this project while it was being updated, so it wasn’t finished. Ask everyone to close the project, then try again.");
+      }
+      if (await alreadyConverted(root)) throw new ConversionStopped("done", ALREADY);
+      await writePath(root, "koali/migrated.json", JSON.stringify({
+        from: "koali-json",
+        at: (/* @__PURE__ */ new Date()).toISOString(),
+        by: user?.id || null,
+        backup: zipName,
+        files: prepared.paths,
+        summary: prepared.summary
+      }, null, 2));
+      if (await readPath(root, "koali/format.json").catch(() => "unreadable")) throw new ConversionStopped("done", ALREADY);
+      await writePath(root, "koali/format.json", written.formatText);
+      committed = true;
+      await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: (/* @__PURE__ */ new Date()).toISOString(), done: true }));
+      const { late } = await tidyLeftovers(root);
+      return { format: written.format, backup: zipName, report: written.report, late };
+    } finally {
+      if (!committed) await removePath(root, `koali/converting/${device}.json`);
+    }
+  }
+  async function tidyLeftovers(root) {
+    const migrated = await readPath(root, "koali/migrated.json").catch(() => null);
+    if (!migrated) return { late: 0 };
+    const paths = await listLegacyFiles(root);
+    if (!paths.length) return { late: 0 };
+    let info;
+    try {
+      info = JSON.parse(migrated.text);
+    } catch {
+      return { late: 0 };
+    }
+    let backupFiles = {};
+    try {
+      const zip = await readPath(root, info.backup);
+      backupFiles = unzipSync(new Uint8Array(await zip.file.arrayBuffer()));
+    } catch {
+    }
+    const { files, unreadable } = await readFiles(root, paths);
+    const late = {};
+    for (const p of paths) if (files[p] && !same2(files[p], backupFiles[p])) late[p] = files[p];
+    if (Object.keys(late).length) {
+      const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+      const zipName = `legacy-backup/${stamp}-late.zip`;
+      await writePath(root, zipName, zipSync(late, { level: 6 }));
+      const back = await readPath(root, zipName).catch(() => null);
+      const unzipped = back ? unzipSync(new Uint8Array(await back.file.arrayBuffer())) : {};
+      if (Object.keys(late).some((p) => !same2(unzipped[p], late[p]))) return { late: 0 };
+    }
+    await removeAll(root, paths.filter((p) => !unreadable.includes(p)));
+    return { late: Object.keys(late).length };
+  }
+  async function repairText(root, source, { buildFromOriginal }) {
+    if (!source.originalFile || !source.textSha && !source.textMissing) return false;
+    const dir = await getDir(root, "sources");
+    const r = dir ? await readText(dir, source.originalFile).catch(() => null) : null;
+    if (!r) return false;
+    const text = await buildFromOriginal(r.file, source.type);
+    if (typeof text !== "string" || source.textSha && await sha256(text) !== source.textSha) return false;
+    if (!source.textSha && !text.length) return false;
+    await writePath(root, `sources/${source.textFile}`, text);
+    return true;
+  }
+
+  // app/js/components/convert-dialog.js
+  var plural5 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  var list2 = (items) => items.length ? `<ul class="refi-report-notes">${items.map((i2) => `<li>${i2}</li>`).join("")}</ul>` : "";
+  function show(state2, html) {
+    const modal = document.getElementById("modal-content");
+    modal.innerHTML = html;
+    state2.set("ui.modal", "convert", { trackDirty: false });
+    return modal;
+  }
+  var close = (state2) => state2.set("ui.modal", null, { trackDirty: false });
+  function convertFlow(state2, root) {
+    return new Promise((resolve) => {
+      const finish = (v) => {
+        lockWhileSaving(state2, false);
+        resolve(v);
+      };
+      const user = { ...state2.get("user"), id: userFor(null, state2.get("user")) };
+      (async () => {
+        const others = (await readClaims(root)).filter((c) => c.fresh && c.device !== deviceId());
+        if (others.length) {
+          const who = others[0].name || "Someone";
+          const m = show(state2, `
+          <div class="modal-header"><h2>This project is being updated</h2></div>
+          <div class="modal-body refi-report"><p>${escapeHtml(who)} started updating this project to the new format ${escapeHtml(new Date(others[0].at).toLocaleTimeString())}. Wait for them to finish, then open it again.</p></div>
+          <div class="modal-footer"><button class="btn" id="cv-notnow">Not now</button><button class="btn btn-primary" id="cv-again">Check again</button></div>`);
+          m.querySelector("#cv-notnow").addEventListener("click", () => {
+            close(state2);
+            finish(false);
+          });
+          m.querySelector("#cv-again").addEventListener("click", () => {
+            close(state2);
+            convertFlow(state2, root).then(resolve);
+          });
+          return;
+        }
+        const m1 = show(state2, `
+        <div class="modal-header"><h2>Reading the project…</h2></div>
+        <div class="modal-body refi-report"><p id="cv-progress">Getting ready…</p></div>`);
+        lockWhileSaving(state2, true);
+        let prepared;
+        try {
+          const storage2 = new KoaliStorage(state2);
+          storage2.dirHandle = root;
+          prepared = await prepareConversion(root, { storage: storage2, user, onProgress: (s2) => {
+            const p = m1.querySelector("#cv-progress");
+            if (p) p.textContent = s2;
+          } });
+        } catch (e) {
+          close(state2);
+          finish(false);
+          alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t read this project. ${e.message || e}`);
+          return;
+        }
+        lockWhileSaving(state2, false);
+        const s = prepared.summary;
+        const points = [];
+        points.push(s.passages === s.placed ? s.passages > 1 ? `All ${s.passages} coded passages will be in place.` : s.passages === 1 ? "The coded passage will be in place." : "There are no coded passages yet." : `${s.placed} of ${plural5(s.passages, "coded passage", "coded passages")} will be in place.`);
+        if (s.check) points.push(`${plural5(s.check, "passage appears", "passages appear")} more than once in ${s.check === 1 ? "its document" : "their documents"}, so Koali will use the closest match. ${s.check === 1 ? "It’s" : "They’re"} listed under <strong>Needs checking</strong> in Explorer.`);
+        if (s.unplaced) points.push(`${plural5(s.unplaced, "passage", "passages")} couldn’t be found in ${s.unplaced === 1 ? "its document" : "their documents"}. ${s.unplaced === 1 ? "It’s" : "They’re"} kept, listed under <strong>Needs checking</strong>.`);
+        const WHY = {
+          missing: "its file is missing from the project folder",
+          replaced: "the file in the project folder has been replaced by a different one with the same name",
+          corrupt: "its file seems to be damaged",
+          unsupported: "Koali can’t read this type of file"
+        };
+        for (const d of s.missingDocs) {
+          points.push(`“${escapeHtml(d.title)}” will have no text, because ${WHY[d.problem] || "its file couldn’t be read"}. Its coded passages are kept, listed under <strong>Needs checking</strong>. If you put the file back later, open the document to rebuild its text.`);
+        }
+        if (s.missingNotes?.length) points.push(`${plural5(s.missingNotes.length, "note is", "notes are")} listed in the project but ${s.missingNotes.length === 1 ? "its file is" : "their files are"} missing, so ${s.missingNotes.length === 1 ? "it" : "they"} can’t be kept: ${s.missingNotes.slice(0, 5).map((t) => `“${escapeHtml(t)}”`).join(", ")}${s.missingNotes.length > 5 ? "…" : ""}.`);
+        const m2 = show(state2, `
+        <div class="modal-header"><h2>Update “${escapeHtml(s.projectName)}”</h2></div>
+        <div class="modal-body refi-report">
+          <p>This project was saved by an older version of Koali. It needs updating so people can work on it together. A copy of the old files is kept in the project folder.</p>
+          ${list2(points)}
+          <p><strong>Ask anyone else who has this project open to close it first.</strong></p>
+          <p class="refi-report-footnote" id="cv-progress"></p>
+        </div>
+        <div class="modal-footer"><button class="btn" id="cv-notnow">Not now</button><button class="btn btn-primary" id="cv-go">Update project</button></div>`);
+        state2.set("ui.modalLocked", true, { trackDirty: false });
+        m2.querySelector("#cv-notnow").addEventListener("click", () => {
+          close(state2);
+          finish(false);
+        });
+        m2.querySelector("#cv-go").addEventListener("click", async () => {
+          const go = m2.querySelector("#cv-go");
+          go.disabled = true;
+          m2.querySelector("#cv-notnow").disabled = true;
+          lockWhileSaving(state2, true);
+          try {
+            const done = await commitConversion(root, prepared, {
+              device: deviceId(),
+              user,
+              onProgress: (t) => {
+                const p = m2.querySelector("#cv-progress");
+                if (p) p.textContent = t;
+              }
+            });
+            lockWhileSaving(state2, false);
+            close(state2);
+            resolve({ updated: true, summary: s, backup: done.backup, late: done.late || 0 });
+          } catch (e) {
+            lockWhileSaving(state2, false);
+            close(state2);
+            finish(false);
+            alert(e instanceof ConversionStopped ? e.message : `Koali couldn’t finish updating this project, so it was left as it was. ${e.message || e}`);
+          }
+        });
+      })();
+    });
+  }
+  function showConversionReport(state2, { summary: s, backup: backup2, late = 0 }) {
+    const points = [];
+    points.push(`${plural5(s.documents, "document", "documents")}, ${plural5(s.codes, "code", "codes")}, ${plural5(s.passages, "coded passage", "coded passages")} and ${plural5(s.notes, "note", "notes")}.`);
+    if (s.check || s.unplaced) points.push(`${plural5(s.check + s.unplaced, "passage needs", "passages need")} checking: see <strong>Needs checking</strong> in Explorer.`);
+    points.push(`The old files are kept in <code>${escapeHtml(backup2)}</code> inside the project folder.`);
+    if (late) points.push(`${plural5(late, "old file was", "old files were")} saved again while the project was being updated (an older Koali still open somewhere). ${late === 1 ? "It’s" : "They’re"} kept in a “-late” backup in the legacy-backup folder, but ${late === 1 ? "its changes weren’t" : "their changes weren’t"} added to the project.`);
+    const m = show(state2, `
+    <div class="modal-header"><h2>Project updated</h2><button class="modal-close" id="cv-x">&times;</button></div>
+    <div class="modal-body refi-report">${list2(points)}<p>Teammates can now open it at the same time; everyone sees each other’s changes as their cloud storage syncs.</p></div>
+    <div class="modal-footer"><button class="btn btn-primary" id="cv-ok">Done</button></div>`);
+    m.querySelector("#cv-x").addEventListener("click", () => close(state2));
+    m.querySelector("#cv-ok").addEventListener("click", () => close(state2));
+  }
+
+  // app/js/utils/coders.js
+  function coderName(state2, id) {
+    if (!id) return "";
+    const users = state2.get("project.users");
+    const known = Array.isArray(users) ? users.find((u) => u?.id === id) : null;
+    if (known?.name) return known.name;
+    const me = state2.get("user");
+    if (me?.id === id) return me.displayName || "You";
+    return `Coder ${String(id).slice(0, 4)}`;
+  }
+
+  // app/js/components/coders-panel.js
+  var plural6 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function renderCodersPanel(state2, slot) {
+    const s = active.session;
+    if (!slot || !s) return;
+    const project = state2.get("project") || {};
+    const coders = state2.get("coders") || [];
+    const me = s.view.canon(s.engine.user);
+    const lead = s.view.canon(project.lead);
+    const isLead = me === lead;
+    slot.innerHTML = `
+    <h3 style="margin-bottom:6px;">Coders in this project</h3>
+    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Everyone sees these names. If one person shows up twice (for example after using another computer), set “Same person as”.</p>
+    <div class="coders-list">
+      ${coders.map((c) => `
+        <div class="coder-row" data-id="${escapeHtml(c.id)}">
+          <input type="text" class="coder-name" value="${escapeHtml(c.name || "")}" placeholder="${escapeHtml(coderName(state2, c.id))}" />
+          <span class="coder-meta">${c.id === me ? "you · " : ""}${c.id === lead ? "lead · " : ""}${plural6(c.segments, "coded passage", "coded passages")}</span>
+          ${c.id !== me ? `<select class="coder-same"><option value="">Same person as…</option>${coders.filter((o) => o.id !== c.id).map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(coderName(state2, o.id))}</option>`).join("")}</select>` : ""}
+          ${c.aliases?.length ? `<div class="coder-aliases">Joined with: ${c.aliases.map((a) => `<span class="coder-alias">${escapeHtml(coderName(state2, a))} <button class="btn-link coder-separate" data-alias="${escapeHtml(a)}" title="Show this coder separately again">Separate</button></span>`).join(", ")}</div>` : ""}
+        </div>`).join("")}
+    </div>
+    <p class="coders-me"><button class="btn btn-small" id="coders-change-me">Change who I am in this project</button></p>
+    <div class="coders-lead">
+      <p><strong>Lead:</strong> ${escapeHtml(lead ? coderName(state2, lead) : "nobody yet")}${isLead ? " (you)" : ""}. The lead turns independent coding on and off.</p>
+      ${isLead ? "" : '<button class="btn btn-small" id="coders-take-lead">Make me the lead</button>'}
+    </div>
+    <label class="coders-independent ${isLead ? "" : "disabled"}">
+      <input type="checkbox" id="coders-independent" ${project.independentCoding ? "checked" : ""} ${isLead ? "" : "disabled"} />
+      <span><strong>Independent coding.</strong> While it’s on, each coder sees only their own coded passages, so you can compare coders fairly in the IRR tab; only the lead sees everyone’s. It works by agreement: the files are in a shared folder, so anyone could look at them.</span>
+    </label>`;
+    slot.querySelectorAll(".coder-row").forEach((row) => {
+      const id = row.dataset.id;
+      const input = row.querySelector(".coder-name");
+      input.addEventListener("change", () => s.ops.setUserName(id, input.value.trim()));
+      row.querySelector(".coder-same")?.addEventListener("change", (e) => {
+        const other = e.target.value;
+        if (!other) return;
+        if (confirm(`Treat “${coderName(state2, id)}” and “${coderName(state2, other)}” as the same person? Their coded passages will be shown under one name.`)) s.ops.setSameAs(id, other);
+        renderCodersPanel(state2, slot);
+      });
+    });
+    slot.querySelectorAll(".coder-separate").forEach((b) => b.addEventListener("click", () => {
+      s.ops.setSameAs(b.dataset.alias, null);
+      renderCodersPanel(state2, slot);
+    }));
+    slot.querySelector("#coders-change-me")?.addEventListener("click", async () => {
+      const others = coders.filter((c) => c.id !== me);
+      const globalId = state2.get("user")?.id;
+      const chosen = await pickIdentity(state2, others, state2.get("user"), {
+        title: "Who are you in this project?",
+        intro: "Pick the coder you are. New coding is saved under that name from now on; what you’ve already coded stays as it is (use “Same person as” to join two coders).",
+        newLabel: me === s.view.canon(globalId) ? "Keep being me" : "Me, as myself on this browser",
+        cancellable: true
+      });
+      if (chosen === void 0) {
+        renderCodersPanel(state2, slot);
+        return;
+      }
+      s.setIdentity(chosen || globalId || s.engine.user);
+      renderCodersPanel(state2, slot);
+    });
+    slot.querySelector("#coders-take-lead")?.addEventListener("click", () => {
+      if (!confirm("Become the lead of this project? Everyone will see that you took over, and you’ll control independent coding.")) return;
+      s.ops.takeLead();
+      renderCodersPanel(state2, slot);
+    });
+    slot.querySelector("#coders-independent")?.addEventListener("change", (e) => {
+      s.ops.setIndependentCoding(e.target.checked);
+      renderCodersPanel(state2, slot);
+    });
+  }
+  function pickIdentity(state2, coders, user, { title, intro, newLabel, cancellable = false } = {}) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("modal-content");
+      const label = (c) => c.name ? escapeHtml(c.name) : `${escapeHtml(coderName(state2, c.id))} · ${plural6(c.segments, "coded passage", "coded passages")}`;
+      const newText = newLabel ? escapeHtml(newLabel) : `I’m new to this project${user?.displayName ? ` (as ${escapeHtml(user.displayName)})` : ""}`;
+      modal.innerHTML = `
+      <div class="modal-header"><h2>${escapeHtml(title || "Which of these is you?")}</h2></div>
+      <div class="modal-body refi-report">
+        <p>${intro ? escapeHtml(intro) : "This is the first time you’ve opened this project on this browser. If you’ve worked on it before (on another computer, or in another browser), pick yourself so your coding stays under one name."}</p>
+        <div class="identity-list">
+          ${coders.map((c, i2) => `<label class="identity-option"><input type="radio" name="identity" value="${i2}" /> ${label(c)}</label>`).join("")}
+          <label class="identity-option"><input type="radio" name="identity" value="new" checked /> ${newText}</label>
+        </div>
+      </div>
+      <div class="modal-footer">${cancellable ? '<button class="btn" id="identity-cancel">Cancel</button>' : ""}<button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
+      state2.set("ui.modalLocked", true, { trackDirty: false });
+      state2.set("ui.modal", "identity", { trackDirty: false });
+      const done = (value) => {
+        state2.set("ui.modalLocked", false, { trackDirty: false });
+        state2.set("ui.modal", null, { trackDirty: false });
+        resolve(value);
+      };
+      modal.querySelector("#identity-cancel")?.addEventListener("click", () => done(void 0));
+      modal.querySelector("#identity-ok").addEventListener("click", () => {
+        const v = modal.querySelector('input[name="identity"]:checked')?.value;
+        done(v && v !== "new" ? coders[Number(v)].id : null);
+      });
     });
   }
 
-  async clearCache() {
-    const db = await this._openDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('parsed-documents', 'readwrite');
-      tx.objectStore('parsed-documents').clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-}
-
-// ── js/components/source-panel.js ──
-
-const parserMap = {
-  'text': parseText,
-  'transcript-vtt': parseVTT,
-  'transcript-srt': parseSRT,
-  'transcript-zoom-json': parseZoomJSON,
-  'docx': parseDOCX,
-  'pdf': parsePDF,
-};
-
-function initSourcePanel(state, storage) {
-  const listEl = document.getElementById('source-list');
-  const noteListEl = document.getElementById('note-list');
-  const btnImport = document.getElementById('btn-import');
-  const btnNewNote = document.getElementById('btn-new-note');
-
-  // ── Source Search ──
-  let sourceSearchQuery = '';
-
-  // ── Render sources ──
-  function renderSources() {
-    const sources = state.get('sources.manifest') || [];
-    const activeId = state.get('sources.activeSourceId');
-    const groups = state.get('sources.groups') || [];
-
-    if (sources.length === 0 && !sourceSearchQuery) {
-      listEl.innerHTML = '<div class="empty-state" style="height:80px;font-size:13px;">No sources yet. Click Import to add documents.</div>';
+  // app/js/components/project-home.js
+  function initProjectHome(state2) {
+    const btnCreate = document.getElementById("btn-create-project");
+    const btnOpen = document.getElementById("btn-open-project");
+    const btnImport = document.getElementById("btn-import-project");
+    const nameInput = document.getElementById("input-user-name");
+    const recentEl = document.getElementById("recent-projects");
+    const warningEl = document.getElementById("no-fs-warning");
+    if (!("showDirectoryPicker" in window)) {
+      warningEl.classList.remove("hidden");
+      btnCreate.disabled = true;
+      btnOpen.disabled = true;
+      if (btnImport) btnImport.disabled = true;
       return;
     }
-
-    // Filter by search
-    const filtered = sourceSearchQuery
-      ? sources.filter(s => s.title.toLowerCase().includes(sourceSearchQuery))
-      : sources;
-
-    // Group sources
-    const groupedSourceIds = new Set(groups.flatMap(g => g.sourceIds));
-    const ungrouped = filtered.filter(s => !groupedSourceIds.has(s.id));
-
-    let html = '';
-
-    // Search input
-    html += `<div style="padding:4px 8px;"><input type="search" id="source-search-input" placeholder="Search sources..." class="search-input" value="${escapeHtml(sourceSearchQuery)}" /></div>`;
-
-    // Render groups
-    for (const group of groups) {
-      const groupSources = filtered.filter(s => group.sourceIds.includes(s.id));
-      if (groupSources.length === 0 && sourceSearchQuery) continue;
-      html += `<div class="source-group-header" data-group-id="${group.id}">
-        <span>\u25BC ${escapeHtml(group.name)} (${groupSources.length})</span>
-      </div>`;
-      html += groupSources.map(s => renderSourceItem(s, activeId)).join('');
+    const savedUser = storeGet("koali-user");
+    if (savedUser) {
+      const user = JSON.parse(savedUser);
+      state2.set("user", user, { trackDirty: false });
+      nameInput.value = user.displayName || "";
+    } else {
+      const user = { id: uuid(), displayName: "", color: "#2196F3" };
+      state2.set("user", user, { trackDirty: false });
     }
-
-    // Ungrouped
-    if (ungrouped.length > 0 || (!sourceSearchQuery && groups.length > 0)) {
-      if (groups.length > 0) {
-        html += `<div class="source-group-header"><span>Ungrouped (${ungrouped.length})</span></div>`;
+    nameInput.addEventListener("change", () => {
+      const user = { ...state2.get("user"), displayName: nameInput.value.trim() };
+      state2.set("user", user, { trackDirty: false });
+      storeSet("koali-user", JSON.stringify(user));
+    });
+    renderRecent();
+    async function openFolder(root) {
+      const found = await detectFolder(root);
+      if (found.kind === "newer") throw new Error("This project was saved by a newer version of Koali. Reload the page to get the latest Koali, then open it again.");
+      if (found.kind === "syncing") {
+        showStillSyncing(root, null, found.converting);
+        return false;
       }
-      html += ungrouped.map(s => renderSourceItem(s, activeId)).join('');
+      if (found.kind === "legacy") {
+        const done = await convertFlow(state2, root);
+        if (!done) return false;
+        const opened = await openFolder(root);
+        if (opened) showConversionReport(state2, done);
+        return opened;
+      }
+      if (found.kind !== "v2") throw new Error("This folder doesn’t contain a Koali project.");
+      const missing = await missingFiles(root, found.format);
+      if (missing.length) {
+        showStillSyncing(root, missing.length);
+        return false;
+      }
+      const { late } = await tidyLeftovers(root).catch(() => ({ late: 0 }));
+      if (active.session) {
+        await active.session.close();
+        active.session = null;
+      }
+      state2.resetProject();
+      state2.set("sources.activeSourceId", null, { trackDirty: false });
+      active.session = await openSession({
+        root,
+        state: state2,
+        format: found.format,
+        user: state2.get("user"),
+        confirmRestore: async ({ savedAt }) => confirm(`This computer has changes to this project that aren’t in the project folder (last saved ${new Date(savedAt).toLocaleString()}). This can happen if your cloud storage lost them, or if the folder was restored to an earlier version.
+
+Put your changes back?`),
+        onEvent: (e) => {
+          if (e.type === "forked") state2.set("ui.status", "Another computer was using this browser’s identity, so Koali gave this one its own.", { trackDirty: false });
+          if (e.type === "clock-skew") state2.set("ui.status", `A teammate’s computer clock is ${Math.round(e.aheadMs / 36e5)} hours ahead; their changes may look out of order.`, { trackDirty: false });
+        }
+      });
+      const s = active.session;
+      if (!hasChosenIdentity(s.projectId)) {
+        const me = state2.get("user");
+        const coders = (state2.get("coders") || []).filter((c) => c.id !== s.engine.user);
+        const known = (state2.get("coders") || []).some((c) => c.id === s.engine.user && (c.segments || c.name));
+        if (coders.length && !known) {
+          const chosen = await pickIdentity(state2, coders, me);
+          if (chosen) {
+            const wasLead = state2.get("project.lead") === s.engine.user;
+            s.setIdentity(chosen);
+            if (wasLead) {
+              s.ops.takeLead();
+              s.history.clear();
+            }
+          } else rememberIdentity(s.projectId, s.engine.user);
+        } else rememberIdentity(s.projectId, s.engine.user);
+      }
+      s.ensureMyName(state2.get("user")?.displayName);
+      state2.set("ui.view", "workspace", { trackDirty: false });
+      addRecent(state2.get("project.name"));
+      if (late) state2.set("ui.status", "Changes made in an older version of Koali after this project was updated weren’t merged; they’re kept in the legacy-backup folder.", { trackDirty: false });
+      return true;
     }
-
-    listEl.innerHTML = html;
-
-    // Search input handler
-    const searchInput = listEl.querySelector('#source-search-input');
-    if (searchInput) {
-      searchInput.addEventListener('input', (e) => {
-        sourceSearchQuery = e.target.value.trim().toLowerCase();
-        renderSources();
+    function showStillSyncing(root, count, converting = false) {
+      const modal = document.getElementById("modal-content");
+      const what = converting ? "Someone has just updated this project to the new format, and the updated files haven’t all arrived on this computer yet." : count == null ? "Some of this project’s files haven’t fully arrived on this computer yet." : `${count === 1 ? "One file of this project hasn’t" : `${count} files of this project haven’t`} arrived on this computer yet.`;
+      modal.innerHTML = `
+      <div class="modal-header"><h2>Still syncing</h2><button class="modal-close" id="sync-wait-close">&times;</button></div>
+      <div class="modal-body refi-report">
+        <p>${what} Your cloud storage app (OneDrive, Dropbox, Google Drive…) is probably still downloading ${count === 1 ? "it" : "them"}.</p>
+        <p>Keep the cloud app running, then check again.</p>
+      </div>
+      <div class="modal-footer"><button class="btn" id="sync-wait-cancel">Cancel</button><button class="btn btn-primary" id="sync-wait-again">Check again</button></div>`;
+      state2.set("ui.modal", "still-syncing", { trackDirty: false });
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      modal.querySelector("#sync-wait-close").addEventListener("click", close2);
+      modal.querySelector("#sync-wait-cancel").addEventListener("click", close2);
+      modal.querySelector("#sync-wait-again").addEventListener("click", async () => {
+        close2();
+        try {
+          await openFolder(root);
+        } catch (e) {
+          alert(e.message || String(e));
+        }
       });
     }
-
-    listEl.querySelectorAll('.source-item').forEach(el => {
-      el.addEventListener('click', () => {
-        state.set('sources.activeSourceId', el.dataset.id, { trackDirty: false });
-      });
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showSourceContextMenu(e, el.dataset.id);
+    btnImport?.addEventListener("click", () => {
+      importProjectFlow(state2, { openFolder, ensureUser }).catch((e) => {
+        console.error("Import failed:", e);
+        alert(`Import failed: ${e.message || e}`);
       });
     });
+    btnCreate.addEventListener("click", async () => {
+      try {
+        ensureUser();
+        const parent = await window.showDirectoryPicker({ mode: "readwrite" });
+        const name = prompt("Project name:", "My Research Project");
+        if (name === null) return;
+        const target = await projectFolderIn(parent, name || "Untitled Project");
+        await createProjectFolder(target.dir);
+        if (await openFolder(target.dir)) {
+          active.session.ops.setProjectInfo({ name: name || "Untitled Project" });
+          active.session.ops.takeLead();
+          active.session.history.clear();
+          addRecent(name || "Untitled Project");
+        }
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          console.error("Create project failed:", e);
+          alert("Failed to create project: " + e.message);
+        }
+      }
+    });
+    btnOpen.addEventListener("click", async () => {
+      try {
+        ensureUser();
+        const root = await window.showDirectoryPicker({ mode: "readwrite" });
+        await openFolder(root);
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          console.error("Open project failed:", e);
+          alert("Failed to open project: " + e.message);
+        }
+      }
+    });
+    function ensureUser() {
+      const user = state2.get("user");
+      if (!user.displayName) {
+        const name = nameInput.value.trim() || prompt("Enter your name:");
+        if (!name) throw new Error("Name required");
+        const updated = { ...user, displayName: name };
+        nameInput.value = name;
+        state2.set("user", updated, { trackDirty: false });
+        storeSet("koali-user", JSON.stringify(updated));
+      } else if (!storeGet("koali-user")) {
+        storeSet("koali-user", JSON.stringify(user));
+      }
+    }
+    function addRecent(name) {
+      if (!name) return;
+      const recent = JSON.parse(storeGet("koali-recent") || "[]");
+      const filtered = recent.filter((r) => r.name !== name);
+      filtered.unshift({ name, lastOpened: (/* @__PURE__ */ new Date()).toISOString() });
+      storeSet("koali-recent", JSON.stringify(filtered.slice(0, 10)));
+      renderRecent();
+    }
+    function renderRecent() {
+      const recent = JSON.parse(storeGet("koali-recent") || "[]");
+      if (recent.length === 0) {
+        recentEl.innerHTML = "";
+        return;
+      }
+      recentEl.innerHTML = `<h3>Recent Projects</h3>` + recent.map((r) => `<div class="recent-item">${escapeHtml(r.name)}</div>`).join("");
+    }
   }
 
-  function renderSourceItem(s, activeId) {
-    return `<div class="source-item ${s.id === activeId ? 'active' : ''}" data-id="${s.id}">
+  // app/js/models/source.js
+  var TYPE_MAP = {
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".doc": "doc",
+    ".txt": "text",
+    ".vtt": "transcript-vtt",
+    ".srt": "transcript-srt",
+    ".json": "transcript-zoom-json"
+  };
+  var ICON_MAP = {
+    "pdf": "📄",
+    "docx": "📄",
+    "doc": "📄",
+    "text": "📝",
+    "transcript-vtt": "🎙",
+    "transcript-srt": "🎙",
+    "transcript-zoom-json": "🎙",
+    "transcript-teams-docx": "🎙",
+    "transcript-refi": "🎙"
+  };
+  function detectSourceType(filename) {
+    const ext = "." + filename.split(".").pop().toLowerCase();
+    return TYPE_MAP[ext] || "text";
+  }
+  function getSourceIcon(type) {
+    return ICON_MAP[type] || "📄";
+  }
+
+  // app/js/project/add-documents.js
+  var PARSERS2 = {
+    "text": parseText,
+    "transcript-vtt": parseVTT,
+    "transcript-srt": parseSRT,
+    "transcript-zoom-json": parseZoomJSON,
+    "docx": parseDOCX,
+    "transcript-teams-docx": parseDOCX,
+    "pdf": parsePDF
+  };
+  function buildCanonical(type, parsed) {
+    const { text, render } = buildLegacyMapping(type, parsed);
+    return { text, render };
+  }
+  async function addDocument(session, file) {
+    if (session.readOnly) throw new Error("This project is read-only here, so documents can’t be added.");
+    const type = detectSourceType(file.name);
+    const parser = PARSERS2[type];
+    if (!parser) throw new Error(`Koali can’t read this type of file (${file.name}).`);
+    const parsed = await parser(file);
+    const actualType = parsed.type || type;
+    const { text, render } = buildCanonical(actualType, parsed);
+    const id = uuid();
+    const ext = (file.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || "bin").toLowerCase();
+    const textFile = `${id}.txt`, renderFile = `${id}.render.json`, originalFile = `${id}.original.${ext}`;
+    await writePath(session.root, `sources/${originalFile}`, new Uint8Array(await file.arrayBuffer()));
+    await writePath(session.root, `sources/${renderFile}`, JSON.stringify(render));
+    await writePath(session.root, `sources/${textFile}`, text);
+    session.ops.createSource({
+      id,
+      title: file.name,
+      info: {
+        type: actualType,
+        textFile,
+        textSha: await sha256(text),
+        renderFile,
+        originalFile,
+        originalName: file.name,
+        size: file.size,
+        pageCount: parsed.pageCount || parsed.pages?.length || null,
+        speakers: parsed.speakers || []
+      }
+    });
+    return id;
+  }
+
+  // app/js/utils/keep-focus.js
+  function keepFocus(container, render) {
+    const el2 = typeof document !== "undefined" ? document.activeElement : null;
+    const inside = el2 && el2.id && container?.contains(el2) && (el2.tagName === "INPUT" || el2.tagName === "TEXTAREA");
+    const id = inside ? el2.id : null;
+    let start = null, end = null;
+    if (inside) {
+      try {
+        start = el2.selectionStart;
+        end = el2.selectionEnd;
+      } catch {
+      }
+    }
+    render();
+    if (!id) return;
+    const again = container.querySelector(`#${CSS.escape(id)}`);
+    if (!again) return;
+    again.focus();
+    if (start != null) {
+      try {
+        again.setSelectionRange(start, end);
+      } catch {
+      }
+    }
+  }
+
+  // app/js/components/source-panel.js
+  function initSourcePanel(state2, storage2) {
+    const listEl = document.getElementById("source-list");
+    const noteListEl = document.getElementById("note-list");
+    const btnImport = document.getElementById("btn-import");
+    const btnNewNote = document.getElementById("btn-new-note");
+    let sourceSearchQuery = "";
+    function renderSources() {
+      const sources = state2.get("sources.manifest") || [];
+      const activeId = state2.get("sources.activeSourceId");
+      const groups = state2.get("sources.groups") || [];
+      if (sources.length === 0 && !sourceSearchQuery) {
+        listEl.innerHTML = '<div class="empty-state" style="height:80px;font-size:13px;">No sources yet. Click Import to add documents.</div>';
+        return;
+      }
+      const filtered = sourceSearchQuery ? sources.filter((s) => s.title.toLowerCase().includes(sourceSearchQuery)) : sources;
+      const groupedSourceIds = new Set(groups.flatMap((g) => g.sourceIds));
+      const ungrouped = filtered.filter((s) => !groupedSourceIds.has(s.id));
+      let html = "";
+      html += `<div style="padding:4px 8px;"><input type="search" id="source-search-input" placeholder="Search sources..." class="search-input" value="${escapeHtml(sourceSearchQuery)}" /></div>`;
+      for (const group of groups) {
+        const groupSources = filtered.filter((s) => group.sourceIds.includes(s.id));
+        if (groupSources.length === 0 && sourceSearchQuery) continue;
+        html += `<div class="source-group-header" data-group-id="${escapeAttr(group.id)}">
+        <span>▼ ${escapeHtml(group.name)} (${groupSources.length})</span>
+      </div>`;
+        html += groupSources.map((s) => renderSourceItem(s, activeId)).join("");
+      }
+      if (ungrouped.length > 0 || !sourceSearchQuery && groups.length > 0) {
+        if (groups.length > 0) {
+          html += `<div class="source-group-header"><span>Ungrouped (${ungrouped.length})</span></div>`;
+        }
+        html += ungrouped.map((s) => renderSourceItem(s, activeId)).join("");
+      }
+      keepFocus(listEl, () => {
+        listEl.innerHTML = html;
+      });
+      const searchInput = listEl.querySelector("#source-search-input");
+      if (searchInput) {
+        searchInput.addEventListener("input", (e) => {
+          sourceSearchQuery = e.target.value.trim().toLowerCase();
+          renderSources();
+        });
+      }
+      listEl.querySelectorAll(".source-item").forEach((el2) => {
+        el2.addEventListener("click", () => {
+          state2.set("sources.activeSourceId", el2.dataset.id, { trackDirty: false });
+        });
+        el2.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          showSourceContextMenu(e, el2.dataset.id);
+        });
+      });
+    }
+    function renderSourceItem(s, activeId) {
+      return `<div class="source-item ${s.id === activeId ? "active" : ""}" data-id="${escapeAttr(s.id)}">
       <span class="source-icon">${getSourceIcon(s.type)}</span>
       <span class="source-name" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
     </div>`;
-  }
-
-  // ── Render notes ──
-  let noteSearchQuery = '';
-
-  function renderNotes() {
-    const notes = state.get('notes.manifest') || [];
-    const items = state.get('notes.items') || {};
-
-    if (notes.length === 0 && !noteSearchQuery) {
-      noteListEl.innerHTML = '<div class="empty-state" style="height:60px;font-size:13px;">No notes yet.</div>';
-      return;
     }
-
-    const allNotes = notes.map(ref => items[ref.id]).filter(Boolean);
-    const filtered = noteSearchQuery
-      ? allNotes.filter(m => m.title.toLowerCase().includes(noteSearchQuery) || (m.tags || []).some(t => t.toLowerCase().includes(noteSearchQuery)))
-      : allNotes;
-
-    let html = `<div style="padding:4px 8px;"><input type="search" id="note-search-input" placeholder="Search notes..." class="search-input" value="${escapeHtml(noteSearchQuery)}" /></div>`;
-
-    html += filtered.map(note => {
-      const date = note.modified ? new Date(note.modified).toLocaleDateString() : '';
-      const author = note.createdBy || '';
-      const meta = [date, author].filter(Boolean).join(' · ');
-      return `<div class="note-item" data-id="${note.id}">
-        <div>\u{1F4DD} ${escapeHtml(note.title)}</div>
-        ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ''}
+    let noteSearchQuery = "";
+    function renderNotes() {
+      const notes = state2.get("notes.manifest") || [];
+      const items = state2.get("notes.items") || {};
+      if (notes.length === 0 && !noteSearchQuery) {
+        noteListEl.innerHTML = '<div class="empty-state" style="height:60px;font-size:13px;">No notes yet.</div>';
+        return;
+      }
+      const allNotes = notes.map((ref) => items[ref.id]).filter(Boolean);
+      const filtered = noteSearchQuery ? allNotes.filter((m) => m.title.toLowerCase().includes(noteSearchQuery) || (m.tags || []).some((t) => t.toLowerCase().includes(noteSearchQuery))) : allNotes;
+      let html = `<div style="padding:4px 8px;"><input type="search" id="note-search-input" placeholder="Search notes..." class="search-input" value="${escapeHtml(noteSearchQuery)}" /></div>`;
+      html += filtered.map((note) => {
+        const date = note.modified ? new Date(note.modified).toLocaleDateString() : "";
+        const author = coderName(state2, note.createdBy);
+        const meta = [date, author].filter(Boolean).join(" · ");
+        return `<div class="note-item" data-id="${escapeAttr(note.id)}">
+        <div>📝 ${escapeHtml(note.title)}</div>
+        ${meta ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(meta)}</div>` : ""}
       </div>`;
-    }).join('');
-
-    noteListEl.innerHTML = html;
-
-    const searchInput = noteListEl.querySelector('#note-search-input');
-    if (searchInput) {
-      searchInput.addEventListener('input', (e) => {
-        noteSearchQuery = e.target.value.trim().toLowerCase();
-        renderNotes();
+      }).join("");
+      keepFocus(noteListEl, () => {
+        noteListEl.innerHTML = html;
+      });
+      const searchInput = noteListEl.querySelector("#note-search-input");
+      if (searchInput) {
+        searchInput.addEventListener("input", (e) => {
+          noteSearchQuery = e.target.value.trim().toLowerCase();
+          renderNotes();
+        });
+      }
+      noteListEl.querySelectorAll(".note-item").forEach((el2) => {
+        el2.addEventListener("click", () => {
+          window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: el2.dataset.id } }));
+        });
       });
     }
-
-    noteListEl.querySelectorAll('.note-item').forEach(el => {
-      el.addEventListener('click', () => {
-        window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: el.dataset.id } }));
-      });
-    });
-  }
-
-  state.subscribe('sources', renderSources);
-  state.subscribe('notes', renderNotes);
-
-  // ── Import ──
-  btnImport.addEventListener('click', async () => {
-    try {
-      const fileHandles = await window.showOpenFilePicker({
-        multiple: true,
-        types: [
-          {
-            description: 'Documents',
-            accept: {
-              'application/pdf': ['.pdf'],
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
-              'text/plain': ['.txt'],
-              'text/vtt': ['.vtt'],
-              'application/x-subrip': ['.srt'],
-              'application/json': ['.json']
+    state2.subscribe("sources", renderSources);
+    state2.subscribe("notes", renderNotes);
+    btnImport.addEventListener("click", async () => {
+      try {
+        const fileHandles = await window.showOpenFilePicker({
+          multiple: true,
+          types: [
+            {
+              description: "Documents",
+              accept: {
+                "application/pdf": [".pdf"],
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+                "text/plain": [".txt"],
+                "text/vtt": [".vtt"],
+                "application/x-subrip": [".srt"],
+                "application/json": [".json"]
+              }
             }
-          }
-        ]
-      });
-
-      for (const handle of fileHandles) {
-        await importFile(handle);
+          ]
+        });
+        for (const handle of fileHandles) {
+          await importFile(handle);
+        }
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          console.error("Import failed:", e);
+          alert("Import failed: " + e.message);
+        }
       }
-    } catch (e) {
-      if (e.name !== 'AbortError') {
-        console.error('Import failed:', e);
-        alert('Import failed: ' + e.message);
+    });
+    async function importFile(handle) {
+      const file = await handle.getFile();
+      state2.set("ui.status", `Importing ${file.name}…`, { trackDirty: false });
+      try {
+        await addDocument(active.session, file);
+        state2.set("ui.status", `Imported ${file.name}`, { trackDirty: false });
+      } catch (e) {
+        console.error("Import failed:", e);
+        alert(`Koali couldn’t import ${file.name}. ${e.message || e}`);
       }
     }
-  });
-
-  async function importFile(handle) {
-    const file = await handle.getFile();
-    const type = detectSourceType(file.name);
-
-    state.set('ui.status', `Importing ${file.name}...`, { trackDirty: false });
-
-    // Parse
-    const parser = parserMap[type];
-    if (!parser) {
-      alert(`Unsupported file type: ${file.name}`);
-      return;
-    }
-
-    let parsed;
-    try {
-      parsed = await parser(file);
-    } catch (e) {
-      console.error('Parse error:', e);
-      alert(`Failed to parse ${file.name}: ${e.message}`);
-      return;
-    }
-
-    // Use the parser's detected type (e.g., DOCX may detect as Teams transcript)
-    const actualType = parsed.type || type;
-
-    // Create source entry
-    const entry = createSourceEntry(file.name, file.name, actualType, state.get('user.id'), {
-      size: file.size,
-      pageCount: parsed.pageCount || parsed.pages?.length || null,
-      speakers: parsed.speakers || [],
-    });
-
-    // Copy file to sources/
-    await storage.importSourceFile(file);
-
-    // Cache parsed content
-    await storage.setCached(`parsed-${entry.id}`, parsed);
-
-    // Update state
-    const manifest = [...(state.get('sources.manifest') || []), entry];
-    state.set('sources.manifest', manifest);
-
-    // Init empty coding file
-    state.set(`codings.${entry.id}`, {
-      sourceId: entry.id,
-      version: 0,
-      modified: null,
-      segments: []
-    });
-
-    state.set('ui.status', `Imported ${file.name}`, { trackDirty: false });
-  }
-
-  // ── Context Menu ──
-  function showSourceContextMenu(e, sourceId) {
-    const menu = document.getElementById('context-menu');
-    const sources = state.get('sources.manifest') || [];
-    const source = sources.find(s => s.id === sourceId);
-    if (!source) return;
-
-    const groups = state.get('sources.groups') || [];
-    menu.innerHTML = `
+    function showSourceContextMenu(e, sourceId) {
+      const menu = document.getElementById("context-menu");
+      const sources = state2.get("sources.manifest") || [];
+      const source = sources.find((s) => s.id === sourceId);
+      if (!source) return;
+      const groups = state2.get("sources.groups") || [];
+      menu.innerHTML = `
       <div class="context-menu-item" data-action="rename">Rename</div>
       <div class="context-menu-item" data-action="metadata">Edit Metadata</div>
       <div class="context-menu-sep"></div>
-      ${groups.length > 0 ? groups.map(g => `<div class="context-menu-item" data-action="add-to-group" data-group-id="${g.id}">Add to "${escapeHtml(g.name)}"</div>`).join('') : ''}
+      ${groups.map((g) => g.sourceIds.includes(sourceId) ? `<div class="context-menu-item" data-action="remove-from-group" data-group-id="${escapeAttr(g.id)}">Remove from "${escapeHtml(g.name)}"</div>` : `<div class="context-menu-item" data-action="add-to-group" data-group-id="${escapeAttr(g.id)}">Add to "${escapeHtml(g.name)}"</div>`).join("")}
       <div class="context-menu-item" data-action="new-group">Create Group...</div>
       <div class="context-menu-sep"></div>
       <div class="context-menu-item danger" data-action="delete">Delete</div>
     `;
-    menu.style.left = e.clientX + 'px';
-    menu.style.top = e.clientY + 'px';
-    menu.classList.remove('hidden');
-
-    menu.querySelectorAll('.context-menu-item').forEach(item => {
-      item.addEventListener('click', () => {
-        menu.classList.add('hidden');
-        const action = item.dataset.action;
-
-        if (action === 'rename') {
-          const newTitle = prompt('Rename document:', source.title);
-          if (newTitle && newTitle !== source.title) {
-            source.title = newTitle;
-            state.set('sources.manifest', [...sources]);
-          }
-        } else if (action === 'metadata') {
-          showMetadataDialog(source);
-        } else if (action === 'add-to-group') {
-          const groupId = item.dataset.groupId;
-          const groups = state.get('sources.groups') || [];
-          const group = groups.find(g => g.id === groupId);
-          if (group && !group.sourceIds.includes(sourceId)) {
-            group.sourceIds.push(sourceId);
-            state.set('sources.groups', [...groups]);
-          }
-        } else if (action === 'new-group') {
-          const name = prompt('Group name:');
-          if (!name) return;
-          const groups = state.get('sources.groups') || [];
-          groups.push({ id: crypto.randomUUID(), name, sourceIds: [sourceId] });
-          state.set('sources.groups', groups);
-        } else if (action === 'delete') {
-          if (confirm(`Delete "${source.title}"? This cannot be undone.`)) {
-            state.pushUndo();
-            const filtered = sources.filter(s => s.id !== sourceId);
-            state.set('sources.manifest', filtered);
-            if (state.get('sources.activeSourceId') === sourceId) {
-              state.set('sources.activeSourceId', null, { trackDirty: false });
+      menu.style.left = e.clientX + "px";
+      menu.style.top = e.clientY + "px";
+      menu.classList.remove("hidden");
+      menu.querySelectorAll(".context-menu-item").forEach((item) => {
+        item.addEventListener("click", () => {
+          menu.classList.add("hidden");
+          const action = item.dataset.action;
+          if (action === "rename") {
+            const newTitle = prompt("Rename document:", source.title);
+            if (newTitle && newTitle !== source.title) ops().updateSource(sourceId, { title: newTitle });
+          } else if (action === "metadata") {
+            showMetadataDialog(source);
+          } else if (action === "add-to-group") {
+            ops().addToGroup(item.dataset.groupId, sourceId);
+          } else if (action === "remove-from-group") {
+            ops().removeFromGroup(item.dataset.groupId, sourceId);
+          } else if (action === "new-group") {
+            const name = prompt("Group name:");
+            if (!name) return;
+            ops().createGroup({ name, sourceIds: [sourceId] });
+          } else if (action === "delete") {
+            if (confirm(`Remove “${source.title}” from this project? Its coded segments are removed too. You can undo this with Ctrl+Z, and the original file stays in the project folder.`)) {
+              if (state2.get("sources.activeSourceId") === sourceId) state2.set("sources.activeSourceId", null, { trackDirty: false });
+              ops().deleteSource(sourceId);
             }
-            const codings = state.get('codings');
-            delete codings[sourceId];
-            state.set('codings', codings);
-            storage.removeSourceFile(source.filename).catch(() => {});
           }
-        }
-      }, { once: true });
-    });
-  }
-
-  // ── Metadata Dialog ──
-  function showMetadataDialog(source) {
-    const modal = document.getElementById('modal-content');
-    const attrs = source.attributes || {};
-    const attrRows = Object.entries(attrs).map(([k, v]) =>
-      `<div class="form-row" style="margin-bottom:6px;"><input type="text" class="attr-key" value="${escapeHtml(k)}" placeholder="Key" style="flex:1" /><input type="text" class="attr-val" value="${escapeHtml(v)}" placeholder="Value" style="flex:1" /></div>`
-    ).join('');
-
-    modal.innerHTML = `
+        }, { once: true });
+      });
+    }
+    function showMetadataDialog(source) {
+      const modal = document.getElementById("modal-content");
+      const attrs = source.attributes || {};
+      const attrRows = Object.entries(attrs).map(
+        ([k, v]) => `<div class="form-row" style="margin-bottom:6px;"><input type="text" class="attr-key" value="${escapeHtml(k)}" placeholder="Key" style="flex:1" /><input type="text" class="attr-val" value="${escapeHtml(v)}" placeholder="Value" style="flex:1" /></div>`
+      ).join("");
+      modal.innerHTML = `
       <div class="modal-header"><h2>Edit Metadata</h2><button class="modal-close" id="meta-close">&times;</button></div>
       <div class="modal-body">
         <div class="form-group"><label>Title</label><input type="text" id="meta-title" value="${escapeHtml(source.title)}" /></div>
-        <div class="form-group"><label>Description</label><textarea id="meta-desc" rows="2">${escapeHtml(source.description || '')}</textarea></div>
+        <div class="form-group"><label>Description</label><textarea id="meta-desc" rows="2">${escapeHtml(source.description || "")}</textarea></div>
         <div class="form-group"><label>Custom Attributes</label>
           <div id="meta-attrs">${attrRows}</div>
           <button class="btn btn-small" id="meta-add-attr" style="margin-top:6px;">+ Add Attribute</button>
@@ -2570,864 +9064,830 @@ function initSourcePanel(state, storage) {
         <button class="btn btn-primary" id="meta-save">Save</button>
       </div>
     `;
-
-    state.set('ui.modal', 'metadata', { trackDirty: false });
-
-    modal.querySelector('#meta-close').addEventListener('click', () => state.set('ui.modal', null, { trackDirty: false }));
-    modal.querySelector('#meta-cancel').addEventListener('click', () => state.set('ui.modal', null, { trackDirty: false }));
-    modal.querySelector('#meta-add-attr').addEventListener('click', () => {
-      const div = document.createElement('div');
-      div.className = 'form-row';
-      div.style.marginBottom = '6px';
-      div.innerHTML = '<input type="text" class="attr-key" placeholder="Key" style="flex:1" /><input type="text" class="attr-val" placeholder="Value" style="flex:1" />';
-      modal.querySelector('#meta-attrs').appendChild(div);
-    });
-
-    modal.querySelector('#meta-save').addEventListener('click', () => {
-      source.title = modal.querySelector('#meta-title').value.trim() || source.title;
-      source.description = modal.querySelector('#meta-desc').value.trim();
-      const newAttrs = {};
-      const keys = modal.querySelectorAll('.attr-key');
-      const vals = modal.querySelectorAll('.attr-val');
-      keys.forEach((k, i) => {
-        const key = k.value.trim();
-        if (key) newAttrs[key] = vals[i]?.value || '';
+      state2.set("ui.modal", "metadata", { trackDirty: false });
+      modal.querySelector("#meta-close").addEventListener("click", () => state2.set("ui.modal", null, { trackDirty: false }));
+      modal.querySelector("#meta-cancel").addEventListener("click", () => state2.set("ui.modal", null, { trackDirty: false }));
+      modal.querySelector("#meta-add-attr").addEventListener("click", () => {
+        const div = document.createElement("div");
+        div.className = "form-row";
+        div.style.marginBottom = "6px";
+        div.innerHTML = '<input type="text" class="attr-key" placeholder="Key" style="flex:1" /><input type="text" class="attr-val" placeholder="Value" style="flex:1" />';
+        modal.querySelector("#meta-attrs").appendChild(div);
       });
-      source.attributes = newAttrs;
-      state.set('sources.manifest', [...(state.get('sources.manifest') || [])]);
-      state.set('ui.modal', null, { trackDirty: false });
+      modal.querySelector("#meta-save").addEventListener("click", () => {
+        if (readOnlyStop()) return;
+        const newAttrs = {};
+        const keys = modal.querySelectorAll(".attr-key");
+        const vals = modal.querySelectorAll(".attr-val");
+        keys.forEach((k, i2) => {
+          const key = k.value.trim();
+          if (key) Object.defineProperty(newAttrs, key, { value: vals[i2]?.value || "", enumerable: true, writable: true, configurable: true });
+        });
+        ops().updateSource(source.id, {
+          title: modal.querySelector("#meta-title").value.trim() || source.title,
+          description: modal.querySelector("#meta-desc").value.trim(),
+          attributes: newAttrs
+        });
+        state2.set("ui.modal", null, { trackDirty: false });
+      });
+    }
+    btnNewNote.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("koali-new-note"));
     });
+    renderSources();
+    renderNotes();
   }
 
-  // ── New Note Button ──
-  btnNewNote.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('koali-new-note'));
-  });
-
-  // Initial render
-  renderSources();
-  renderNotes();
-}
-
-// ── js/components/document-viewer.js ──
-
-const _viewerParserMap = {
-  'text': parseText,
-  'transcript-vtt': parseVTT,
-  'transcript-srt': parseSRT,
-  'transcript-zoom-json': parseZoomJSON,
-  'docx': parseDOCX,
-  'pdf': parsePDF,
-};
-
-function initDocumentViewer(state, storage) {
-  const viewer = document.getElementById('document-viewer');
-  const toolbar = document.getElementById('document-toolbar');
-  const titleEl = document.getElementById('doc-title');
-  const searchEl = document.getElementById('doc-search');
-  let currentParsed = null;
-  let currentSourceId = null;
-  let contentRoot = null;
-
-  state.subscribe('sources.activeSourceId', async (sourceId) => {
-    if (!sourceId) {
-      viewer.innerHTML = '<div class="empty-state">Select a document from the left panel to begin coding.</div>';
-      toolbar.classList.add('hidden');
-      currentParsed = null;
-      currentSourceId = null;
-      return;
-    }
-
-    const sources = state.get('sources.manifest') || [];
-    const source = sources.find(s => s.id === sourceId);
-    if (!source) return;
-
-    currentSourceId = sourceId;
-    toolbar.classList.remove('hidden');
-    titleEl.textContent = source.title;
-    viewer.innerHTML = '<div class="empty-state">Loading...</div>';
-
-    // Try cache first
-    let parsed = await storage.getCached(`parsed-${sourceId}`);
-    if (!parsed) {
-      // Re-parse from file
-      try {
-        const file = await storage.readFile(`sources/${source.filename}`);
-        const parser = _viewerParserMap[source.type];
-        if (!parser) {
-          viewer.innerHTML = `<div class="empty-state">Unsupported file type: ${source.type}</div>`;
-          return;
-        }
-        parsed = await parser(file);
-        await storage.setCached(`parsed-${sourceId}`, parsed);
-      } catch (e) {
-        console.error('Failed to load document:', e);
-        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${e.message}</div>`;
-        return;
-      }
-    }
-
-    currentParsed = parsed;
-    renderDocument(parsed, source);
-  });
-
-  // Re-render highlights when codings change
-  state.subscribe('codings', () => {
-    if (currentSourceId && contentRoot) {
-      renderHighlights();
-    }
-  });
-
-  function renderDocument(parsed, source) {
-    viewer.innerHTML = '';
-    const container = document.createElement('div');
-    container.className = 'doc-content';
-    contentRoot = container;
-
-    if (isTranscriptType(source.type) || parsed.cues) {
-      renderTranscript(container, parsed);
-    } else if (parsed.html) {
-      renderHTML(container, parsed);
-    } else if (parsed.pages && parsed.pages.length > 1) {
-      renderPages(container, parsed);
-    } else {
-      renderPlainText(container, parsed);
-    }
-
-    viewer.appendChild(container);
-    setupSelectionHandler();
-    renderHighlights();
-  }
-
-  function renderTranscript(container, parsed) {
-    const cues = parsed.cues || [];
-    for (const cue of cues) {
-      const row = document.createElement('div');
-      row.className = 'transcript-cue';
-      row.dataset.cueIndex = cue.index;
-
-      const timeEl = document.createElement('span');
-      timeEl.className = 'cue-time';
-      timeEl.textContent = cue.startTime || '';
-
-      const speakerEl = document.createElement('span');
-      speakerEl.className = 'cue-speaker';
-      speakerEl.textContent = cue.speaker || '';
-
-      const textEl = document.createElement('span');
-      textEl.className = 'cue-text';
-      textEl.textContent = cue.text;
-
-      row.appendChild(timeEl);
-      row.appendChild(speakerEl);
-      row.appendChild(textEl);
-      container.appendChild(row);
-    }
-  }
-
-  function renderHTML(container, parsed) {
-    const div = document.createElement('div');
-    div.className = 'doc-html-content';
-    div.innerHTML = parsed.html;
-    container.appendChild(div);
-  }
-
-  function renderPages(container, parsed) {
-    for (const page of parsed.pages) {
-      const pageDiv = document.createElement('div');
-      pageDiv.className = 'doc-page';
-      pageDiv.dataset.page = page.pageNum;
-
-      const numEl = document.createElement('div');
-      numEl.className = 'doc-page-num';
-      numEl.textContent = `Page ${page.pageNum}`;
-
-      const textEl = document.createElement('div');
-      textEl.className = 'doc-page-text';
-      textEl.textContent = page.text;
-
-      pageDiv.appendChild(numEl);
-      pageDiv.appendChild(textEl);
-      container.appendChild(pageDiv);
-    }
-  }
-
-  function renderPlainText(container, parsed) {
-    const pre = document.createElement('div');
-    pre.className = 'doc-plain-text';
-    pre.style.whiteSpace = 'pre-wrap';
-    pre.textContent = parsed.text || '';
-    container.appendChild(pre);
-  }
-
-  // ── Text Selection ──
-  function setupSelectionHandler() {
-    viewer.addEventListener('mouseup', handleSelection);
-
-    // Delegated click handler for code highlights (works on cloned marks too)
-    contentRoot.addEventListener('click', (e) => {
-      const mark = e.target.closest('.code-highlight');
-      if (!mark) return;
-      e.stopPropagation();
-      const codeId = mark.dataset.codeId;
-      if (codeId) {
-        state.set('ui.activeCodeId', codeId, { trackDirty: false });
-      }
-    });
-
-    // Delegated contextmenu handler for code highlights
-    contentRoot.addEventListener('contextmenu', (e) => {
-      const mark = e.target.closest('.code-highlight');
-      if (!mark) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const segmentId = mark.dataset.segmentId;
-      const codeId = mark.dataset.codeId;
-      if (!segmentId || !codeId) return;
-
-      const codings = state.get(`codings.${currentSourceId}`);
-      const segment = codings?.segments?.find(s => s.id === segmentId);
-      const codes = state.get('codebook.codes') || [];
-      const code = codes.find(c => c.id === codeId);
-      if (segment && code) {
-        showSegmentPopover(e, segment, code);
-      }
-    });
-  }
-
-  function handleSelection() {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !contentRoot) {
-      return;
-    }
-
-    // Ensure selection is within our content
-    if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) {
-      return;
-    }
-
-    const range = sel.getRangeAt(0);
-    const text = sel.toString().trim();
-    if (!text) return;
-
-    const startOffset = computeOffset(contentRoot, range.startContainer, range.startOffset);
-    const endOffset = computeOffset(contentRoot, range.endContainer, range.endOffset);
-
-    // Reject if offset computation failed (node not found in document tree)
-    if (startOffset < 0 || endOffset < 0 || endOffset <= startOffset) return;
-
-    // Resolve container nodes to nearest element for closest() lookups
-    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
-      ? range.startContainer : range.startContainer.parentElement;
-    const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
-      ? range.endContainer : range.endContainer.parentElement;
-
-    // For transcripts, also capture cue info
-    let cueInfo = null;
-    const startCue = startEl?.closest('.transcript-cue');
-    const endCue = endEl?.closest('.transcript-cue');
-    if (startCue) {
-      cueInfo = {
-        startCueIndex: parseInt(startCue.dataset.cueIndex),
-        endCueIndex: endCue ? parseInt(endCue.dataset.cueIndex) : parseInt(startCue.dataset.cueIndex)
-      };
-    }
-
-    // For pages, capture page info
-    let pageInfo = null;
-    const startPage = startEl?.closest('.doc-page');
-    if (startPage) {
-      pageInfo = { page: parseInt(startPage.dataset.page) };
-    }
-
-    // Get speaker if transcript
-    let speaker = null;
-    if (startCue) {
-      const speakerEl = startCue.querySelector('.cue-speaker');
-      if (speakerEl) speaker = speakerEl.textContent;
-    }
-
-    state.set('ui.selectedText', {
-      sourceId: currentSourceId,
-      start: { offset: startOffset, ...pageInfo, ...(cueInfo ? { cueIndex: cueInfo.startCueIndex } : {}) },
-      end: { offset: endOffset, ...(cueInfo ? { cueIndex: cueInfo.endCueIndex } : {}) },
-      text,
-      speaker
-    }, { trackDirty: false });
-  }
-
-  function computeOffset(root, node, offset) {
-    // If node is an element (not a text node), resolve to equivalent text position.
-    // The Selection API can provide element nodes where offset is a child index.
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      if (offset < node.childNodes.length) {
-        node = node.childNodes[offset];
-        offset = 0;
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          if (inner.nextNode()) {
-            node = inner.currentNode;
-            offset = 0;
-          }
-        }
-      } else {
-        // Past all children — resolve to end of last text node within element
-        const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        let last = null;
-        while (inner.nextNode()) last = inner.currentNode;
-        if (last) {
-          node = last;
-          offset = last.textContent.length;
-        }
-      }
-    }
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    while (walker.nextNode()) {
-      if (walker.currentNode === node) {
-        return charCount + offset;
-      }
-      charCount += walker.currentNode.textContent.length;
-    }
-    return -1;
-  }
-
-  // ── Highlight Rendering ──
-  function renderHighlights() {
-    // Remove existing highlights
-    contentRoot.querySelectorAll('.code-highlight').forEach(el => {
-      const parent = el.parentNode;
-      while (el.firstChild) parent.insertBefore(el.firstChild, el);
-      parent.removeChild(el);
-    });
-    contentRoot.querySelectorAll('.highlight-tag').forEach(el => el.remove());
-
-    // Merge adjacent text nodes to prevent fragmentation from splitText calls
-    contentRoot.normalize();
-
-    const codings = state.get(`codings.${currentSourceId}`);
-    if (!codings || !codings.segments || codings.segments.length === 0) return;
-
-    const codes = state.get('codebook.codes') || [];
-    const codeMap = {};
-    for (const c of codes) codeMap[c.id] = c;
-
-    // Sort segments by start offset descending (apply from end to avoid offset shifts)
-    const sortedSegments = [...codings.segments].sort((a, b) => {
-      return (b.start?.offset || 0) - (a.start?.offset || 0);
-    });
-
-    for (const segment of sortedSegments) {
-      const code = codeMap[segment.codeId];
-      if (!code) continue;
-
-      try {
-        const range = offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
-        if (!range) continue;
-
-        const mark = document.createElement('mark');
-        mark.className = 'code-highlight';
-        mark.style.backgroundColor = hexToRGBA(code.color || '#FFD700', 0.3);
-        mark.dataset.segmentId = segment.id;
-        mark.dataset.codeId = segment.codeId;
-        mark.title = code.name;
-
-        highlightRange(range, mark);
-
-        // Show note indicator if segment has a note attached
-        if (segment.noteId) {
-          // Find the first mark in the DOM (mark itself if surroundContents worked,
-          // otherwise the first clone from highlightRange's multi-node fallback)
-          const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${segment.id}"]`);
-          if (domMark) {
-            const noteTag = document.createElement('span');
-            noteTag.className = 'highlight-tag highlight-note-tag';
-            noteTag.textContent = '\u{1F4DD}';
-            noteTag.dataset.noteId = segment.noteId;
-            noteTag.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
-            });
-            noteTag.addEventListener('mouseenter', (ev) => showNoteTooltip(ev, segment.noteId));
-            noteTag.addEventListener('mouseleave', hideNoteTooltip);
-            domMark.style.position = 'relative';
-            domMark.appendChild(noteTag);
-          }
-        }
-      } catch (e) {
-        console.warn('Could not highlight segment:', segment.id, e.message);
-      }
-    }
-  }
-
-  function highlightRange(range, mark) {
-    // If surroundContents works (single text node), use it directly
+  // app/js/components/canonical-view.js
+  function renderCanonical(container, text, render) {
+    const body = document.createElement("div");
+    body.className = "doc-canonical";
+    let mode = "plain";
     try {
-      range.surroundContents(mark);
-      return;
-    } catch (_) {
-      // Range spans multiple nodes — wrap each text node individually
-    }
-
-    const doc = range.startContainer.ownerDocument;
-    const walker = doc.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
-
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (range.intersectsNode(node)) {
-        textNodes.push(node);
+      if (render?.kind === "html" && typeof render.html === "string") {
+        body.classList.add("doc-html-content");
+        body.appendChild(inertFragment(sanitizeHtmlForDisplay(render.html)));
+        mode = "html";
+      } else if (render?.kind === "pdf" && Array.isArray(render.pages) && render.pages.length > 1) {
+        renderPages(body, text, render.pages);
+        mode = "pdf";
+      } else {
+        const cues = render?.kind === "transcript" ? render.cues : detectTranscript(text)?.cues;
+        if (Array.isArray(cues) && cues.length) {
+          renderTranscript(body, text, cues);
+          mode = "transcript";
+        }
       }
+    } catch {
+      mode = "plain";
     }
-
-    for (const node of textNodes) {
-      const clone = mark.cloneNode(false);
-      let target = node;
-
-      // Trim to range boundaries for start/end nodes
-      if (node === range.startContainer && range.startOffset > 0) {
-        target = node.splitText(range.startOffset);
-      }
-      if (target === range.endContainer && range.endOffset < target.textContent.length) {
-        target.splitText(range.endOffset);
-      } else if (node === range.endContainer && range.endOffset < node.textContent.length) {
-        node.splitText(range.endOffset);
-        target = node;
-      }
-
-      target.parentNode.insertBefore(clone, target);
-      clone.appendChild(target);
+    if (mode === "plain" || body.textContent !== text) {
+      body.className = "doc-canonical doc-plain-text";
+      body.textContent = text;
+      mode = "plain";
     }
+    container.appendChild(body);
+    return mode;
   }
-
-  function offsetToRange(root, startOffset, endOffset) {
+  var SAFE_TAGS = /* @__PURE__ */ new Set([
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "sub",
+    "sup",
+    "br",
+    "hr",
+    "a",
+    "img",
+    "span",
+    "div",
+    "blockquote",
+    "pre",
+    "code",
+    "dl",
+    "dt",
+    "dd"
+  ]);
+  var SAFE_ATTRS = { img: ["alt"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"] };
+  function inertFragment(html) {
+    const parsed = new DOMParser().parseFromString(`<!doctype html><body>${html}`, "text/html");
+    const frag = document.createDocumentFragment();
+    const copy = (from, to) => {
+      for (const child of from.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          to.appendChild(document.createTextNode(child.data));
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const tag = child.localName;
+        const el2 = document.createElement(SAFE_TAGS.has(tag) ? tag : "span");
+        for (const name of SAFE_ATTRS[tag] || []) {
+          const v = child.getAttribute(name);
+          if (v != null) el2.setAttribute(name, v);
+        }
+        if (tag === "img" && /^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(child.getAttribute("src") || "")) el2.setAttribute("src", child.getAttribute("src"));
+        if (child.hasAttribute("hidden")) el2.hidden = true;
+        copy(child, el2);
+        to.appendChild(el2);
+      }
+    };
+    copy(parsed.body, frag);
+    return frag;
+  }
+  function renderTranscript(body, text, cues) {
+    body.classList.add("doc-canonical-transcript");
+    let pos2 = 0;
+    cues.forEach((cue, i2) => {
+      if (cue.start > pos2) body.appendChild(document.createTextNode(text.slice(pos2, cue.start)));
+      const line = document.createElement("span");
+      line.className = "canonical-cue";
+      line.dataset.cueIndex = i2;
+      const time = document.createElement("span");
+      time.className = "cue-time";
+      time.textContent = text.slice(cue.start, cue.speakerStart);
+      line.appendChild(time);
+      if (cue.textStart > cue.speakerStart) {
+        const speaker = document.createElement("span");
+        speaker.className = "cue-speaker";
+        speaker.textContent = text.slice(cue.speakerStart, cue.textStart);
+        line.appendChild(speaker);
+      }
+      line.appendChild(document.createTextNode(text.slice(cue.textStart, cue.end)));
+      body.appendChild(line);
+      pos2 = cue.end;
+    });
+    if (pos2 < text.length) body.appendChild(document.createTextNode(text.slice(pos2)));
+  }
+  function renderPages(body, text, pages) {
+    let pos2 = 0;
+    for (const page of pages) {
+      if (page.start > pos2) body.appendChild(document.createTextNode(text.slice(pos2, page.start)));
+      const el2 = document.createElement("span");
+      el2.className = "canonical-page";
+      el2.dataset.page = page.pageNum;
+      el2.dataset.label = `Page ${page.pageNum}`;
+      el2.textContent = text.slice(page.start, page.end);
+      body.appendChild(el2);
+      pos2 = page.end;
+    }
+    if (pos2 < text.length) body.appendChild(document.createTextNode(text.slice(pos2)));
+  }
+  function canonicalOffset(root, node, offset) {
+    if (!root.contains(node)) return -1;
+    const range = document.createRange();
+    range.setStart(root, 0);
+    try {
+      range.setEnd(node, offset);
+    } catch {
+      return -1;
+    }
+    return range.toString().length;
+  }
+  function canonicalRange(root, start, end) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    let startNode = null, startOff = 0;
-    let endNode = null, endOff = 0;
-
+    let count = 0, startNode = null, startOff = 0, endNode = null, endOff = 0;
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      const len = node.textContent.length;
-
-      if (!startNode && charCount + len > startOffset) {
+      const len = node.data.length;
+      if (!startNode && count + len > start) {
         startNode = node;
-        startOff = startOffset - charCount;
+        startOff = start - count;
       }
-      if (!endNode && charCount + len >= endOffset) {
+      if (startNode && count + len >= end) {
         endNode = node;
-        endOff = endOffset - charCount;
+        endOff = end - count;
         break;
       }
-      charCount += len;
+      count += len;
     }
-
     if (!startNode || !endNode) return null;
-
     const range = document.createRange();
     range.setStart(startNode, startOff);
     range.setEnd(endNode, endOff);
     return range;
   }
+  function locateInRender(render, offset) {
+    const list3 = render?.kind === "transcript" ? render.cues : render?.kind === "pdf" ? render.pages : null;
+    if (!Array.isArray(list3)) return -1;
+    for (let i2 = list3.length - 1; i2 >= 0; i2--) if (list3[i2].start <= offset) return offset <= list3[i2].end ? i2 : -1;
+    return -1;
+  }
 
-  // ── Segment Popover (Uncode) ──
-  function showSegmentPopover(e, segment, code) {
-    // Remove any existing popover
-    document.querySelectorAll('.segment-popover').forEach(el => el.remove());
-
-    const popover = document.createElement('div');
-    popover.className = 'segment-popover';
-    popover.style.left = e.clientX + 'px';
-    popover.style.top = e.clientY + 'px';
-    const hasNote = !!segment.noteId;
-    popover.innerHTML = `
+  // app/js/components/document-viewer.js
+  function initDocumentViewer(state2) {
+    const viewer = document.getElementById("document-viewer");
+    const toolbar = document.getElementById("document-toolbar");
+    const titleEl = document.getElementById("doc-title");
+    const searchEl = document.getElementById("doc-search");
+    let currentSourceId = null;
+    let contentRoot = null;
+    let canonical = null;
+    viewer.addEventListener("mouseup", handleSelection);
+    const dropSelection = () => {
+      if (state2.get("ui.selectedText")) state2.set("ui.selectedText", null, { trackDirty: false });
+    };
+    state2.subscribe("sources.activeSourceId", async (sourceId) => {
+      if (state2.get("ui.selectedText")?.sourceId !== sourceId) dropSelection();
+      const sources = state2.get("sources.manifest") || [];
+      const source = sourceId ? sources.find((s) => s.id === sourceId) : null;
+      if (!source) {
+        if (sourceId && currentSourceId === sourceId) return;
+        viewer.innerHTML = '<div class="empty-state">Select a document from the left panel to begin coding.</div>';
+        toolbar.classList.add("hidden");
+        currentSourceId = null;
+        canonical = null;
+        contentRoot = null;
+        return;
+      }
+      titleEl.textContent = source.title;
+      if (sourceId === currentSourceId && canonical) return;
+      currentSourceId = sourceId;
+      toolbar.classList.remove("hidden");
+      viewer.innerHTML = '<div class="empty-state">Loading...</div>';
+      contentRoot = null;
+      canonical = null;
+      const stillCurrent = () => currentSourceId === sourceId;
+      try {
+        const loaded = await loadDocument(source);
+        if (!stillCurrent()) return;
+        if (!loaded) {
+          viewer.innerHTML = '<div class="empty-state">This document is still syncing to this computer. It will open once your cloud storage app has finished downloading it.</div>';
+          currentSourceId = null;
+          return;
+        }
+        canonical = loaded;
+        renderDocument();
+      } catch (e) {
+        if (!stillCurrent()) return;
+        console.error("Failed to load document:", e);
+        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message || String(e))}</div>`;
+      }
+    });
+    async function loadDocument(source) {
+      const session = active.session;
+      const text = session?.text(source.id) ?? await session?.loadText(source.id);
+      if (text === void 0) return null;
+      let render = null;
+      if (source.renderFile) {
+        try {
+          const dir = await getDir(session.root, "sources");
+          const r = dir ? await readText(dir, source.renderFile) : null;
+          if (r) render = JSON.parse(r.text);
+        } catch {
+        }
+      }
+      return { text, render, mismatch: session?.textProblem(source.id) === "mismatch", textMissing: !!source.textMissing && !text };
+    }
+    function renderDocument() {
+      viewer.innerHTML = "";
+      const container = document.createElement("div");
+      container.className = "doc-content";
+      contentRoot = container;
+      if (canonical.mismatch || canonical.textMissing) {
+        const source = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
+        const warn = document.createElement("div");
+        warn.className = "warning";
+        warn.innerHTML = canonical.textMissing ? `Koali has no text for this document: its original file wasn’t available when the project was updated. Its coded passages are kept under <strong>Needs checking</strong> in Explorer. If you put the file back in the project’s <code>sources</code> folder${source?.originalFile ? ` as <code>${escapeHtml(source.originalFile)}</code>` : ""}, Koali can rebuild the text. <button class="btn btn-small" id="doc-repair">Rebuild the text</button>` : 'This document’s text doesn’t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+        viewer.appendChild(warn);
+        warn.querySelector("#doc-repair").addEventListener("click", async () => {
+          const session = active.session;
+          const source2 = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
+          const ok = source2 && await repairText(session.root, source2, {
+            buildFromOriginal: async (file, type) => {
+              const parser = PARSERS2[type];
+              return parser ? buildCanonical(type, await parser(file)).text : null;
+            }
+          }).catch(() => false);
+          if (ok) {
+            await session.reloadText(source2.id);
+            canonical = null;
+            currentSourceId = null;
+            state2.set("sources.activeSourceId", source2.id, { trackDirty: false });
+          } else {
+            warn.textContent = "Koali couldn’t rebuild this document’s text from its original file. Its coded passages are unchanged; check them before relying on them.";
+          }
+        });
+      }
+      renderCanonical(container, canonical.text, canonical.render);
+      viewer.appendChild(container);
+      setupSelectionHandler();
+      renderHighlights();
+    }
+    state2.subscribe("codings", (_v, _old, changedPath) => {
+      if (!currentSourceId || !contentRoot) return;
+      if (changedPath === "codings" || changedPath === `codings.${currentSourceId}`) syncHighlights();
+    });
+    state2.subscribe("codebook.codes", () => {
+      if (currentSourceId && contentRoot) syncHighlights();
+    });
+    state2.subscribe("sources", () => {
+      if (!currentSourceId) return;
+      const src = (state2.get("sources.manifest") || []).find((s) => s.id === currentSourceId);
+      if (src) titleEl.textContent = src.title;
+      else if (state2.get("sources.activeSourceId") === currentSourceId) state2.set("sources.activeSourceId", null, { trackDirty: false });
+    });
+    function setupSelectionHandler() {
+      contentRoot.addEventListener("click", (e) => {
+        const mark = e.target.closest(".code-highlight");
+        if (!mark) return;
+        e.stopPropagation();
+        const codeId = mark.dataset.codeId;
+        if (codeId) {
+          state2.set("ui.activeCodeId", codeId, { trackDirty: false });
+        }
+      });
+      contentRoot.addEventListener("contextmenu", (e) => {
+        const mark = e.target.closest(".code-highlight");
+        if (!mark) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const segmentId = mark.dataset.segmentId;
+        const codeId = mark.dataset.codeId;
+        if (!segmentId || !codeId) return;
+        const codings = state2.get(`codings.${currentSourceId}`);
+        const segment = codings?.segments?.find((s) => s.id === segmentId);
+        const codes = state2.get("codebook.codes") || [];
+        const code = codes.find((c) => c.id === codeId);
+        if (segment && code) {
+          showSegmentPopover(e, segment, code);
+        }
+      });
+    }
+    function handleSelection() {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        dropSelection();
+        return;
+      }
+      if (!contentRoot || !canonical) return;
+      if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) return;
+      const range = sel.getRangeAt(0);
+      const { text, render } = canonical;
+      let start = canonicalOffset(contentRoot, range.startContainer, range.startOffset);
+      let end = canonicalOffset(contentRoot, range.endContainer, range.endOffset);
+      if (start < 0 || end < 0) return;
+      while (start < end && /\s/.test(text[start])) start++;
+      while (end > start && /\s/.test(text[end - 1])) end--;
+      if (end <= start) return;
+      const startInfo = {}, endInfo = {};
+      let speaker = null;
+      if (render?.kind === "transcript") {
+        const i2 = locateInRender(render, start), j = locateInRender(render, end - 1);
+        if (i2 >= 0) {
+          startInfo.cueIndex = i2;
+          speaker = render.cues[i2].speaker || null;
+        }
+        if (j >= 0) endInfo.cueIndex = j;
+      } else if (render?.kind === "pdf") {
+        const p = locateInRender(render, start);
+        if (p >= 0) startInfo.page = render.pages[p].pageNum;
+      }
+      state2.set("ui.selectedText", {
+        sourceId: currentSourceId,
+        start: { offset: start, ...startInfo },
+        end: { offset: end, ...endInfo },
+        text: text.slice(start, end),
+        speaker
+      }, { trackDirty: false });
+    }
+    let drawn = /* @__PURE__ */ new Map();
+    const marksOf = (id) => contentRoot.querySelectorAll(`.code-highlight[data-segment-id="${escapeAttr(id)}"]`);
+    function renderHighlights() {
+      contentRoot.querySelectorAll(".highlight-tag").forEach((el2) => el2.remove());
+      contentRoot.querySelectorAll(".code-highlight").forEach((el2) => {
+        const parent = el2.parentNode;
+        while (el2.firstChild) parent.insertBefore(el2.firstChild, el2);
+        parent.removeChild(el2);
+      });
+      contentRoot.normalize();
+      drawn = /* @__PURE__ */ new Map();
+      syncHighlights();
+    }
+    function removeHighlight(id) {
+      contentRoot.querySelectorAll(`.highlight-tag[data-segment-id="${escapeAttr(id)}"]`).forEach((el2) => el2.remove());
+      const parents = /* @__PURE__ */ new Set();
+      marksOf(id).forEach((el2) => {
+        const parent = el2.parentNode;
+        while (el2.firstChild) parent.insertBefore(el2.firstChild, el2);
+        parent.removeChild(el2);
+        parents.add(parent);
+      });
+      for (const p of parents) if (p.isConnected) p.normalize();
+      drawn.delete(id);
+    }
+    function syncHighlights() {
+      if (!contentRoot || !currentSourceId) return;
+      const segments = state2.get(`codings.${currentSourceId}`)?.segments || [];
+      const codeMap = new Map((state2.get("codebook.codes") || []).map((c) => [c.id, c]));
+      const want = /* @__PURE__ */ new Map();
+      for (const seg of segments) {
+        const code = codeMap.get(seg.codeId);
+        if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, "#FFD700"), 0.3), name: code.name });
+      }
+      const remove = [];
+      for (const [id, d] of drawn) {
+        const w = want.get(id);
+        if (!w || w.seg !== d.seg) {
+          remove.push(id);
+          continue;
+        }
+        if (w.color !== d.color || w.name !== d.name) {
+          marksOf(id).forEach((m) => {
+            m.style.backgroundColor = w.color;
+            m.title = w.name;
+          });
+          drawn.set(id, w);
+        }
+      }
+      const removing = new Set(remove);
+      const add = [...want.values()].filter((w) => !drawn.has(w.seg.id) || removing.has(w.seg.id));
+      if (drawn.size && remove.length + add.length > Math.max(200, drawn.size / 2)) {
+        drawn.clear();
+        renderHighlights();
+        return;
+      }
+      for (const id of remove) removeHighlight(id);
+      add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
+      for (const w of add) drawHighlight(w);
+    }
+    function drawHighlight(w) {
+      const segment = w.seg;
+      try {
+        const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
+        if (!range) return;
+        const mark = document.createElement("mark");
+        mark.className = "code-highlight";
+        mark.style.backgroundColor = w.color;
+        mark.dataset.segmentId = segment.id;
+        mark.dataset.codeId = segment.codeId;
+        mark.title = w.name;
+        highlightRange(range, mark);
+        drawn.set(segment.id, w);
+        if (segment.noteId && state2.get(`notes.items.${segment.noteId}`)) {
+          const domMark = marksOf(segment.id)[0];
+          if (domMark) {
+            const noteTag = document.createElement("span");
+            noteTag.className = "highlight-tag highlight-note-tag highlight-note-tag-css";
+            noteTag.dataset.noteId = segment.noteId;
+            noteTag.dataset.segmentId = segment.id;
+            noteTag.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
+            });
+            noteTag.addEventListener("mouseenter", (ev) => showNoteTooltip(ev, segment.noteId));
+            noteTag.addEventListener("mouseleave", hideNoteTooltip);
+            domMark.style.position = "relative";
+            domMark.appendChild(noteTag);
+          }
+        }
+      } catch (e) {
+        console.warn("Could not highlight segment:", segment.id, e.message);
+      }
+    }
+    function highlightRange(range, mark) {
+      try {
+        range.surroundContents(mark);
+        return;
+      } catch (_) {
+      }
+      const doc = range.startContainer.ownerDocument;
+      const walker = doc.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (range.intersectsNode(node)) {
+          textNodes.push(node);
+        }
+      }
+      for (const node of textNodes) {
+        const clone2 = mark.cloneNode(false);
+        let target = node;
+        if (node === range.startContainer && range.startOffset > 0) {
+          target = node.splitText(range.startOffset);
+        }
+        if (target === range.endContainer && range.endOffset < target.textContent.length) {
+          target.splitText(range.endOffset);
+        } else if (node === range.endContainer && range.endOffset < node.textContent.length) {
+          node.splitText(range.endOffset);
+          target = node;
+        }
+        target.parentNode.insertBefore(clone2, target);
+        clone2.appendChild(target);
+      }
+    }
+    function showSegmentPopover(e, segment, code) {
+      document.querySelectorAll(".segment-popover").forEach((el2) => el2.remove());
+      const popover = document.createElement("div");
+      popover.className = "segment-popover";
+      popover.style.left = e.clientX + "px";
+      popover.style.top = e.clientY + "px";
+      const hasNote = !!segment.noteId;
+      popover.innerHTML = `
       <div class="segment-popover-header">
-        <span class="code-color" style="background:${code.color}"></span>
-        <strong>${code.name}</strong>
+        <span class="code-color" style="background:${safeColor(code.color)}"></span>
+        <strong>${escapeHtml(code.name)}</strong>
       </div>
-      <div class="segment-popover-text">${(segment.text || '').slice(0, 80)}${(segment.text || '').length > 80 ? '...' : ''}</div>
+      <div class="segment-popover-text">${escapeHtml((segment.text || "").slice(0, 80))}${(segment.text || "").length > 80 ? "..." : ""}</div>
       <div class="segment-popover-actions">
-        <button class="btn btn-small segment-note-btn">${hasNote ? 'View Note' : 'Add Note'}</button>
+        <button class="btn btn-small segment-note-btn">${hasNote ? "View Note" : "Add Note"}</button>
         <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
       </div>
     `;
-
-    document.body.appendChild(popover);
-
-    popover.querySelector('.segment-note-btn').addEventListener('click', () => {
-      popover.remove();
-      if (segment.noteId) {
-        window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
-      } else {
-        window.dispatchEvent(new CustomEvent('koali-new-note', {
-          detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
-        }));
-      }
-    });
-
-    popover.querySelector('.segment-uncode-btn').addEventListener('click', () => {
-      state.pushUndo();
-      const coding = state.get(`codings.${currentSourceId}`);
-      if (coding) {
-        coding.segments = coding.segments.filter(s => s.id !== segment.id);
-        coding.version++;
-        coding.modified = new Date().toISOString();
-        state.set(`codings.${currentSourceId}`, { ...coding });
-      }
-      popover.remove();
-    });
-
-    // Close on outside click
-    const closeHandler = (ev) => {
-      if (!popover.contains(ev.target)) {
+      document.body.appendChild(popover);
+      popover.querySelector(".segment-note-btn").addEventListener("click", () => {
         popover.remove();
-        document.removeEventListener('click', closeHandler);
-      }
-    };
-    setTimeout(() => document.addEventListener('click', closeHandler), 0);
-  }
-
-  // ── Note Tooltip ──
-  let noteTooltipEl = null;
-
-  function showNoteTooltip(e, noteId) {
-    hideNoteTooltip();
-    const note = state.get(`notes.items.${noteId}`);
-    if (!note) return;
-
-    noteTooltipEl = document.createElement('div');
-    noteTooltipEl.className = 'note-tooltip';
-
-    // Strip HTML tags for plain text preview
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = note.content || '';
-    const plainContent = tempDiv.textContent || tempDiv.innerText || '';
-    const preview = plainContent.slice(0, 200) + (plainContent.length > 200 ? '...' : '');
-
-    noteTooltipEl.innerHTML =
-      `<div class="note-tooltip-title">${escapeHtml(note.title || 'Untitled Note')}</div>` +
-      (preview ? `<div class="note-tooltip-content">${escapeHtml(preview)}</div>` : '') +
-      (note.type ? `<div class="note-tooltip-type">${escapeHtml(note.type)}</div>` : '');
-
-    document.body.appendChild(noteTooltipEl);
-
-    // Position near the badge
-    const rect = e.target.getBoundingClientRect();
-    noteTooltipEl.style.left = Math.min(rect.left, window.innerWidth - 320) + 'px';
-    noteTooltipEl.style.top = (rect.bottom + 6) + 'px';
-  }
-
-  function hideNoteTooltip() {
-    if (noteTooltipEl) {
-      noteTooltipEl.remove();
-      noteTooltipEl = null;
+        if (segment.noteId) {
+          window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
+        } else {
+          window.dispatchEvent(new CustomEvent("koali-new-note", {
+            detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
+          }));
+        }
+      });
+      popover.querySelector(".segment-uncode-btn").addEventListener("click", () => {
+        popover.remove();
+        ops().removeSegment(segment.id);
+      });
+      const closeHandler = (ev) => {
+        if (!popover.contains(ev.target)) {
+          popover.remove();
+          document.removeEventListener("click", closeHandler);
+        }
+      };
+      setTimeout(() => document.addEventListener("click", closeHandler), 0);
     }
+    let noteTooltipEl = null;
+    function showNoteTooltip(e, noteId) {
+      hideNoteTooltip();
+      const note = state2.get(`notes.items.${noteId}`);
+      if (!note) return;
+      noteTooltipEl = document.createElement("div");
+      noteTooltipEl.className = "note-tooltip";
+      const plainContent = htmlToPlainText(note.content || "");
+      const preview = plainContent.slice(0, 200) + (plainContent.length > 200 ? "..." : "");
+      noteTooltipEl.innerHTML = `<div class="note-tooltip-title">${escapeHtml(note.title || "Untitled Note")}</div>` + (preview ? `<div class="note-tooltip-content">${escapeHtml(preview)}</div>` : "") + (note.type ? `<div class="note-tooltip-type">${escapeHtml(note.type)}</div>` : "");
+      document.body.appendChild(noteTooltipEl);
+      const rect = e.target.getBoundingClientRect();
+      noteTooltipEl.style.left = Math.min(rect.left, window.innerWidth - 320) + "px";
+      noteTooltipEl.style.top = rect.bottom + 6 + "px";
+    }
+    function hideNoteTooltip() {
+      if (noteTooltipEl) {
+        noteTooltipEl.remove();
+        noteTooltipEl = null;
+      }
+    }
+    searchEl.addEventListener("input", () => {
+      const query = searchEl.value.trim().toLowerCase();
+      if (!query || !contentRoot) return;
+      const walker = document.createTreeWalker(contentRoot, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const idx = walker.currentNode.textContent.toLowerCase().indexOf(query);
+        if (idx !== -1) {
+          const range = document.createRange();
+          range.setStart(walker.currentNode, idx);
+          range.setEnd(walker.currentNode, idx + query.length);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          walker.currentNode.parentElement.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+      }
+    });
+  }
+  function hexToRGBA(hex, alpha) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
   }
 
+  // app/js/models/coding.js
+  function countSegmentsByCode(allCodings) {
+    const counts = {};
+    for (const coding of Object.values(allCodings)) {
+      for (const seg of coding.segments || []) {
+        counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
+      }
+    }
+    return counts;
+  }
 
-  // ── Search ──
-  searchEl.addEventListener('input', () => {
-    const query = searchEl.value.trim().toLowerCase();
-    if (!query || !contentRoot) return;
-
-    // Simple text search: find and scroll to first match
-    const walker = document.createTreeWalker(contentRoot, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const idx = walker.currentNode.textContent.toLowerCase().indexOf(query);
-      if (idx !== -1) {
-        const range = document.createRange();
-        range.setStart(walker.currentNode, idx);
-        range.setEnd(walker.currentNode, idx + query.length);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-        walker.currentNode.parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // app/js/components/code-panel.js
+  var LEAD_ONLY = "While independent coding is on, only the lead can merge or delete codes.";
+  function initCodePanel(state2, storage2) {
+    const treeEl = document.getElementById("code-tree");
+    const searchEl = document.getElementById("code-search");
+    const btnNewCode = document.getElementById("btn-new-code");
+    const selectionCtx = document.getElementById("selection-context");
+    const selectionText = document.getElementById("selection-text");
+    const quickSearch = document.getElementById("quick-code-search");
+    const quickList = document.getElementById("quick-code-list");
+    const expandedNodes = /* @__PURE__ */ new Set();
+    function renderTree() {
+      const codes = state2.get("codebook.codes") || [];
+      const filter = searchEl.value.trim().toLowerCase();
+      const tree = codesToTree(codes);
+      const counts = countSegmentsByCode(state2.get("codings") || {});
+      const activeCodeId = state2.get("ui.activeCodeId");
+      treeEl.innerHTML = "";
+      for (const node of tree) {
+        if (filter && !matchesFilter(node, filter)) continue;
+        treeEl.appendChild(renderNode(node, 0, counts, activeCodeId, filter));
+      }
+      if (tree.length === 0) {
+        treeEl.innerHTML = '<div class="empty-state" style="height:80px;font-size:13px;">No codes yet. Click + New Code to start.</div>';
+      }
+    }
+    function matchesFilter(node, filter) {
+      if (node.name.toLowerCase().includes(filter)) return true;
+      return (node.childNodes || []).some((child) => matchesFilter(child, filter));
+    }
+    function renderNode(node, depth, counts, activeCodeId, filter) {
+      if (filter && !matchesFilter(node, filter)) return document.createDocumentFragment();
+      const div = document.createElement("div");
+      div.className = "code-node";
+      div.dataset.codeId = node.id;
+      const row = document.createElement("div");
+      row.className = "code-node-row" + (node.id === activeCodeId ? " active" : "");
+      row.style.paddingLeft = 8 + depth * 16 + "px";
+      const hasChildren = node.childNodes && node.childNodes.length > 0;
+      const isExpanded = expandedNodes.has(node.id);
+      const expander = document.createElement("span");
+      expander.className = "code-expander";
+      expander.textContent = hasChildren ? isExpanded ? "▼" : "▶" : "";
+      expander.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (isExpanded) expandedNodes.delete(node.id);
+        else expandedNodes.add(node.id);
+        renderTree();
+      });
+      const colorDot = document.createElement("span");
+      colorDot.className = "code-color";
+      colorDot.style.backgroundColor = node.color || "#999";
+      const name = document.createElement("span");
+      name.className = "code-name";
+      name.textContent = node.name;
+      const count = document.createElement("span");
+      count.className = "code-count";
+      count.textContent = counts[node.id] || 0;
+      const themes = getThemesForCode(state2.get("themes.themes") || [], node.id);
+      const themeBadges = document.createElement("span");
+      themeBadges.className = "code-theme-badges";
+      for (const theme of themes) {
+        const badge = document.createElement("span");
+        badge.className = "code-theme-badge";
+        badge.style.backgroundColor = theme.color + "30";
+        badge.style.color = theme.color;
+        badge.textContent = theme.name.length > 8 ? theme.name.slice(0, 8) + "…" : theme.name;
+        badge.title = theme.name;
+        themeBadges.appendChild(badge);
+      }
+      row.appendChild(expander);
+      row.appendChild(colorDot);
+      row.appendChild(name);
+      row.appendChild(themeBadges);
+      row.appendChild(count);
+      row.addEventListener("click", () => {
+        const sel = state2.get("ui.selectedText");
+        if (sel) {
+          applyCode(node.id);
+        } else {
+          state2.set("ui.activeCodeId", node.id, { trackDirty: false });
+          renderTree();
+        }
+      });
+      row.addEventListener("dblclick", () => editCodeDialog(node.id));
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        showCodeContextMenu(e, node.id);
+      });
+      row.draggable = true;
+      row.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("text/plain", node.id);
+        row.classList.add("dragging");
+      });
+      row.addEventListener("dragend", () => row.classList.remove("dragging"));
+      row.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        row.classList.add("drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        row.classList.remove("drag-over");
+        const draggedId = e.dataTransfer.getData("text/plain");
+        if (draggedId && isSelfOrDescendant(state2.get("codebook.codes") || [], draggedId, node.id)) {
+          state2.set("ui.status", "A code can’t be moved inside one of its own sub-codes", { trackDirty: false });
+          return;
+        }
+        if (draggedId && draggedId !== node.id) ops().moveCode(draggedId, node.id);
+      });
+      div.appendChild(row);
+      if (hasChildren) {
+        const childContainer = document.createElement("div");
+        childContainer.className = "code-children" + (isExpanded ? "" : " collapsed");
+        for (const child of node.childNodes) {
+          childContainer.appendChild(renderNode(child, depth + 1, counts, activeCodeId, filter));
+        }
+        div.appendChild(childContainer);
+      }
+      return div;
+    }
+    function applyCode(codeId) {
+      const sel = state2.get("ui.selectedText");
+      if (!sel) return;
+      if (sel.sourceId !== state2.get("sources.activeSourceId")) {
+        state2.set("ui.selectedText", null, { trackDirty: false });
         return;
       }
+      if (readOnlyStop()) return;
+      ops().addSegment({ sourceId: sel.sourceId, codeId, start: sel.start, end: sel.end, speaker: sel.speaker ?? null });
+      window.getSelection()?.removeAllRanges();
+      state2.set("ui.selectedText", null, { trackDirty: false });
     }
-  });
-}
-
-function hexToRGBA(hex, alpha) {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
-}
-
-// ── js/components/code-panel.js ──
-
-function initCodePanel(state, storage) {
-  const treeEl = document.getElementById('code-tree');
-  const searchEl = document.getElementById('code-search');
-  const btnNewCode = document.getElementById('btn-new-code');
-  const selectionCtx = document.getElementById('selection-context');
-  const selectionText = document.getElementById('selection-text');
-  const quickSearch = document.getElementById('quick-code-search');
-  const quickList = document.getElementById('quick-code-list');
-  const expandedNodes = new Set();
-
-  // ── Render Code Tree ──
-  function renderTree() {
-    const codes = state.get('codebook.codes') || [];
-    const filter = searchEl.value.trim().toLowerCase();
-    const tree = codesToTree(codes);
-    const counts = countSegmentsByCode(state.get('codings') || {});
-    const activeCodeId = state.get('ui.activeCodeId');
-
-    treeEl.innerHTML = '';
-    for (const node of tree) {
-      if (filter && !matchesFilter(node, filter)) continue;
-      treeEl.appendChild(renderNode(node, 0, counts, activeCodeId, filter));
-    }
-
-    if (tree.length === 0) {
-      treeEl.innerHTML = '<div class="empty-state" style="height:80px;font-size:13px;">No codes yet. Click + New Code to start.</div>';
-    }
-  }
-
-  function matchesFilter(node, filter) {
-    if (node.name.toLowerCase().includes(filter)) return true;
-    return (node.childNodes || []).some(child => matchesFilter(child, filter));
-  }
-
-  function renderNode(node, depth, counts, activeCodeId, filter) {
-    if (filter && !matchesFilter(node, filter)) return document.createDocumentFragment();
-
-    const div = document.createElement('div');
-    div.className = 'code-node';
-    div.dataset.codeId = node.id;
-
-    const row = document.createElement('div');
-    row.className = 'code-node-row' + (node.id === activeCodeId ? ' active' : '');
-    row.style.paddingLeft = (8 + depth * 16) + 'px';
-
-    const hasChildren = node.childNodes && node.childNodes.length > 0;
-    const isExpanded = expandedNodes.has(node.id);
-
-    // Expander
-    const expander = document.createElement('span');
-    expander.className = 'code-expander';
-    expander.textContent = hasChildren ? (isExpanded ? '\u25BC' : '\u25B6') : '';
-    expander.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (isExpanded) expandedNodes.delete(node.id);
-      else expandedNodes.add(node.id);
-      renderTree();
+    window.addEventListener("koali-apply-code", (e) => {
+      applyCode(e.detail.codeId);
     });
-
-    // Color dot
-    const colorDot = document.createElement('span');
-    colorDot.className = 'code-color';
-    colorDot.style.backgroundColor = node.color || '#999';
-
-    // Name
-    const name = document.createElement('span');
-    name.className = 'code-name';
-    name.textContent = node.name;
-
-    // Count
-    const count = document.createElement('span');
-    count.className = 'code-count';
-    count.textContent = counts[node.id] || 0;
-
-    // Theme badges
-    const themes = getThemesForCode(state.get('themes.themes') || [], node.id);
-    const themeBadges = document.createElement('span');
-    themeBadges.className = 'code-theme-badges';
-    for (const theme of themes) {
-      const badge = document.createElement('span');
-      badge.className = 'code-theme-badge';
-      badge.style.backgroundColor = theme.color + '30';
-      badge.style.color = theme.color;
-      badge.textContent = theme.name.length > 8 ? theme.name.slice(0, 8) + '\u2026' : theme.name;
-      badge.title = theme.name;
-      themeBadges.appendChild(badge);
-    }
-
-    row.appendChild(expander);
-    row.appendChild(colorDot);
-    row.appendChild(name);
-    row.appendChild(themeBadges);
-    row.appendChild(count);
-
-    // Click to select / apply
-    row.addEventListener('click', () => {
-      const sel = state.get('ui.selectedText');
+    document.getElementById("selection-add-note").addEventListener("click", () => {
+      const sel = state2.get("ui.selectedText");
+      if (!sel) return;
+      window.dispatchEvent(new CustomEvent("koali-new-note", {
+        detail: { sourceId: sel.sourceId, segmentText: sel.text }
+      }));
+    });
+    state2.subscribe("ui.selectedText", (sel) => {
       if (sel) {
-        applyCode(node.id);
+        selectionCtx.classList.remove("hidden");
+        selectionText.textContent = sel.text.length > 200 ? sel.text.slice(0, 200) + "..." : sel.text;
+        renderQuickCodeList("");
       } else {
-        state.set('ui.activeCodeId', node.id, { trackDirty: false });
-        renderTree();
+        selectionCtx.classList.add("hidden");
+        quickSearch.value = "";
       }
     });
-
-    // Double-click to edit
-    row.addEventListener('dblclick', () => editCodeDialog(node.id));
-
-    // Context menu
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      showCodeContextMenu(e, node.id);
+    let quickSelectedIndex = -1;
+    quickSearch.addEventListener("input", () => {
+      quickSelectedIndex = -1;
+      renderQuickCodeList(quickSearch.value.trim().toLowerCase());
     });
-
-    // Drag & drop
-    row.draggable = true;
-    row.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', node.id);
-      row.classList.add('dragging');
-    });
-    row.addEventListener('dragend', () => row.classList.remove('dragging'));
-    row.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      row.classList.add('drag-over');
-    });
-    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', (e) => {
-      e.preventDefault();
-      row.classList.remove('drag-over');
-      const draggedId = e.dataTransfer.getData('text/plain');
-      if (draggedId && draggedId !== node.id) {
-        state.pushUndo();
-        const codes = moveCode(state.get('codebook.codes'), draggedId, node.id);
-        state.set('codebook.codes', codes);
+    quickSearch.addEventListener("keydown", (e) => {
+      const items = quickList.querySelectorAll(".quick-code-item");
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        quickSelectedIndex = Math.min(quickSelectedIndex + 1, items.length - 1);
+        updateQuickSelection(items);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        quickSelectedIndex = Math.max(quickSelectedIndex - 1, 0);
+        updateQuickSelection(items);
+      } else if (e.key === "Enter" && quickSelectedIndex >= 0 && items[quickSelectedIndex]) {
+        e.preventDefault();
+        applyCode(items[quickSelectedIndex].dataset.codeId);
       }
     });
-
-    div.appendChild(row);
-
-    // Children
-    if (hasChildren) {
-      const childContainer = document.createElement('div');
-      childContainer.className = 'code-children' + (isExpanded ? '' : ' collapsed');
-      for (const child of node.childNodes) {
-        childContainer.appendChild(renderNode(child, depth + 1, counts, activeCodeId, filter));
+    function updateQuickSelection(items) {
+      items.forEach((el2, i2) => el2.classList.toggle("quick-code-selected", i2 === quickSelectedIndex));
+    }
+    function renderQuickCodeList(filter) {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const codings = state2.get("codings") || {};
+      const usageCounts = {};
+      for (const coding of Object.values(codings)) {
+        for (const seg of coding.segments || []) {
+          usageCounts[seg.codeId] = (usageCounts[seg.codeId] || 0) + 1;
+        }
       }
-      div.appendChild(childContainer);
-    }
-
-    return div;
-  }
-
-  // ── Apply Code ──
-  function applyCode(codeId) {
-    const sel = state.get('ui.selectedText');
-    if (!sel) return;
-
-    state.pushUndo();
-    const segment = createSegment(codeId, sel.start, sel.end, sel.text, state.get('user.id'), sel.speaker);
-    const coding = state.get(`codings.${sel.sourceId}`) || { sourceId: sel.sourceId, version: 0, segments: [] };
-    coding.segments = [...coding.segments, segment];
-    coding.version++;
-    coding.modified = new Date().toISOString();
-    state.set(`codings.${sel.sourceId}`, { ...coding });
-
-    // Clear selection
-    window.getSelection()?.removeAllRanges();
-    state.set('ui.selectedText', null, { trackDirty: false });
-  }
-
-  // Listen for apply-code events from keyboard shortcuts
-  window.addEventListener('koali-apply-code', (e) => {
-    applyCode(e.detail.codeId);
-  });
-
-  // ── Selection Add Note ──
-  document.getElementById('selection-add-note').addEventListener('click', () => {
-    const sel = state.get('ui.selectedText');
-    if (!sel) return;
-    window.dispatchEvent(new CustomEvent('koali-new-note', {
-      detail: { sourceId: sel.sourceId, segmentText: sel.text }
-    }));
-  });
-
-  // ── Selection Context ──
-  state.subscribe('ui.selectedText', (sel) => {
-    if (sel) {
-      selectionCtx.classList.remove('hidden');
-      selectionText.textContent = sel.text.length > 200 ? sel.text.slice(0, 200) + '...' : sel.text;
-      renderQuickCodeList('');
-    } else {
-      selectionCtx.classList.add('hidden');
-      quickSearch.value = '';
-    }
-  });
-
-  let quickSelectedIndex = -1;
-
-  quickSearch.addEventListener('input', () => {
-    quickSelectedIndex = -1;
-    renderQuickCodeList(quickSearch.value.trim().toLowerCase());
-  });
-
-  quickSearch.addEventListener('keydown', (e) => {
-    const items = quickList.querySelectorAll('.quick-code-item');
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      quickSelectedIndex = Math.min(quickSelectedIndex + 1, items.length - 1);
-      updateQuickSelection(items);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      quickSelectedIndex = Math.max(quickSelectedIndex - 1, 0);
-      updateQuickSelection(items);
-    } else if (e.key === 'Enter' && quickSelectedIndex >= 0 && items[quickSelectedIndex]) {
-      e.preventDefault();
-      applyCode(items[quickSelectedIndex].dataset.codeId);
-    }
-  });
-
-  function updateQuickSelection(items) {
-    items.forEach((el, i) => el.classList.toggle('quick-code-selected', i === quickSelectedIndex));
-  }
-
-  function renderQuickCodeList(filter) {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const codings = state.get('codings') || {};
-
-    // Sort by usage frequency
-    const usageCounts = {};
-    for (const coding of Object.values(codings)) {
-      for (const seg of (coding.segments || [])) {
-        usageCounts[seg.codeId] = (usageCounts[seg.codeId] || 0) + 1;
-      }
-    }
-
-    let filtered = filter ? codes.filter(c => c.name.toLowerCase().includes(filter)) : codes;
-    filtered = filtered.sort((a, b) => (usageCounts[b.id] || 0) - (usageCounts[a.id] || 0));
-
-    quickList.innerHTML = filtered.slice(0, 15).map(c => `
-      <div class="quick-code-item" data-code-id="${c.id}">
-        <span class="code-color" style="background:${c.color}"></span>
+      let filtered = filter ? codes.filter((c) => c.name.toLowerCase().includes(filter)) : codes;
+      filtered = filtered.sort((a, b) => (usageCounts[b.id] || 0) - (usageCounts[a.id] || 0));
+      quickList.innerHTML = filtered.slice(0, 15).map((c) => `
+      <div class="quick-code-item" data-code-id="${escapeAttr(c.id)}">
+        <span class="code-color" style="background:${safeColor(c.color)}"></span>
         <span>${escapeHtml(c.name)}</span>
         <span style="font-size:10px;color:var(--text-muted);margin-left:auto;">${usageCounts[c.id] || 0}</span>
       </div>
-    `).join('');
-
-    quickList.querySelectorAll('.quick-code-item').forEach(el => {
-      el.addEventListener('click', () => applyCode(el.dataset.codeId));
-    });
-  }
-
-  // ── New Code ──
-  btnNewCode.addEventListener('click', () => newCodeDialog());
-  window.addEventListener('koali-new-code', () => newCodeDialog());
-
-  const DESCRIPTION_TEMPLATES = {
-    'none': '',
-    'inductive': 'Definition:\n\nWhen to use:\n\nWhen not to use:\n\nExample:',
-    'deductive': 'Theoretical basis:\n\nDefinition:\n\nIndicators:\n\nExample:',
-    'in-vivo': 'Participant quote:\n\nMeaning in context:\n\nRelated concepts:'
-  };
-
-  function showCodeFormDialog(options = {}) {
-    const { title, nameVal, descVal, onSave } = options;
-    const modal = document.getElementById('modal-content');
-    modal.innerHTML = `
-      <div class="modal-header"><h2>${title || 'New Code'}</h2><button class="modal-close" id="code-form-close">&times;</button></div>
+    `).join("");
+      quickList.querySelectorAll(".quick-code-item").forEach((el2) => {
+        el2.addEventListener("click", () => applyCode(el2.dataset.codeId));
+      });
+    }
+    btnNewCode.addEventListener("click", () => newCodeDialog());
+    window.addEventListener("koali-new-code", () => newCodeDialog());
+    const DESCRIPTION_TEMPLATES = {
+      "none": "",
+      "inductive": "Definition:\n\nWhen to use:\n\nWhen not to use:\n\nExample:",
+      "deductive": "Theoretical basis:\n\nDefinition:\n\nIndicators:\n\nExample:",
+      "in-vivo": "Participant quote:\n\nMeaning in context:\n\nRelated concepts:"
+    };
+    function showCodeFormDialog(options = {}) {
+      const { title, nameVal, descVal, onSave } = options;
+      const modal = document.getElementById("modal-content");
+      modal.innerHTML = `
+      <div class="modal-header"><h2>${title || "New Code"}</h2><button class="modal-close" id="code-form-close">&times;</button></div>
       <div class="modal-body">
-        <div class="form-group"><label>Code Name</label><input type="text" id="code-form-name" value="${escapeHtml(nameVal || '')}" placeholder="Enter code name" /></div>
+        <div class="form-group"><label>Code Name</label><input type="text" id="code-form-name" value="${escapeHtml(nameVal || "")}" placeholder="Enter code name" /></div>
         <div class="form-group">
           <label>Description Template</label>
           <select id="code-form-template" style="margin-bottom:6px;">
@@ -3437,71 +9897,59 @@ function initCodePanel(state, storage) {
             <option value="in-vivo">In Vivo</option>
           </select>
         </div>
-        <div class="form-group"><label>Description</label><textarea id="code-form-desc" rows="5" placeholder="Describe this code...">${escapeHtml(descVal || '')}</textarea></div>
+        <div class="form-group"><label>Description</label><textarea id="code-form-desc" rows="5" placeholder="Describe this code...">${escapeHtml(descVal || "")}</textarea></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="code-form-cancel">Cancel</button>
         <button class="btn btn-primary" id="code-form-save">Save</button>
       </div>
     `;
-
-    state.set('ui.modal', 'code-form', { trackDirty: false });
-
-    const descField = modal.querySelector('#code-form-desc');
-    modal.querySelector('#code-form-template').addEventListener('change', (e) => {
-      const tmpl = DESCRIPTION_TEMPLATES[e.target.value];
-      if (tmpl && !descField.value.trim()) descField.value = tmpl;
-    });
-
-    modal.querySelector('#code-form-close').addEventListener('click', () => state.set('ui.modal', null, { trackDirty: false }));
-    modal.querySelector('#code-form-cancel').addEventListener('click', () => state.set('ui.modal', null, { trackDirty: false }));
-    modal.querySelector('#code-form-save').addEventListener('click', () => {
-      const name = modal.querySelector('#code-form-name').value.trim();
-      if (!name) { alert('Please enter a code name.'); return; }
-      const description = descField.value.trim();
-      state.set('ui.modal', null, { trackDirty: false });
-      onSave(name, description);
-    });
-
-    // Auto-focus name field
-    setTimeout(() => modal.querySelector('#code-form-name')?.focus(), 50);
-  }
-
-  function newCodeDialog(parentId = null) {
-    showCodeFormDialog({
-      title: 'New Code',
-      onSave: (name, description) => {
-        state.pushUndo();
-        const code = createCode(name, description, null, parentId, state.get('user.id'));
-        const codes = addCodeToList(state.get('codebook.codes') || [], code);
-        state.set('codebook.codes', codes);
-        if (parentId) expandedNodes.add(parentId);
-      }
-    });
-  }
-
-  // ── Edit Code ──
-  function editCodeDialog(codeId) {
-    const codes = state.get('codebook.codes') || [];
-    const code = codes.find(c => c.id === codeId);
-    if (!code) return;
-
-    showCodeFormDialog({
-      title: 'Edit Code',
-      nameVal: code.name,
-      descVal: code.description,
-      onSave: (name, description) => {
-        state.pushUndo();
-        const updated = updateCode(codes, codeId, { name, description }, state.get('user.id'));
-        state.set('codebook.codes', updated);
-      }
-    });
-  }
-
-  // ── Context Menu ──
-  function showCodeContextMenu(e, codeId) {
-    const menu = document.getElementById('context-menu');
-    menu.innerHTML = `
+      state2.set("ui.modal", "code-form", { trackDirty: false });
+      const descField = modal.querySelector("#code-form-desc");
+      modal.querySelector("#code-form-template").addEventListener("change", (e) => {
+        const tmpl = DESCRIPTION_TEMPLATES[e.target.value];
+        if (tmpl && !descField.value.trim()) descField.value = tmpl;
+      });
+      modal.querySelector("#code-form-close").addEventListener("click", () => state2.set("ui.modal", null, { trackDirty: false }));
+      modal.querySelector("#code-form-cancel").addEventListener("click", () => state2.set("ui.modal", null, { trackDirty: false }));
+      modal.querySelector("#code-form-save").addEventListener("click", () => {
+        const name = modal.querySelector("#code-form-name").value.trim();
+        if (!name) {
+          alert("Please enter a code name.");
+          return;
+        }
+        if (readOnlyStop()) return;
+        const description = descField.value.trim();
+        state2.set("ui.modal", null, { trackDirty: false });
+        onSave(name, description);
+      });
+      setTimeout(() => modal.querySelector("#code-form-name")?.focus(), 50);
+    }
+    function newCodeDialog(parentId = null) {
+      showCodeFormDialog({
+        title: "New Code",
+        onSave: (name, description) => {
+          ops().createCode({ name, description, color: nextColor(), parentId });
+          if (parentId) expandedNodes.add(parentId);
+        }
+      });
+    }
+    function editCodeDialog(codeId) {
+      const codes = state2.get("codebook.codes") || [];
+      const code = codes.find((c) => c.id === codeId);
+      if (!code) return;
+      showCodeFormDialog({
+        title: "Edit Code",
+        nameVal: code.name,
+        descVal: code.description,
+        onSave: (name, description) => {
+          ops().updateCode(codeId, { name, description });
+        }
+      });
+    }
+    function showCodeContextMenu(e, codeId) {
+      const menu = document.getElementById("context-menu");
+      menu.innerHTML = `
       <div class="context-menu-item" data-action="edit">Edit</div>
       <div class="context-menu-item" data-action="add-child">Add Child Code</div>
       <div class="context-menu-item" data-action="merge">Merge Into...</div>
@@ -3511,141 +9959,121 @@ function initCodePanel(state, storage) {
       <div class="context-menu-sep"></div>
       <div class="context-menu-item danger" data-action="delete">Delete</div>
     `;
-    menu.style.left = e.clientX + 'px';
-    menu.style.top = e.clientY + 'px';
-    menu.classList.remove('hidden');
-
-    menu.querySelectorAll('.context-menu-item').forEach(item => {
-      item.addEventListener('click', () => {
-        menu.classList.add('hidden');
-        handleCodeAction(item.dataset.action, codeId);
-      }, { once: true });
-    });
-  }
-
-  function handleCodeAction(action, codeId) {
-    const codes = state.get('codebook.codes') || [];
-    const code = codes.find(c => c.id === codeId);
-    if (!code) return;
-
-    switch (action) {
-      case 'edit':
-        editCodeDialog(codeId);
-        break;
-
-      case 'add-child':
-        newCodeDialog(codeId);
-        break;
-
-      case 'merge': {
-        const targets = codes.filter(c => c.id !== codeId && !c.deleted);
-        const targetName = prompt('Merge into which code? Enter name:\n' + targets.map(c => `  - ${c.name}`).join('\n'));
-        if (!targetName) return;
-        const target = targets.find(c => c.name.toLowerCase() === targetName.toLowerCase());
-        if (!target) { alert('Code not found.'); return; }
-
-        state.pushUndo();
-        const result = mergeCodes(codes, codeId, target.id);
-        state.set('codebook.codes', result.codes);
-        // Remap codings
-        const codings = state.get('codings');
-        for (const [srcId, coding] of Object.entries(codings)) {
-          coding.segments = remapCode(coding.segments, codeId, target.id);
-          state.set(`codings.${srcId}`, { ...coding });
+      menu.style.left = e.clientX + "px";
+      menu.style.top = e.clientY + "px";
+      menu.classList.remove("hidden");
+      menu.querySelectorAll(".context-menu-item").forEach((item) => {
+        item.addEventListener("click", () => {
+          menu.classList.add("hidden");
+          handleCodeAction(item.dataset.action, codeId);
+        }, { once: true });
+      });
+    }
+    function handleCodeAction(action, codeId) {
+      const codes = state2.get("codebook.codes") || [];
+      const code = codes.find((c) => c.id === codeId);
+      if (!code) return;
+      switch (action) {
+        case "edit":
+          editCodeDialog(codeId);
+          break;
+        case "add-child":
+          newCodeDialog(codeId);
+          break;
+        case "merge": {
+          if (readOnlyStop()) return;
+          const targets = codes.filter((c) => c.id !== codeId && !c.deleted);
+          const targetName = prompt("Merge into which code? Enter name:\n" + targets.map((c) => `  - ${c.name}`).join("\n"));
+          if (!targetName) return;
+          const target = targets.find((c) => c.name.toLowerCase() === targetName.toLowerCase());
+          if (!target) {
+            alert("Code not found.");
+            return;
+          }
+          if (!ops().mergeCodes(codeId, target.id)) alert(LEAD_ONLY);
+          break;
         }
-        break;
-      }
-
-      case 'delete':
-        if (!confirm(`Delete code "${code.name}"? This will remove all associated coded segments.`)) return;
-        state.pushUndo();
-        const updated = deleteCode(codes, codeId);
-        state.set('codebook.codes', updated);
-        break;
-
-      case 'export': {
-        const counts = countSegmentsByCode(state.get('codings') || {});
-        const csv = codesToCSV(codes, counts);
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'codebook.csv';
-        a.click();
-        URL.revokeObjectURL(url);
-        break;
-      }
-
-      case 'export-pdf': {
-        const counts = countSegmentsByCode(state.get('codings') || {});
-        printCodebookPDF(codes, counts);
-        break;
+        case "delete":
+          if (readOnlyStop()) return;
+          if (!confirm(`Delete code "${code.name}"? Its sub-codes and coded segments are hidden too. You can undo this with Ctrl+Z.`)) return;
+          if (!ops().deleteCode(codeId)) alert(LEAD_ONLY);
+          break;
+        case "export": {
+          const counts = countSegmentsByCode(state2.get("codings") || {});
+          const csv = codesToCSV(codes, counts);
+          const blob = new Blob([csv], { type: "text/csv" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "codebook.csv";
+          a.click();
+          URL.revokeObjectURL(url);
+          break;
+        }
+        case "export-pdf": {
+          const counts = countSegmentsByCode(state2.get("codings") || {});
+          printCodebookPDF(codes, counts);
+          break;
+        }
       }
     }
+    searchEl.addEventListener("input", renderTree);
+    state2.subscribe("codebook.codes", renderTree);
+    state2.subscribe("codings", renderTree);
+    state2.subscribe("themes", renderTree);
+    treeEl.addEventListener("dragover", (e) => e.preventDefault());
+    treeEl.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const draggedId = e.dataTransfer.getData("text/plain");
+      if (draggedId && e.target === treeEl) ops().moveCode(draggedId, null);
+    });
+    renderTree();
   }
 
-  // ── Search ──
-  searchEl.addEventListener('input', renderTree);
+  // app/js/models/note.js
+  var NOTE_TYPES2 = [
+    { value: "analytic", label: "Analytic" },
+    { value: "reflexive", label: "Reflexive" },
+    { value: "procedural", label: "Procedural" },
+    { value: "theoretical", label: "Theoretical" },
+    { value: "other", label: "Other" }
+  ];
 
-  // ── Subscribe ──
-  state.subscribe('codebook.codes', renderTree);
-  state.subscribe('codings', renderTree);
-
-  // Allow dropping codes to root (panel body)
-  treeEl.addEventListener('dragover', (e) => e.preventDefault());
-  treeEl.addEventListener('drop', (e) => {
-    e.preventDefault();
-    const draggedId = e.dataTransfer.getData('text/plain');
-    if (draggedId && e.target === treeEl) {
-      state.pushUndo();
-      const codes = moveCode(state.get('codebook.codes'), draggedId, null);
-      state.set('codebook.codes', codes);
-    }
-  });
-
-  renderTree();
-}
-
-// ── js/components/note-editor.js ──
-
-function initNoteEditor(state, storage) {
-  // Listen for note events
-  window.addEventListener('koali-new-note', (e) => openNoteModal(null, e.detail || null));
-  window.addEventListener('koali-edit-note', (e) => openNoteModal(e.detail.noteId));
-
-  function openNoteModal(noteId = null, segmentContext = null) {
-    const modal = document.getElementById('modal-content');
-    const existing = noteId ? state.get(`notes.items.${noteId}`) : null;
-
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const sources = state.get('sources.manifest') || [];
-    const allNoteItems = state.get('notes.items') || {};
-    const allNotes = (state.get('notes.manifest') || []).map(r => allNoteItems[r.id]).filter(Boolean);
-
-    modal.innerHTML = `
+  // app/js/components/note-editor.js
+  function initNoteEditor(state2, storage2) {
+    window.addEventListener("koali-new-note", (e) => openNoteModal(null, e.detail || null));
+    window.addEventListener("koali-edit-note", (e) => openNoteModal(e.detail.noteId));
+    function openNoteModal(noteId = null, segmentContext = null) {
+      const modal = document.getElementById("modal-content");
+      const existing = noteId ? state2.get(`notes.items.${noteId}`) : null;
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const sources = state2.get("sources.manifest") || [];
+      const allNoteItems = state2.get("notes.items") || {};
+      const allNotes = (state2.get("notes.manifest") || []).map((r) => allNoteItems[r.id]).filter(Boolean);
+      modal.innerHTML = `
       <div class="modal-header">
-        <h2>${existing ? 'Edit Note' : 'New Note'}</h2>
+        <h2>${existing ? "Edit Note" : "New Note"}</h2>
         <button class="modal-close" id="note-close">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
           <label>Title</label>
-          <input type="text" id="note-title" value="${escapeAttr(existing?.title || '')}" placeholder="Note title..." />
+          <input type="text" id="note-title" value="${escapeAttr(existing?.title || "")}" placeholder="Note title..." />
         </div>
         <div class="form-row">
           <div class="form-group" style="flex:1">
             <label>Type</label>
             <select id="note-type">
-              ${NOTE_TYPES.map(t => `<option value="${t.value}" ${existing?.type === t.value ? 'selected' : ''}>${t.label}</option>`).join('')}
+              ${NOTE_TYPES2.map((t) => `<option value="${t.value}" ${existing?.type === t.value ? "selected" : ""}>${t.label}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Linked To</label>
             <select id="note-link-type">
               <option value="">Standalone</option>
-              <option value="code" ${existing?.linkedTo?.type === 'code' ? 'selected' : ''}>Code</option>
-              <option value="source" ${existing?.linkedTo?.type === 'source' ? 'selected' : ''}>Document</option>
-              <option value="segment" ${existing?.linkedTo?.type === 'segment' || segmentContext?.segmentId ? 'selected' : ''}>Text Segment</option>
+              <option value="code" ${existing?.linkedTo?.type === "code" ? "selected" : ""}>Code</option>
+              <option value="source" ${existing?.linkedTo?.type === "source" ? "selected" : ""}>Document</option>
+              <option value="segment" ${existing?.linkedTo?.type === "segment" || segmentContext?.segmentId ? "selected" : ""}>Text Segment</option>
             </select>
           </div>
           <div class="form-group" style="flex:1" id="note-link-target-group">
@@ -3655,15 +10083,15 @@ function initNoteEditor(state, storage) {
             </select>
           </div>
         </div>
-        ${segmentContext?.segmentText ? `<div class="form-group"><label>Linked Text</label><div class="segment-excerpt">${escapeHtml(segmentContext.segmentText.slice(0, 200))}${segmentContext.segmentText.length > 200 ? '...' : ''}</div></div>` : ''}
+        ${segmentContext?.segmentText ? `<div class="form-group"><label>Linked Text</label><div class="segment-excerpt">${escapeHtml(segmentContext.segmentText.slice(0, 200))}${segmentContext.segmentText.length > 200 ? "..." : ""}</div></div>` : ""}
         <div class="form-group">
           <label>Tags (comma-separated)</label>
-          <input type="text" id="note-tags" value="${escapeAttr(existing?.tags?.join(', ') || '')}" placeholder="tag1, tag2..." />
+          <input type="text" id="note-tags" value="${escapeAttr(existing?.tags?.join(", ") || "")}" placeholder="tag1, tag2..." />
         </div>
         <div class="form-group">
           <label>Linked Notes</label>
           <select id="note-linked-notes" multiple style="height:80px;">
-            ${allNotes.filter(m => m.id !== noteId).map(m => `<option value="${m.id}" ${(existing?.linkedNotes || []).includes(m.id) ? 'selected' : ''}>${escapeHtml(m.title)}</option>`).join('')}
+            ${allNotes.filter((m) => m.id !== noteId).map((m) => `<option value="${escapeAttr(m.id)}" ${(existing?.linkedNotes || []).includes(m.id) ? "selected" : ""}>${escapeHtml(m.title)}</option>`).join("")}
           </select>
           <small style="color:var(--text-secondary);font-size:11px;">Ctrl/Cmd+click to select multiple</small>
         </div>
@@ -3673,181 +10101,242 @@ function initNoteEditor(state, storage) {
         </div>
       </div>
       <div class="modal-footer">
-        ${existing ? '<button class="btn btn-danger" id="note-delete">Delete</button>' : ''}
+        ${existing ? '<button class="btn btn-danger" id="note-delete">Delete</button>' : ""}
         <button class="btn" id="note-cancel">Cancel</button>
         <button class="btn btn-primary" id="note-save">Save</button>
       </div>
     `;
-
-    document.getElementById('modal-overlay').classList.remove('hidden');
-
-    // Initialize Quill if available
-    let quill = null;
-    const editorEl = document.getElementById('note-editor-quill');
-    if (window.Quill) {
-      quill = new Quill(editorEl, {
-        theme: 'snow',
-        modules: {
-          toolbar: [
-            ['bold', 'italic', 'underline'],
-            [{ list: 'ordered' }, { list: 'bullet' }],
-            ['clean']
-          ]
+      state2.set("ui.modal", "note", { trackDirty: false });
+      let quill = null;
+      const editorEl = document.getElementById("note-editor-quill");
+      if (window.Quill) {
+        quill = new Quill(editorEl, {
+          theme: "snow",
+          modules: {
+            toolbar: [
+              ["bold", "italic", "underline"],
+              [{ list: "ordered" }, { list: "bullet" }],
+              ["clean"]
+            ]
+          }
+        });
+        if (existing?.content) {
+          quill.root.innerHTML = sanitizeNoteHtml(existing.content);
+          quill.update("silent");
         }
+      } else {
+        editorEl.innerHTML = `<textarea id="note-textarea" style="width:100%;height:200px;font-family:inherit;padding:8px;">${escapeHtml(existing?.content || "")}</textarea>`;
+      }
+      const original = { content: quill ? quill.root.innerHTML : document.getElementById("note-textarea")?.value || "" };
+      const linkTypeEl = document.getElementById("note-link-type");
+      const linkTargetEl = document.getElementById("note-link-target");
+      function updateLinkTargets() {
+        const type = linkTypeEl.value;
+        if (type === "code") {
+          linkTargetEl.innerHTML = '<option value="">Select code...</option>' + codes.map((c) => `<option value="${escapeAttr(c.id)}" ${existing?.linkedTo?.id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("");
+        } else if (type === "source") {
+          linkTargetEl.innerHTML = '<option value="">Select document...</option>' + sources.map((s) => `<option value="${escapeAttr(s.id)}" ${existing?.linkedTo?.id === s.id ? "selected" : ""}>${escapeHtml(s.title)}</option>`).join("");
+        } else if (type === "segment") {
+          const activeSourceId = segmentContext?.sourceId || existing?.linkedTo?.sourceId || state2.get("sources.activeSourceId");
+          const codings = activeSourceId ? state2.get(`codings.${activeSourceId}`) : null;
+          const segments = codings?.segments || [];
+          const preselectedId = segmentContext?.segmentId || existing?.linkedTo?.id;
+          const hiddenLink = existing?.linkedTo?.type === "segment" && existing.linkedTo.id === preselectedId && !segments.some((s) => s.id === preselectedId);
+          linkTargetEl.innerHTML = '<option value="">Select segment...</option>' + (hiddenLink ? `<option value="${escapeAttr(preselectedId)}" data-source-id="${escapeAttr(existing.linkedTo.sourceId || "")}" selected>(the linked passage, not shown in this view)</option>` : "") + segments.map((s) => {
+            const label = (s.text || "").slice(0, 60) + ((s.text || "").length > 60 ? "..." : "");
+            return `<option value="${escapeAttr(s.id)}" data-source-id="${escapeAttr(activeSourceId)}" ${s.id === preselectedId ? "selected" : ""}>${escapeHtml(label)}</option>`;
+          }).join("");
+        } else {
+          linkTargetEl.innerHTML = '<option value="">None</option>';
+        }
+      }
+      let linkTouched = false;
+      linkTypeEl.addEventListener("change", () => {
+        linkTouched = true;
+        updateLinkTargets();
       });
-      if (existing?.content) {
-        quill.root.innerHTML = existing.content;
-      }
-    } else {
-      // Fallback: plain textarea
-      editorEl.innerHTML = `<textarea id="note-textarea" style="width:100%;height:200px;font-family:inherit;padding:8px;">${escapeHtml(existing?.content || '')}</textarea>`;
-    }
-
-    // Update link target options based on link type
-    const linkTypeEl = document.getElementById('note-link-type');
-    const linkTargetEl = document.getElementById('note-link-target');
-    function updateLinkTargets() {
-      const type = linkTypeEl.value;
-      if (type === 'code') {
-        linkTargetEl.innerHTML = '<option value="">Select code...</option>' +
-          codes.map(c => `<option value="${c.id}" ${existing?.linkedTo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
-      } else if (type === 'source') {
-        linkTargetEl.innerHTML = '<option value="">Select document...</option>' +
-          sources.map(s => `<option value="${s.id}" ${existing?.linkedTo?.id === s.id ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
-      } else if (type === 'segment') {
-        // Show segments from the active source
-        const activeSourceId = segmentContext?.sourceId || existing?.linkedTo?.sourceId || state.get('sources.activeSourceId');
-        const codings = activeSourceId ? state.get(`codings.${activeSourceId}`) : null;
-        const segments = codings?.segments || [];
-        const preselectedId = segmentContext?.segmentId || existing?.linkedTo?.id;
-        linkTargetEl.innerHTML = '<option value="">Select segment...</option>' +
-          segments.map(s => {
-            const label = (s.text || '').slice(0, 60) + ((s.text || '').length > 60 ? '...' : '');
-            return `<option value="${s.id}" data-source-id="${activeSourceId}" ${s.id === preselectedId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
-          }).join('');
-      } else {
-        linkTargetEl.innerHTML = '<option value="">None</option>';
-      }
-    }
-    linkTypeEl.addEventListener('change', updateLinkTargets);
-    updateLinkTargets();
-
-    // Close
-    const close = () => {
-      document.getElementById('modal-overlay').classList.add('hidden');
-      modal.innerHTML = '';
-    };
-    document.getElementById('note-close').addEventListener('click', close);
-    document.getElementById('note-cancel').addEventListener('click', close);
-
-    // Save
-    document.getElementById('note-save').addEventListener('click', () => {
-      const title = document.getElementById('note-title').value.trim() || 'Untitled Note';
-      const type = document.getElementById('note-type').value;
-      const tags = document.getElementById('note-tags').value.split(',').map(t => t.trim()).filter(Boolean);
-      const linkType = linkTypeEl.value;
-      const linkTarget = linkTargetEl.value;
-      const content = quill ? quill.root.innerHTML : document.getElementById('note-textarea')?.value || '';
-
-      let linkedTo = null;
-      if (linkType && linkTarget) {
-        linkedTo = { type: linkType, id: linkTarget };
-        if (linkType === 'segment') {
-          // Also store sourceId for segment links
-          const selectedOption = linkTargetEl.selectedOptions[0];
-          linkedTo.sourceId = selectedOption?.dataset?.sourceId || segmentContext?.sourceId || state.get('sources.activeSourceId');
-        }
-      }
-      const linkedNotes = Array.from(document.getElementById('note-linked-notes').selectedOptions).map(o => o.value);
-
-      let savedNoteId;
-      if (existing) {
-        // Update existing note
-        const updated = {
-          ...existing,
-          title, type, content, linkedTo, tags, linkedNotes,
-          modified: new Date().toISOString(),
-          modifiedBy: state.get('user.id')
-        };
-        const items = { ...state.get('notes.items'), [noteId]: updated };
-        state.set('notes.items', items);
-        savedNoteId = noteId;
-      } else {
-        // Create new note
-        const note = createNote(title, type, linkedTo, state.get('user.id'));
-        note.content = content;
-        note.tags = tags;
-        note.linkedNotes = linkedNotes;
-        const manifest = [...(state.get('notes.manifest') || []), { id: note.id }];
-        const items = { ...state.get('notes.items'), [note.id]: note };
-        state.set('notes.manifest', manifest);
-        state.set('notes.items', items);
-        savedNoteId = note.id;
-      }
-
-      // Link note back to segment
-      if (linkedTo?.type === 'segment' && linkedTo.id && linkedTo.sourceId) {
-        const coding = state.get(`codings.${linkedTo.sourceId}`);
-        if (coding) {
-          const seg = coding.segments.find(s => s.id === linkedTo.id);
-          if (seg) {
-            seg.noteId = savedNoteId;
-            coding.modified = new Date().toISOString();
-            state.set(`codings.${linkedTo.sourceId}`, { ...coding });
+      linkTargetEl.addEventListener("change", () => {
+        linkTouched = true;
+      });
+      updateLinkTargets();
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      document.getElementById("note-close").addEventListener("click", close2);
+      document.getElementById("note-cancel").addEventListener("click", close2);
+      document.getElementById("note-save").addEventListener("click", () => {
+        if (readOnlyStop()) return;
+        const title = document.getElementById("note-title").value.trim() || "Untitled Note";
+        const type = document.getElementById("note-type").value;
+        const tags = document.getElementById("note-tags").value.split(",").map((t) => t.trim()).filter(Boolean);
+        const linkType = linkTypeEl.value;
+        const linkTarget = linkTargetEl.value;
+        const content = quill ? quill.root.innerHTML : document.getElementById("note-textarea")?.value || "";
+        let linkedTo = null;
+        if (linkType && linkTarget) {
+          linkedTo = { type: linkType, id: linkTarget };
+          if (linkType === "segment") {
+            const selectedOption = linkTargetEl.selectedOptions[0];
+            linkedTo.sourceId = selectedOption?.dataset?.sourceId || segmentContext?.sourceId || state2.get("sources.activeSourceId");
           }
         }
-      }
-
-      close();
-    });
-
-    // Delete
-    if (existing) {
-      document.getElementById('note-delete').addEventListener('click', () => {
-        if (!confirm('Delete this note?')) return;
-        const manifest = (state.get('notes.manifest') || []).filter(m => m.id !== noteId);
-        const items = { ...state.get('notes.items') };
-        delete items[noteId];
-        state.set('notes.manifest', manifest);
-        state.set('notes.items', items);
-        close();
+        const linkedNotes = Array.from(document.getElementById("note-linked-notes").selectedOptions).map((o) => o.value);
+        if (existing) {
+          const changes = {};
+          const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+          if (title !== existing.title) changes.title = title;
+          if (type !== existing.type) changes.type = type;
+          if (content !== original.content) changes.content = content;
+          if (linkTouched && !sameJSON(linkedTo, existing.linkedTo || null)) changes.linkedTo = linkedTo;
+          if (!sameJSON([...tags].sort(), [...existing.tags || []].sort())) changes.tags = tags;
+          if (!sameJSON([...linkedNotes].sort(), [...existing.linkedNotes || []].sort())) changes.linkedNotes = linkedNotes;
+          if (Object.keys(changes).length) ops().updateNote(noteId, changes);
+        } else {
+          ops().createNote({ title, type, content, linkedTo, tags, linkedNotes });
+        }
+        close2();
       });
+      if (existing) {
+        document.getElementById("note-delete").addEventListener("click", () => {
+          if (readOnlyStop()) return;
+          if (!confirm("Delete this note? You can undo this with Ctrl+Z.")) return;
+          ops().deleteNote(noteId);
+          close2();
+        });
+      }
     }
   }
-}
 
-// ── js/components/query-builder.js ──
+  // app/js/models/query.js
+  function executeQuery(allCodings, codebook, query) {
+    const { codes: codeIds, operator, documentFilter } = query;
+    if (!codeIds || codeIds.length === 0) return [];
+    const results = [];
+    const codeMap = {};
+    for (const c of codebook.codes || []) codeMap[c.id] = c;
+    const sourcesToSearch = documentFilter && documentFilter.length > 0 ? Object.entries(allCodings).filter(([id]) => documentFilter.includes(id)) : Object.entries(allCodings);
+    switch (operator) {
+      case "OR": {
+        const codeSet = new Set(codeIds);
+        for (const [sourceId, coding] of sourcesToSearch) {
+          for (const seg of coding.segments || []) {
+            if (codeSet.has(seg.codeId)) {
+              results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
+            }
+          }
+        }
+        break;
+      }
+      case "AND": {
+        for (const [sourceId, coding] of sourcesToSearch) {
+          const segs = coding.segments || [];
+          const presentCodes = new Set(segs.map((s) => s.codeId));
+          if (codeIds.every((id) => presentCodes.has(id))) {
+            for (const seg of segs) {
+              if (codeIds.includes(seg.codeId)) {
+                results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
+              }
+            }
+          }
+        }
+        break;
+      }
+      case "COOCCUR": {
+        const codeSet = new Set(codeIds);
+        for (const [sourceId, coding] of sourcesToSearch) {
+          const segs = (coding.segments || []).filter((s) => codeSet.has(s.codeId));
+          for (let a = 0; a < segs.length; a++) {
+            const sa = segs[a];
+            const aStart = sa.start?.offset || 0;
+            const aEnd = sa.end?.offset || 0;
+            for (let b = a + 1; b < segs.length; b++) {
+              const sb = segs[b];
+              if (sa.codeId === sb.codeId) continue;
+              const bStart = sb.start?.offset || 0;
+              const bEnd = sb.end?.offset || 0;
+              if (aStart < bEnd && aEnd > bStart) {
+                results.push({ sourceId, segment: sa, code: codeMap[sa.codeId], overlaps: sb });
+                break;
+              }
+            }
+          }
+        }
+        break;
+      }
+      case "PROXIMITY": {
+        const distance = query.proximityDistance || 500;
+        const codeSet = new Set(codeIds);
+        for (const [sourceId, coding] of sourcesToSearch) {
+          const segs = (coding.segments || []).filter((s) => codeSet.has(s.codeId));
+          for (let a = 0; a < segs.length; a++) {
+            const sa = segs[a];
+            const aEnd = sa.end?.offset || 0;
+            for (let b = a + 1; b < segs.length; b++) {
+              const sb = segs[b];
+              if (sa.codeId === sb.codeId) continue;
+              const bStart = sb.start?.offset || 0;
+              const gap = Math.abs(bStart - aEnd);
+              if (gap <= distance) {
+                results.push({ sourceId, segment: sa, code: codeMap[sa.codeId], nearby: sb });
+                break;
+              }
+            }
+          }
+        }
+        break;
+      }
+      case "NOT": {
+        const primaryCode = codeIds[0];
+        const excludeSet = new Set(codeIds.slice(1));
+        for (const [sourceId, coding] of sourcesToSearch) {
+          const segs = coding.segments || [];
+          const excludedRanges = segs.filter((s) => excludeSet.has(s.codeId)).map((s) => ({ start: s.start?.offset || 0, end: s.end?.offset || 0 }));
+          for (const seg of segs) {
+            if (seg.codeId === primaryCode) {
+              const segStart = seg.start?.offset || 0;
+              const segEnd = seg.end?.offset || 0;
+              const overlaps = excludedRanges.some(
+                (r) => segStart < r.end && segEnd > r.start
+              );
+              if (!overlaps) {
+                results.push({ sourceId, segment: seg, code: codeMap[seg.codeId] });
+              }
+            }
+          }
+        }
+        break;
+      }
+    }
+    return results;
+  }
 
-function initQueryBuilder(state, storage) {
-  const container = document.getElementById('query-builder');
-
-  function render() {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const sources = state.get('sources.manifest') || [];
-    const savedQueries = state.get('queries.saved') || [];
-    const themes = (state.get('themes.themes') || []).filter(t => !t.deleted);
-
-    container.innerHTML = `
+  // app/js/components/query-builder.js
+  function initQueryBuilder(state2, storage2) {
+    const container = document.getElementById("query-builder");
+    function render() {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const sources = state2.get("sources.manifest") || [];
+      const savedQueries = state2.get("queries.saved") || [];
+      const themes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      container.innerHTML = `
       <h2 style="margin-bottom:16px;">Query Builder</h2>
 
       ${themes.length > 0 ? `
         <div style="margin-bottom:12px;">
           <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Quick: Select by Theme</label>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${themes.map(t => `
-              <button class="btn btn-small theme-select-btn" data-theme-id="${t.id}" style="border-left:3px solid ${t.color}">
+            ${themes.map((t) => `
+              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}">
                 ${escapeHtml(t.name)} (${t.codeIds.length})
               </button>
-            `).join('')}
+            `).join("")}
           </div>
         </div>
-      ` : ''}
+      ` : ""}
 
       <div class="form-row" style="margin-bottom:16px;">
         <div class="form-group" style="flex:2">
           <label>Select Codes</label>
           <select id="query-codes" multiple size="6" style="width:100%">
-            ${codes.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}
+            ${codes.map((c) => `<option value="${escapeAttr(c.id)}">${escapeHtml(c.name)}</option>`).join("")}
           </select>
           <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Hold Ctrl/Cmd to select multiple</div>
         </div>
@@ -3869,7 +10358,7 @@ function initQueryBuilder(state, storage) {
           <label>Filter Documents</label>
           <select id="query-docs" multiple size="6">
             <option value="" selected>All documents</option>
-            ${sources.map(s => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('')}
+            ${sources.map((s) => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.title)}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -3884,179 +10373,153 @@ function initQueryBuilder(state, storage) {
         <div style="margin-bottom:16px;">
           <label style="font-size:13px;color:var(--text-secondary);">Saved Queries</label>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">
-            ${savedQueries.map(sq => `
+            ${savedQueries.map((sq) => `
               <span style="display:inline-flex;align-items:center;gap:2px;">
-                <button class="btn btn-small saved-query-btn" data-query-id="${sq.id}">${escapeHtml(sq.name)}</button>
-                <button class="btn btn-small saved-query-rename" data-query-id="${sq.id}" title="Rename" style="padding:2px 4px;">&#9998;</button>
-                <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${sq.id}" title="Delete" style="padding:2px 4px;">&times;</button>
+                <button class="btn btn-small saved-query-btn" data-query-id="${escapeAttr(sq.id)}">${escapeHtml(sq.name)}</button>
+                <button class="btn btn-small saved-query-rename" data-query-id="${escapeAttr(sq.id)}" title="Rename" style="padding:2px 4px;">&#9998;</button>
+                <button class="btn btn-small btn-danger saved-query-delete" data-query-id="${escapeAttr(sq.id)}" title="Delete" style="padding:2px 4px;">&times;</button>
               </span>
-            `).join('')}
+            `).join("")}
           </div>
         </div>
-      ` : ''}
+      ` : ""}
 
       <div id="query-results"></div>
     `;
-
-    // Run query
-    document.getElementById('query-run').addEventListener('click', runQuery);
-    document.getElementById('query-save').addEventListener('click', saveQuery);
-    document.getElementById('query-export').addEventListener('click', exportResults);
-
-    // Theme quick-select buttons
-    container.querySelectorAll('.theme-select-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const theme = themes.find(t => t.id === btn.dataset.themeId);
-        if (!theme) return;
-        const codesEl = document.getElementById('query-codes');
-        const codeIdSet = new Set(theme.codeIds);
-        Array.from(codesEl.options).forEach(o => o.selected = codeIdSet.has(o.value));
+      document.getElementById("query-run").addEventListener("click", runQuery);
+      document.getElementById("query-save").addEventListener("click", saveQuery);
+      document.getElementById("query-export").addEventListener("click", exportResults);
+      container.querySelectorAll(".theme-select-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const theme = themes.find((t) => t.id === btn.dataset.themeId);
+          if (!theme) return;
+          const codesEl = document.getElementById("query-codes");
+          const codeIdSet = new Set(theme.codeIds);
+          Array.from(codesEl.options).forEach((o) => o.selected = codeIdSet.has(o.value));
+        });
       });
-    });
-
-    // Proximity toggle
-    const opEl = document.getElementById('query-operator');
-    const proxOpts = document.getElementById('proximity-opts');
-    opEl.addEventListener('change', () => {
-      proxOpts.style.display = opEl.value === 'PROXIMITY' ? 'block' : 'none';
-    });
-
-    // Saved query buttons
-    container.querySelectorAll('.saved-query-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sq = savedQueries.find(q => q.id === btn.dataset.queryId);
-        if (sq) {
-          applyQuery(sq.query);
-          runQuery();
-        }
+      const opEl = document.getElementById("query-operator");
+      const proxOpts = document.getElementById("proximity-opts");
+      opEl.addEventListener("change", () => {
+        proxOpts.style.display = opEl.value === "PROXIMITY" ? "block" : "none";
       });
-    });
-    container.querySelectorAll('.saved-query-rename').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sq = savedQueries.find(q => q.id === btn.dataset.queryId);
-        if (!sq) return;
-        const name = prompt('Rename query:', sq.name);
-        if (name && name !== sq.name) {
-          sq.name = name;
-          state.set('queries.saved', [...savedQueries]);
-        }
+      container.querySelectorAll(".saved-query-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sq = savedQueries.find((q) => q.id === btn.dataset.queryId);
+          if (sq) {
+            applyQuery(sq.query);
+            runQuery();
+          }
+        });
       });
-    });
-    container.querySelectorAll('.saved-query-delete').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!confirm('Delete this saved query?')) return;
-        const filtered = savedQueries.filter(q => q.id !== btn.dataset.queryId);
-        state.set('queries.saved', filtered);
+      container.querySelectorAll(".saved-query-rename").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sq = savedQueries.find((q) => q.id === btn.dataset.queryId);
+          if (!sq) return;
+          const name = prompt("Rename query:", sq.name);
+          if (name && name !== sq.name) ops().renameQuery(sq.id, name);
+        });
       });
-    });
-  }
-
-  let lastResults = null;
-  let lastQuery = null;
-
-  function getQuery() {
-    const codesEl = document.getElementById('query-codes');
-    const codeIds = Array.from(codesEl.selectedOptions).map(o => o.value);
-    const operator = document.getElementById('query-operator').value;
-    const docsEl = document.getElementById('query-docs');
-    const docFilter = Array.from(docsEl.selectedOptions).map(o => o.value).filter(Boolean);
-
-    const proximityDistance = operator === 'PROXIMITY' ? parseInt(document.getElementById('query-proximity-dist')?.value || '500') : undefined;
-    return { codes: codeIds, operator, documentFilter: docFilter.length > 0 ? docFilter : null, proximityDistance };
-  }
-
-  function applyQuery(query) {
-    const codesEl = document.getElementById('query-codes');
-    Array.from(codesEl.options).forEach(o => o.selected = query.codes.includes(o.value));
-    document.getElementById('query-operator').value = query.operator;
-  }
-
-  function runQuery() {
-    const query = getQuery();
-    if (query.codes.length === 0) {
-      document.getElementById('query-results').innerHTML = '<p style="color:var(--text-muted)">Select at least one code.</p>';
-      return;
+      container.querySelectorAll(".saved-query-delete").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (!confirm("Delete this saved query?")) return;
+          ops().deleteQuery(btn.dataset.queryId);
+        });
+      });
     }
-
-    lastQuery = query;
-    lastResults = executeQuery(state.get('codings') || {}, state.get('codebook') || {}, query);
-    document.getElementById('query-export').disabled = lastResults.length === 0;
-
-    renderResults(lastResults);
-  }
-
-  function renderResults(results) {
-    const el = document.getElementById('query-results');
-    const sources = state.get('sources.manifest') || [];
-    const sourceMap = {};
-    for (const s of sources) sourceMap[s.id] = s;
-
-    if (results.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">No results found.</p>';
-      return;
+    let lastResults = null;
+    let lastQuery = null;
+    function getQuery() {
+      const codesEl = document.getElementById("query-codes");
+      const codeIds = Array.from(codesEl.selectedOptions).map((o) => o.value);
+      const operator = document.getElementById("query-operator").value;
+      const docsEl = document.getElementById("query-docs");
+      const docFilter = Array.from(docsEl.selectedOptions).map((o) => o.value).filter(Boolean);
+      const proximityDistance = operator === "PROXIMITY" ? parseInt(document.getElementById("query-proximity-dist")?.value || "500") : void 0;
+      return { codes: codeIds, operator, documentFilter: docFilter.length > 0 ? docFilter : null, proximityDistance };
     }
-
-    el.innerHTML = `
+    function applyQuery(query) {
+      const codesEl = document.getElementById("query-codes");
+      Array.from(codesEl.options).forEach((o) => o.selected = query.codes.includes(o.value));
+      document.getElementById("query-operator").value = query.operator;
+    }
+    function runQuery() {
+      const query = getQuery();
+      if (query.codes.length === 0) {
+        document.getElementById("query-results").innerHTML = '<p style="color:var(--text-muted)">Select at least one code.</p>';
+        return;
+      }
+      lastQuery = query;
+      lastResults = executeQuery(state2.get("codings") || {}, state2.get("codebook") || {}, query);
+      document.getElementById("query-export").disabled = lastResults.length === 0;
+      renderResults(lastResults);
+    }
+    function renderResults(results) {
+      const el2 = document.getElementById("query-results");
+      const sources = state2.get("sources.manifest") || [];
+      const sourceMap = {};
+      for (const s of sources) sourceMap[s.id] = s;
+      if (results.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">No results found.</p>';
+        return;
+      }
+      el2.innerHTML = `
       <h3 style="margin-bottom:8px;">${results.length} result(s)</h3>
       <table>
         <thead>
           <tr><th>Document</th><th>Code</th><th>Speaker</th><th>Text</th></tr>
         </thead>
         <tbody>
-          ${results.map(r => {
-            const src = sourceMap[r.sourceId];
-            return `<tr>
+          ${results.map((r) => {
+        const src = sourceMap[r.sourceId];
+        return `<tr>
               <td>${escapeHtml(src?.title || r.sourceId)}</td>
-              <td><span class="code-color" style="background:${r.code?.color || '#999'};display:inline-block;width:8px;height:8px;border-radius:50;"></span> ${escapeHtml(r.code?.name || '')}</td>
-              <td>${escapeHtml(r.segment.speaker || '')}</td>
-              <td>${escapeHtml(r.segment.text?.slice(0, 200) || '')}</td>
+              <td><span class="code-color" style="background:${safeColor(r.code?.color, "#999")};display:inline-block;width:8px;height:8px;border-radius:50;"></span> ${escapeHtml(r.code?.name || "")}</td>
+              <td>${escapeHtml(r.segment.speaker || "")}</td>
+              <td>${escapeHtml(r.segment.text?.slice(0, 200) || "")}</td>
             </tr>`;
-          }).join('')}
+      }).join("")}
         </tbody>
       </table>
     `;
-  }
-
-  function saveQuery() {
-    const query = getQuery();
-    if (query.codes.length === 0) { alert('Select codes first.'); return; }
-    const name = prompt('Query name:');
-    if (!name) return;
-    const saved = createSavedQuery(name, query);
-    const list = [...(state.get('queries.saved') || []), saved];
-    state.set('queries.saved', list);
+    }
+    function saveQuery() {
+      const query = getQuery();
+      if (query.codes.length === 0) {
+        alert("Select codes first.");
+        return;
+      }
+      if (readOnlyStop()) return;
+      const name = prompt("Query name:");
+      if (!name) return;
+      ops().saveQuery({ name, query });
+    }
+    function exportResults() {
+      if (!lastResults || lastResults.length === 0) return;
+      const sources = state2.get("sources.manifest") || [];
+      const csv = queryResultsToCSV(lastResults, lastQuery, sources, (id) => coderName(state2, id));
+      downloadCSV(csv, "query-results.csv");
+    }
+    state2.subscribe("ui.activeTab", (tab) => {
+      if (tab === "queries") render();
+    });
+    state2.subscribe("queries", () => {
+      if (state2.get("ui.activeTab") === "queries") render();
+    });
     render();
   }
 
-  function exportResults() {
-    if (!lastResults || lastResults.length === 0) return;
-    const sources = state.get('sources.manifest') || [];
-    const csv = queryResultsToCSV(lastResults, lastQuery, sources);
-    downloadCSV(csv, 'query-results.csv');
-  }
-
-  // Re-render when switching to queries tab
-  state.subscribe('ui.activeTab', (tab) => {
-    if (tab === 'queries') render();
-  });
-
-  render();
-}
-
-// ── js/components/visualizations.js ──
-
-function initVisualizations(state) {
-  const container = document.getElementById('visualizations');
-  let chartInstance = null;
-
-  function render() {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const codings = state.get('codings') || {};
-    const sources = state.get('sources.manifest') || [];
-    const counts = countSegmentsByCode(codings);
-    const themes = (state.get('themes.themes') || []).filter(t => !t.deleted);
-
-    container.innerHTML = `
+  // app/js/components/visualizations.js
+  function initVisualizations(state2) {
+    const container = document.getElementById("visualizations");
+    let chartInstance = null;
+    function render() {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const codings = state2.get("codings") || {};
+      const sources = state2.get("sources.manifest") || [];
+      const counts = countSegmentsByCode(codings);
+      const themes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      container.innerHTML = `
       <h2 style="margin-bottom:16px;">Visualizations</h2>
       <div class="viz-tabs">
         <button class="btn btn-small active" data-viz="frequency">Code Frequency</button>
@@ -4067,371 +10530,429 @@ function initVisualizations(state) {
           <button class="btn btn-small" data-viz="theme-freq">Theme Frequency</button>
           <button class="btn btn-small" data-viz="theme-heatmap">Theme x Document</button>
           <button class="btn btn-small" data-viz="theme-summary">Theme Summary</button>
-        ` : ''}
+        ` : ""}
       </div>
       <div id="viz-content" class="chart-container"></div>
       <div style="margin-top:8px;"><button class="btn btn-small" id="viz-export-png" style="display:none;">Export Chart PNG</button></div>
     `;
-
-    container.querySelectorAll('.viz-tabs button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        container.querySelectorAll('.viz-tabs button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        renderViz(btn.dataset.viz, codes, codings, sources, counts, themes);
+      container.querySelectorAll(".viz-tabs button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          container.querySelectorAll(".viz-tabs button").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderViz(btn.dataset.viz, codes, codings, sources, counts, themes);
+        });
       });
-    });
-
-    document.getElementById('viz-export-png').addEventListener('click', () => {
-      if (!chartInstance) return;
-      downloadDataURL(chartInstance.toBase64Image(), 'chart.png');
-    });
-
-    renderViz('frequency', codes, codings, sources, counts, themes);
-  }
-
-  function renderViz(type, codes, codings, sources, counts, themes) {
-    const el = document.getElementById('viz-content');
-    if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
-
-    const exportBtn = document.getElementById('viz-export-png');
-
-    switch (type) {
-      case 'frequency': renderFrequency(el, codes, counts); break;
-      case 'hierarchy': renderHierarchy(el, codes); break;
-      case 'heatmap': renderHeatmap(el, codes, codings, sources); break;
-      case 'wordfreq': renderWordFrequency(el, codings); break;
-      case 'theme-freq': renderThemeFrequency(el, themes, codings); break;
-      case 'theme-heatmap': renderThemeHeatmap(el, themes, codings, sources); break;
-      case 'theme-summary': renderThemeSummary(el, themes, codings, codes, sources); break;
-    }
-    if (exportBtn) exportBtn.style.display = chartInstance ? 'inline-block' : 'none';
-  }
-
-  function renderFrequency(el, codes, counts) {
-    const sorted = codes.filter(c => counts[c.id]).sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
-
-    if (sorted.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">No coded segments yet.</p>';
-      return;
-    }
-
-    if (window.Chart) {
-      el.innerHTML = '<canvas id="freq-chart" width="800" height="400"></canvas>';
-      const canvas = document.getElementById('freq-chart');
-      chartInstance = new Chart(canvas.getContext('2d'), {
-        type: 'bar',
-        data: {
-          labels: sorted.map(c => c.name),
-          datasets: [{
-            label: 'Segment Count',
-            data: sorted.map(c => counts[c.id] || 0),
-            backgroundColor: sorted.map(c => c.color || '#2563eb')
-          }]
-        },
-        options: {
-          responsive: true,
-          plugins: { legend: { display: false } },
-          scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
-        }
+      document.getElementById("viz-export-png").addEventListener("click", () => {
+        if (!chartInstance) return;
+        downloadDataURL(chartInstance.toBase64Image(), "chart.png");
       });
-    } else {
-      // Fallback: simple HTML bars
-      const maxCount = Math.max(...sorted.map(c => counts[c.id] || 0));
-      el.innerHTML = sorted.map(c => {
-        const count = counts[c.id] || 0;
-        const pct = maxCount > 0 ? (count / maxCount * 100) : 0;
-        return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
+      renderViz("frequency", codes, codings, sources, counts, themes);
+    }
+    function renderViz(type, codes, codings, sources, counts, themes) {
+      const el2 = document.getElementById("viz-content");
+      if (chartInstance) {
+        chartInstance.destroy();
+        chartInstance = null;
+      }
+      const exportBtn = document.getElementById("viz-export-png");
+      switch (type) {
+        case "frequency":
+          renderFrequency(el2, codes, counts);
+          break;
+        case "hierarchy":
+          renderHierarchy(el2, codes);
+          break;
+        case "heatmap":
+          renderHeatmap(el2, codes, codings, sources);
+          break;
+        case "wordfreq":
+          renderWordFrequency(el2, codings);
+          break;
+        case "theme-freq":
+          renderThemeFrequency(el2, themes, codings);
+          break;
+        case "theme-heatmap":
+          renderThemeHeatmap(el2, themes, codings, sources);
+          break;
+        case "theme-summary":
+          renderThemeSummary(el2, themes, codings, codes, sources);
+          break;
+      }
+      if (exportBtn) exportBtn.style.display = chartInstance ? "inline-block" : "none";
+    }
+    function renderFrequency(el2, codes, counts) {
+      const sorted = codes.filter((c) => counts[c.id]).sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
+      if (sorted.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">No coded segments yet.</p>';
+        return;
+      }
+      if (window.Chart) {
+        el2.innerHTML = '<canvas id="freq-chart" width="800" height="400"></canvas>';
+        const canvas = document.getElementById("freq-chart");
+        chartInstance = new Chart(canvas.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: sorted.map((c) => c.name),
+            datasets: [{
+              label: "Segment Count",
+              data: sorted.map((c) => counts[c.id] || 0),
+              backgroundColor: sorted.map((c) => c.color || "#2563eb")
+            }]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+          }
+        });
+      } else {
+        const maxCount = Math.max(...sorted.map((c) => counts[c.id] || 0));
+        el2.innerHTML = sorted.map((c) => {
+          const count = counts[c.id] || 0;
+          const pct = maxCount > 0 ? count / maxCount * 100 : 0;
+          return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
           <span style="width:140px;font-size:13px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</span>
           <div style="flex:1;background:var(--bg-secondary);border-radius:4px;height:20px;">
-            <div style="width:${pct}%;background:${c.color};height:100%;border-radius:4px;"></div>
+            <div style="width:${pct}%;background:${safeColor(c.color)};height:100%;border-radius:4px;"></div>
           </div>
           <span style="font-size:12px;color:var(--text-muted);width:30px;">${count}</span>
         </div>`;
-      }).join('');
+        }).join("");
+      }
     }
-  }
-
-  function renderHierarchy(el, codes) {
-    const tree = codesToTree(codes);
-    if (tree.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">No codes defined yet.</p>';
-      return;
-    }
-
-    function renderTreeNode(node, depth) {
-      const indent = depth * 24;
-      let html = `<div style="padding:4px 0;padding-left:${indent}px;display:flex;align-items:center;gap:6px;">
-        <span class="code-color" style="background:${node.color}"></span>
+    function renderHierarchy(el2, codes) {
+      const tree = codesToTree(codes);
+      if (tree.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">No codes defined yet.</p>';
+        return;
+      }
+      function renderTreeNode(node, depth) {
+        const indent = depth * 24;
+        let html = `<div style="padding:4px 0;padding-left:${indent}px;display:flex;align-items:center;gap:6px;">
+        <span class="code-color" style="background:${safeColor(node.color)}"></span>
         <span style="font-size:13px;">${escapeHtml(node.name)}</span>
       </div>`;
-      for (const child of (node.childNodes || [])) {
-        html += renderTreeNode(child, depth + 1);
+        for (const child of node.childNodes || []) {
+          html += renderTreeNode(child, depth + 1);
+        }
+        return html;
       }
-      return html;
+      el2.innerHTML = tree.map((n) => renderTreeNode(n, 0)).join("");
     }
-
-    el.innerHTML = tree.map(n => renderTreeNode(n, 0)).join('');
-  }
-
-  function renderHeatmap(el, codes, codings, sources) {
-    if (codes.length === 0 || sources.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">Need codes and documents to generate heatmap.</p>';
-      return;
-    }
-
-    // Build matrix: codes x sources
-    const matrix = {};
-    for (const code of codes) {
-      matrix[code.id] = {};
-      for (const src of sources) {
-        const coding = codings[src.id];
-        const count = coding ? coding.segments.filter(s => s.codeId === code.id).length : 0;
-        matrix[code.id][src.id] = count;
+    function renderHeatmap(el2, codes, codings, sources) {
+      if (codes.length === 0 || sources.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">Need codes and documents to generate heatmap.</p>';
+        return;
       }
-    }
-
-    const maxVal = Math.max(1, ...codes.flatMap(c => sources.map(s => matrix[c.id][s.id])));
-
-    el.innerHTML = `
+      const matrix = {};
+      for (const code of codes) {
+        matrix[code.id] = {};
+        for (const src of sources) {
+          const coding = codings[src.id];
+          const count = coding ? coding.segments.filter((s) => s.codeId === code.id).length : 0;
+          matrix[code.id][src.id] = count;
+        }
+      }
+      const maxVal = Math.max(1, ...codes.flatMap((c) => sources.map((s) => matrix[c.id][s.id])));
+      el2.innerHTML = `
       <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
               <th></th>
-              ${sources.map(s => `<th style="font-size:11px;writing-mode:vertical-rl;text-orientation:mixed;height:100px;">${escapeHtml(s.title)}</th>`).join('')}
+              ${sources.map((s) => `<th style="font-size:11px;writing-mode:vertical-rl;text-orientation:mixed;height:100px;">${escapeHtml(s.title)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>
-            ${codes.map(c => `
+            ${codes.map((c) => `
               <tr>
                 <td style="white-space:nowrap;">
-                  <span class="code-color" style="background:${c.color};display:inline-block;"></span>
+                  <span class="code-color" style="background:${safeColor(c.color)};display:inline-block;"></span>
                   ${escapeHtml(c.name)}
                 </td>
-                ${sources.map(s => {
-                  const val = matrix[c.id][s.id];
-                  const intensity = maxVal > 0 ? val / maxVal : 0;
-                  const bg = `rgba(37,99,235,${intensity * 0.8})`;
-                  const textColor = intensity > 0.5 ? 'white' : 'var(--text)';
-                  return `<td class="heatmap-cell" data-code-id="${c.id}" data-source-id="${s.id}" style="background:${bg};color:${textColor};cursor:${val ? 'pointer' : 'default'};">${val || ''}</td>`;
-                }).join('')}
+                ${sources.map((s) => {
+        const val2 = matrix[c.id][s.id];
+        const intensity = maxVal > 0 ? val2 / maxVal : 0;
+        const bg = `rgba(37,99,235,${intensity * 0.8})`;
+        const textColor = intensity > 0.5 ? "white" : "var(--text)";
+        return `<td class="heatmap-cell" data-code-id="${escapeAttr(c.id)}" data-source-id="${escapeAttr(s.id)}" style="background:${bg};color:${textColor};cursor:${val2 ? "pointer" : "default"};">${val2 || ""}</td>`;
+      }).join("")}
               </tr>
-            `).join('')}
+            `).join("")}
           </tbody>
         </table>
       </div>
       <div id="heatmap-drilldown"></div>
     `;
-
-    el.querySelectorAll('.heatmap-cell[data-code-id]').forEach(cell => {
-      cell.addEventListener('click', () => {
-        const codeId = cell.dataset.codeId;
-        const sourceId = cell.dataset.sourceId;
-        const coding = codings[sourceId];
-        if (!coding) return;
-        const segs = coding.segments.filter(s => s.codeId === codeId);
-        if (segs.length === 0) return;
-        const code = codes.find(c => c.id === codeId);
-        const src = sources.find(s => s.id === sourceId);
-        const dd = el.querySelector('#heatmap-drilldown');
-        dd.innerHTML = `
+      el2.querySelectorAll(".heatmap-cell[data-code-id]").forEach((cell) => {
+        cell.addEventListener("click", () => {
+          const codeId = cell.dataset.codeId;
+          const sourceId = cell.dataset.sourceId;
+          const coding = codings[sourceId];
+          if (!coding) return;
+          const segs = coding.segments.filter((s) => s.codeId === codeId);
+          if (segs.length === 0) return;
+          const code = codes.find((c) => c.id === codeId);
+          const src = sources.find((s) => s.id === sourceId);
+          const dd = el2.querySelector("#heatmap-drilldown");
+          dd.innerHTML = `
           <div style="margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);">
-            <h4>${escapeHtml(code?.name || '')} in ${escapeHtml(src?.title || '')} (${segs.length})</h4>
+            <h4>${escapeHtml(code?.name || "")} in ${escapeHtml(src?.title || "")} (${segs.length})</h4>
             <ul style="margin-top:8px;font-size:13px;">
-              ${segs.map(s => `<li style="margin-bottom:4px;">"${escapeHtml((s.text || '').slice(0, 120))}${(s.text || '').length > 120 ? '...' : ''}"</li>`).join('')}
+              ${segs.map((s) => `<li style="margin-bottom:4px;">"${escapeHtml((s.text || "").slice(0, 120))}${(s.text || "").length > 120 ? "..." : ""}"</li>`).join("")}
             </ul>
           </div>`;
+        });
       });
-    });
-  }
-
-  let wordFreqScope = 'all'; // 'all' | 'coded' | codeId
-  let wordFreqMinFreq = 3;
-
-  function renderWordFrequency(el, codings) {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-
-    el.innerHTML = `
+    }
+    let wordFreqScope = "all";
+    let wordFreqMinFreq = 3;
+    function renderWordFrequency(el2, codings) {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      el2.innerHTML = `
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;">
         <label style="font-size:13px;">Scope:</label>
         <select id="wf-scope">
-          <option value="all" ${wordFreqScope === 'all' ? 'selected' : ''}>All coded text</option>
-          ${codes.map(c => `<option value="${c.id}" ${wordFreqScope === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          <option value="all" ${wordFreqScope === "all" ? "selected" : ""}>All coded text</option>
+          ${codes.map((c) => `<option value="${escapeAttr(c.id)}" ${wordFreqScope === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
         </select>
         <label style="font-size:13px;">Min freq:</label>
         <input type="number" id="wf-min" value="${wordFreqMinFreq}" min="1" max="100" style="width:60px;" />
       </div>
       <div id="wf-cloud"></div>
     `;
-
-    document.getElementById('wf-scope').addEventListener('change', (e) => {
-      wordFreqScope = e.target.value;
+      document.getElementById("wf-scope").addEventListener("change", (e) => {
+        wordFreqScope = e.target.value;
+        updateWordCloud(codings);
+      });
+      document.getElementById("wf-min").addEventListener("input", (e) => {
+        wordFreqMinFreq = parseInt(e.target.value) || 1;
+        updateWordCloud(codings);
+      });
       updateWordCloud(codings);
-    });
-    document.getElementById('wf-min').addEventListener('input', (e) => {
-      wordFreqMinFreq = parseInt(e.target.value) || 1;
-      updateWordCloud(codings);
-    });
-
-    updateWordCloud(codings);
-  }
-
-  function updateWordCloud(codings) {
-    const cloudEl = document.getElementById('wf-cloud');
-    if (!cloudEl) return;
-
-    const allText = [];
-    for (const coding of Object.values(codings)) {
-      for (const seg of (coding.segments || [])) {
-        if (!seg.text) continue;
-        if (wordFreqScope !== 'all' && seg.codeId !== wordFreqScope) continue;
-        allText.push(seg.text);
+    }
+    function updateWordCloud(codings) {
+      const cloudEl = document.getElementById("wf-cloud");
+      if (!cloudEl) return;
+      const allText = [];
+      for (const coding of Object.values(codings)) {
+        for (const seg of coding.segments || []) {
+          if (!seg.text) continue;
+          if (wordFreqScope !== "all" && seg.codeId !== wordFreqScope) continue;
+          allText.push(seg.text);
+        }
       }
-    }
-
-    if (allText.length === 0) {
-      cloudEl.innerHTML = '<p style="color:var(--text-muted)">No coded text to analyze.</p>';
-      return;
-    }
-
-    const stopWords = new Set(['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for',
-      'of', 'with', 'by', 'is', 'was', 'are', 'were', 'be', 'been', 'being', 'have', 'has', 'had',
-      'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 'shall',
-      'that', 'this', 'it', 'i', 'you', 'he', 'she', 'we', 'they', 'me', 'him', 'her', 'us', 'them',
-      'my', 'your', 'his', 'its', 'our', 'their', 'not', 'no', 'so', 'if', 'as', 'just', 'about',
-      'than', 'then', 'also', 'very', 'too', 'all', 'any', 'some', 'more', 'other', 'into', 'out',
-      'up', 'down', 'from', 'what', 'which', 'who', 'when', 'where', 'how', 'why', 'there', 'here']);
-
-    const words = allText.join(' ').toLowerCase().replace(/[^a-z\s]/g, '').split(/\s+/).filter(w => w.length > 2 && !stopWords.has(w));
-    const freq = {};
-    for (const w of words) freq[w] = (freq[w] || 0) + 1;
-
-    const sorted = Object.entries(freq).filter(([, c]) => c >= wordFreqMinFreq).sort((a, b) => b[1] - a[1]).slice(0, 50);
-    const maxFreq = sorted[0]?.[1] || 1;
-
-    cloudEl.innerHTML = `
+      if (allText.length === 0) {
+        cloudEl.innerHTML = '<p style="color:var(--text-muted)">No coded text to analyze.</p>';
+        return;
+      }
+      const stopWords = /* @__PURE__ */ new Set([
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "but",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "of",
+        "with",
+        "by",
+        "is",
+        "was",
+        "are",
+        "were",
+        "be",
+        "been",
+        "being",
+        "have",
+        "has",
+        "had",
+        "do",
+        "does",
+        "did",
+        "will",
+        "would",
+        "could",
+        "should",
+        "may",
+        "might",
+        "can",
+        "shall",
+        "that",
+        "this",
+        "it",
+        "i",
+        "you",
+        "he",
+        "she",
+        "we",
+        "they",
+        "me",
+        "him",
+        "her",
+        "us",
+        "them",
+        "my",
+        "your",
+        "his",
+        "its",
+        "our",
+        "their",
+        "not",
+        "no",
+        "so",
+        "if",
+        "as",
+        "just",
+        "about",
+        "than",
+        "then",
+        "also",
+        "very",
+        "too",
+        "all",
+        "any",
+        "some",
+        "more",
+        "other",
+        "into",
+        "out",
+        "up",
+        "down",
+        "from",
+        "what",
+        "which",
+        "who",
+        "when",
+        "where",
+        "how",
+        "why",
+        "there",
+        "here"
+      ]);
+      const words = allText.join(" ").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter((w) => w.length > 2 && !stopWords.has(w));
+      const freq = {};
+      for (const w of words) freq[w] = (freq[w] || 0) + 1;
+      const sorted = Object.entries(freq).filter(([, c]) => c >= wordFreqMinFreq).sort((a, b) => b[1] - a[1]).slice(0, 50);
+      const maxFreq = sorted[0]?.[1] || 1;
+      cloudEl.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;padding:16px;">
         ${sorted.map(([word, count]) => {
-          const size = 12 + Math.round((count / maxFreq) * 24);
-          const opacity = 0.4 + (count / maxFreq) * 0.6;
-          return `<span style="font-size:${size}px;opacity:${opacity};cursor:default;" title="${count} occurrences">${word}</span>`;
-        }).join('')}
+        const size = 12 + Math.round(count / maxFreq * 24);
+        const opacity = 0.4 + count / maxFreq * 0.6;
+        return `<span style="font-size:${size}px;opacity:${opacity};cursor:default;" title="${count} occurrences">${word}</span>`;
+      }).join("")}
       </div>
     `;
-  }
-
-  function renderThemeFrequency(el, themes, codings) {
-    if (!themes || themes.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">No themes defined yet.</p>';
-      return;
     }
-
-    const data = themes.map(t => ({
-      name: t.name,
-      color: t.color,
-      count: getThemeSegments(t, codings).length
-    })).sort((a, b) => b.count - a.count);
-
-    if (window.Chart) {
-      el.innerHTML = '<canvas id="theme-freq-chart" width="800" height="400"></canvas>';
-      chartInstance = new Chart(document.getElementById('theme-freq-chart').getContext('2d'), {
-        type: 'bar',
-        data: {
-          labels: data.map(d => d.name),
-          datasets: [{
-            label: 'Segment Count',
-            data: data.map(d => d.count),
-            backgroundColor: data.map(d => d.color)
-          }]
-        },
-        options: {
-          responsive: true,
-          plugins: { legend: { display: false } },
-          scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
-        }
-      });
-    } else {
-      const maxCount = Math.max(1, ...data.map(d => d.count));
-      el.innerHTML = data.map(d => {
-        const pct = d.count / maxCount * 100;
-        return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
+    function renderThemeFrequency(el2, themes, codings) {
+      if (!themes || themes.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">No themes defined yet.</p>';
+        return;
+      }
+      const data = themes.map((t) => ({
+        name: t.name,
+        color: t.color,
+        count: getThemeSegments(t, codings).length
+      })).sort((a, b) => b.count - a.count);
+      if (window.Chart) {
+        el2.innerHTML = '<canvas id="theme-freq-chart" width="800" height="400"></canvas>';
+        chartInstance = new Chart(document.getElementById("theme-freq-chart").getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: data.map((d) => d.name),
+            datasets: [{
+              label: "Segment Count",
+              data: data.map((d) => d.count),
+              backgroundColor: data.map((d) => d.color)
+            }]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+          }
+        });
+      } else {
+        const maxCount = Math.max(1, ...data.map((d) => d.count));
+        el2.innerHTML = data.map((d) => {
+          const pct = d.count / maxCount * 100;
+          return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
           <span style="width:160px;font-size:13px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.name)}</span>
           <div style="flex:1;background:var(--bg-secondary);border-radius:4px;height:20px;">
-            <div style="width:${pct}%;background:${d.color};height:100%;border-radius:4px;"></div>
+            <div style="width:${pct}%;background:${safeColor(d.color)};height:100%;border-radius:4px;"></div>
           </div>
           <span style="font-size:12px;color:var(--text-muted);width:30px;">${d.count}</span>
         </div>`;
-      }).join('');
-    }
-  }
-
-  function renderThemeHeatmap(el, themes, codings, sources) {
-    if (!themes || themes.length === 0 || sources.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">Need themes and documents.</p>';
-      return;
-    }
-
-    const matrix = {};
-    for (const theme of themes) {
-      matrix[theme.id] = {};
-      const segs = getThemeSegments(theme, codings);
-      for (const src of sources) {
-        matrix[theme.id][src.id] = segs.filter(s => s.sourceId === src.id).length;
+        }).join("");
       }
     }
-    const maxVal = Math.max(1, ...themes.flatMap(t => sources.map(s => matrix[t.id][s.id])));
-
-    el.innerHTML = `
+    function renderThemeHeatmap(el2, themes, codings, sources) {
+      if (!themes || themes.length === 0 || sources.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">Need themes and documents.</p>';
+        return;
+      }
+      const matrix = {};
+      for (const theme of themes) {
+        matrix[theme.id] = {};
+        const segs = getThemeSegments(theme, codings);
+        for (const src of sources) {
+          matrix[theme.id][src.id] = segs.filter((s) => s.sourceId === src.id).length;
+        }
+      }
+      const maxVal = Math.max(1, ...themes.flatMap((t) => sources.map((s) => matrix[t.id][s.id])));
+      el2.innerHTML = `
       <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
               <th>Theme</th>
-              ${sources.map(s => `<th style="font-size:11px;writing-mode:vertical-rl;text-orientation:mixed;height:100px;">${escapeHtml(s.title)}</th>`).join('')}
+              ${sources.map((s) => `<th style="font-size:11px;writing-mode:vertical-rl;text-orientation:mixed;height:100px;">${escapeHtml(s.title)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>
-            ${themes.map(t => `
+            ${themes.map((t) => `
               <tr>
                 <td style="white-space:nowrap;">
-                  <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${t.color};"></span>
+                  <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${safeColor(t.color)};"></span>
                   ${escapeHtml(t.name)}
                 </td>
-                ${sources.map(s => {
-                  const val = matrix[t.id][s.id];
-                  const intensity = val / maxVal;
-                  const bg = `rgba(37,99,235,${intensity * 0.8})`;
-                  const textColor = intensity > 0.5 ? 'white' : 'var(--text)';
-                  return `<td class="heatmap-cell" style="background:${bg};color:${textColor};">${val || ''}</td>`;
-                }).join('')}
+                ${sources.map((s) => {
+        const val2 = matrix[t.id][s.id];
+        const intensity = val2 / maxVal;
+        const bg = `rgba(37,99,235,${intensity * 0.8})`;
+        const textColor = intensity > 0.5 ? "white" : "var(--text)";
+        return `<td class="heatmap-cell" style="background:${bg};color:${textColor};">${val2 || ""}</td>`;
+      }).join("")}
               </tr>
-            `).join('')}
+            `).join("")}
           </tbody>
         </table>
       </div>
     `;
-  }
-
-  function renderThemeSummary(el, themes, codings, codes, sources) {
-    if (!themes || themes.length === 0) {
-      el.innerHTML = '<p style="color:var(--text-muted)">No themes defined yet.</p>';
-      return;
     }
-
-    el.innerHTML = themes.map(theme => {
-      const segs = getThemeSegments(theme, codings);
-      const docsSet = new Set(segs.map(s => s.sourceId));
-      const themeCodes = codes.filter(c => theme.codeIds.includes(c.id));
-      const codeSegCounts = {};
-      for (const seg of segs) {
-        codeSegCounts[seg.codeId] = (codeSegCounts[seg.codeId] || 0) + 1;
+    function renderThemeSummary(el2, themes, codings, codes, sources) {
+      if (!themes || themes.length === 0) {
+        el2.innerHTML = '<p style="color:var(--text-muted)">No themes defined yet.</p>';
+        return;
       }
-      const sortedCodes = themeCodes.sort((a, b) => (codeSegCounts[b.id] || 0) - (codeSegCounts[a.id] || 0));
-
-      return `
-        <div style="border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:16px;border-left:4px solid ${theme.color};">
+      el2.innerHTML = themes.map((theme) => {
+        const segs = getThemeSegments(theme, codings);
+        const docsSet = new Set(segs.map((s) => s.sourceId));
+        const themeCodes = codes.filter((c) => theme.codeIds.includes(c.id));
+        const codeSegCounts = {};
+        for (const seg of segs) {
+          codeSegCounts[seg.codeId] = (codeSegCounts[seg.codeId] || 0) + 1;
+        }
+        const sortedCodes = themeCodes.sort((a, b) => (codeSegCounts[b.id] || 0) - (codeSegCounts[a.id] || 0));
+        return `
+        <div style="border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:16px;border-left:4px solid ${safeColor(theme.color)};">
           <h3 style="margin-bottom:4px;">${escapeHtml(theme.name)}</h3>
-          ${theme.description ? `<p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">${escapeHtml(theme.description)}</p>` : ''}
+          ${theme.description ? `<p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">${escapeHtml(theme.description)}</p>` : ""}
           <div style="display:flex;gap:20px;font-size:13px;color:var(--text-muted);margin-bottom:8px;">
             <span><strong>${segs.length}</strong> segments</span>
             <span><strong>${docsSet.size}</strong> documents</span>
@@ -4439,48 +10960,130 @@ function initVisualizations(state) {
           </div>
           <div style="font-size:12px;">
             <strong style="color:var(--text-secondary);">Codes by frequency:</strong>
-            ${sortedCodes.map(c => `
+            ${sortedCodes.map((c) => `
               <span style="display:inline-flex;align-items:center;gap:3px;margin:2px 6px 2px 0;">
-                <span class="code-color" style="background:${c.color}"></span>
+                <span class="code-color" style="background:${safeColor(c.color)}"></span>
                 ${escapeHtml(c.name)} (${codeSegCounts[c.id] || 0})
               </span>
-            `).join('')}
+            `).join("")}
           </div>
         </div>
       `;
-    }).join('');
+      }).join("");
+    }
+    state2.subscribe("ui.activeTab", (tab) => {
+      if (tab === "visualizations") render();
+    });
+    render();
   }
 
-  state.subscribe('ui.activeTab', (tab) => {
-    if (tab === 'visualizations') render();
-  });
-
-  render();
-}
-
-// ── js/components/irr-dashboard.js ──
-
-function initIRRDashboard(state) {
-  const container = document.getElementById('irr-dashboard');
-
-  function render() {
-    const codings = state.get('codings') || {};
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const sources = state.get('sources.manifest') || [];
-
-    // Collect all unique coders
-    const coderSet = new Set();
-    for (const coding of Object.values(codings)) {
-      for (const seg of (coding.segments || [])) {
-        if (seg.createdBy) coderSet.add(seg.createdBy);
+  // app/js/utils/irr.js
+  function cohensKappa(coder1Segments, coder2Segments, codeIds, docLength, unitSize = 50) {
+    const numUnits = Math.ceil(docLength / unitSize);
+    if (numUnits === 0) return 1;
+    let totalPo = 0;
+    let totalPe = 0;
+    let numCategories = 0;
+    for (const codeId of codeIds) {
+      const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
+      const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
+      let a = 0, b = 0, c = 0, d = 0;
+      for (let i2 = 0; i2 < numUnits; i2++) {
+        if (c1[i2] && c2[i2]) a++;
+        else if (c1[i2] && !c2[i2]) b++;
+        else if (!c1[i2] && c2[i2]) c++;
+        else d++;
+      }
+      const po = (a + d) / numUnits;
+      const pe = (a + b) / numUnits * ((a + c) / numUnits) + (c + d) / numUnits * ((b + d) / numUnits);
+      totalPo += po;
+      totalPe += pe;
+      numCategories++;
+    }
+    if (numCategories === 0) return 1;
+    const avgPo = totalPo / numCategories;
+    const avgPe = totalPe / numCategories;
+    if (avgPe === 1) return 1;
+    return (avgPo - avgPe) / (1 - avgPe);
+  }
+  function percentAgreement(coder1Segments, coder2Segments, codeIds, docLength, unitSize = 50) {
+    const numUnits = Math.ceil(docLength / unitSize);
+    if (numUnits === 0) return 1;
+    let totalAgree = 0;
+    let totalUnits = 0;
+    for (const codeId of codeIds) {
+      const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
+      const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
+      for (let i2 = 0; i2 < numUnits; i2++) {
+        if (c1[i2] === c2[i2]) totalAgree++;
+        totalUnits++;
       }
     }
-    const coders = Array.from(coderSet);
+    return totalUnits > 0 ? totalAgree / totalUnits : 1;
+  }
+  function disagreementReport(coder1Segments, coder2Segments, codeIds, codes, docLength, unitSize = 50) {
+    const numUnits = Math.ceil(docLength / unitSize);
+    const codeMap = {};
+    for (const c of codes) codeMap[c.id] = c;
+    const disagreements = [];
+    for (const codeId of codeIds) {
+      const c1 = buildCodingVector(coder1Segments, codeId, numUnits, unitSize);
+      const c2 = buildCodingVector(coder2Segments, codeId, numUnits, unitSize);
+      for (let i2 = 0; i2 < numUnits; i2++) {
+        if (c1[i2] !== c2[i2]) {
+          const offset = i2 * unitSize;
+          disagreements.push({
+            codeId,
+            codeName: codeMap[codeId]?.name || codeId,
+            unitIndex: i2,
+            offsetStart: offset,
+            offsetEnd: Math.min(offset + unitSize, docLength),
+            coder1Applied: c1[i2],
+            coder2Applied: c2[i2]
+          });
+        }
+      }
+    }
+    return disagreements;
+  }
+  function buildCodingVector(segments, codeId, numUnits, unitSize) {
+    const vector = new Uint8Array(numUnits);
+    for (const seg of segments) {
+      if (seg.codeId !== codeId) continue;
+      const start = seg.start?.offset || 0;
+      const end = seg.end?.offset || 0;
+      const startUnit = Math.floor(start / unitSize);
+      const endUnit = Math.min(Math.ceil(end / unitSize), numUnits);
+      for (let i2 = startUnit; i2 < endUnit; i2++) {
+        vector[i2] = 1;
+      }
+    }
+    return vector;
+  }
 
-    // Get user display names from sync log or user state
-    const currentUser = state.get('user');
-
-    container.innerHTML = `
+  // app/js/components/irr-dashboard.js
+  var UNIT = 50;
+  function initIRRDashboard(state2) {
+    const container = document.getElementById("irr-dashboard");
+    function render() {
+      const codings = active.session?.view.codingsAll || state2.get("codings") || {};
+      const project = state2.get("project") || {};
+      if (project.independentForMe) {
+        container.innerHTML = `<h2 style="margin-bottom:16px;">Inter-Rater Reliability</h2>
+        <p style="color:var(--text-muted);">Independent coding is on, so only the lead (${escapeHtml(coderName(state2, project.lead))}) can compare coders. You’ll see the results once the lead turns it off.</p>`;
+        return;
+      }
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const sources = state2.get("sources.manifest") || [];
+      const coderSet = /* @__PURE__ */ new Set();
+      for (const coding of Object.values(codings)) {
+        for (const seg of coding.segments || []) {
+          if (seg.createdBy) coderSet.add(seg.createdBy);
+        }
+      }
+      const coders = Array.from(coderSet);
+      const currentUser = state2.get("user");
+      container.innerHTML = `
       <h2 style="margin-bottom:16px;">Inter-Rater Reliability</h2>
 
       ${coders.length < 2 ? `
@@ -4490,20 +11093,20 @@ function initIRRDashboard(state) {
           <div class="form-group" style="flex:1">
             <label>Coder 1</label>
             <select id="irr-coder1">
-              ${coders.map(c => `<option value="${c}">${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(coderName(state2, c))}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Coder 2</label>
             <select id="irr-coder2">
-              ${coders.map((c, i) => `<option value="${c}" ${i === 1 ? 'selected' : ''}>${c === currentUser?.id ? currentUser.displayName || c : c}</option>`).join('')}
+              ${coders.map((c, i2) => `<option value="${escapeHtml(c)}" ${i2 === 1 ? "selected" : ""}>${escapeHtml(coderName(state2, c))}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:1">
             <label>Document</label>
             <select id="irr-source">
               <option value="">All documents</option>
-              ${sources.map(s => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('')}
+              ${sources.map((s) => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.title)}</option>`).join("")}
             </select>
           </div>
           <div class="form-group" style="flex:0;display:flex;align-items:flex-end;">
@@ -4514,67 +11117,57 @@ function initIRRDashboard(state) {
         <div id="irr-results"></div>
       `}
     `;
-
-    if (coders.length >= 2) {
-      document.getElementById('irr-calculate').addEventListener('click', () => calculate(codings, codes, sources));
-    }
-  }
-
-  function calculate(codings, codes, sources) {
-    const coder1 = document.getElementById('irr-coder1').value;
-    const coder2 = document.getElementById('irr-coder2').value;
-    const sourceFilter = document.getElementById('irr-source').value;
-    const resultsEl = document.getElementById('irr-results');
-
-    if (coder1 === coder2) {
-      resultsEl.innerHTML = '<p style="color:var(--danger)">Select two different coders.</p>';
-      return;
-    }
-
-    const codeIds = codes.map(c => c.id);
-    const sourcesToCheck = sourceFilter
-      ? Object.entries(codings).filter(([id]) => id === sourceFilter)
-      : Object.entries(codings);
-
-    // Collect segments per coder across selected sources
-    const seg1 = [], seg2 = [];
-    let totalLength = 0;
-
-    for (const [sourceId, coding] of sourcesToCheck) {
-      const src = sources.find(s => s.id === sourceId);
-      // Estimate doc length from max segment offset
-      let maxOffset = 0;
-      for (const seg of (coding.segments || [])) {
-        const end = seg.end?.offset || 0;
-        if (end > maxOffset) maxOffset = end;
-        if (seg.createdBy === coder1) seg1.push(seg);
-        else if (seg.createdBy === coder2) seg2.push(seg);
+      if (coders.length >= 2) {
+        document.getElementById("irr-calculate").addEventListener("click", () => calculate(active.session?.view.codingsAll || codings, codes, sources));
       }
-      totalLength += maxOffset || 1000; // fallback estimate
     }
-
-    if (seg1.length === 0 && seg2.length === 0) {
-      resultsEl.innerHTML = '<p style="color:var(--text-muted)">No segments found for selected coders.</p>';
-      return;
-    }
-
-    // Overall stats
-    const kappa = cohensKappa(seg1, seg2, codeIds, totalLength);
-    const pctAgree = percentAgreement(seg1, seg2, codeIds, totalLength);
-
-    // Per-code stats
-    const perCode = codes.map(c => {
-      const k = cohensKappa(seg1, seg2, [c.id], totalLength);
-      const p = percentAgreement(seg1, seg2, [c.id], totalLength);
-      const c1Count = seg1.filter(s => s.codeId === c.id).length;
-      const c2Count = seg2.filter(s => s.codeId === c.id).length;
-      return { code: c, kappa: k, agreement: p, c1Count, c2Count };
-    }).filter(r => r.c1Count > 0 || r.c2Count > 0);
-
-    // Disagreements
-    const disagreements = disagreementReport(seg1, seg2, codeIds, codes, totalLength);
-
-    resultsEl.innerHTML = `
+    function calculate(codings, codes, sources) {
+      const coder1 = document.getElementById("irr-coder1").value;
+      const coder2 = document.getElementById("irr-coder2").value;
+      const sourceFilter = document.getElementById("irr-source").value;
+      const resultsEl = document.getElementById("irr-results");
+      if (coder1 === coder2) {
+        resultsEl.innerHTML = '<p style="color:var(--danger)">Select two different coders.</p>';
+        return;
+      }
+      const codeIds = codes.map((c) => c.id);
+      const sourcesToCheck = sourceFilter ? Object.entries(codings).filter(([id]) => id === sourceFilter) : Object.entries(codings);
+      const seg1 = [], seg2 = [];
+      let totalLength = 0;
+      const spans = [];
+      for (const [sourceId, coding] of sourcesToCheck) {
+        const src = sources.find((s) => s.id === sourceId);
+        const text = active.session?.text(sourceId);
+        let len = typeof text === "string" ? text.length : 0;
+        for (const seg of coding.segments || []) len = Math.max(len, seg.end?.offset || 0);
+        if (!len) continue;
+        const shift = (seg) => ({ ...seg, start: { offset: (seg.start?.offset || 0) + totalLength }, end: { offset: (seg.end?.offset || 0) + totalLength } });
+        for (const seg of coding.segments || []) {
+          if (seg.createdBy === coder1) seg1.push(shift(seg));
+          else if (seg.createdBy === coder2) seg2.push(shift(seg));
+        }
+        spans.push({ start: totalLength, end: totalLength + len, title: src?.title || "Document" });
+        totalLength += Math.ceil(len / UNIT) * UNIT;
+      }
+      const where = (offset) => {
+        const sp = spans.find((x2) => offset >= x2.start && offset < x2.end) || spans[spans.length - 1];
+        return sp ? { title: sp.title, local: offset - sp.start } : { title: "", local: offset };
+      };
+      if (seg1.length === 0 && seg2.length === 0) {
+        resultsEl.innerHTML = '<p style="color:var(--text-muted)">No segments found for selected coders.</p>';
+        return;
+      }
+      const kappa = cohensKappa(seg1, seg2, codeIds, totalLength);
+      const pctAgree = percentAgreement(seg1, seg2, codeIds, totalLength);
+      const perCode = codes.map((c) => {
+        const k = cohensKappa(seg1, seg2, [c.id], totalLength);
+        const p = percentAgreement(seg1, seg2, [c.id], totalLength);
+        const c1Count = seg1.filter((s) => s.codeId === c.id).length;
+        const c2Count = seg2.filter((s) => s.codeId === c.id).length;
+        return { code: c, kappa: k, agreement: p, c1Count, c2Count };
+      }).filter((r) => r.c1Count > 0 || r.c2Count > 0);
+      const disagreements = disagreementReport(seg1, seg2, codeIds, codes, totalLength);
+      resultsEl.innerHTML = `
       <div style="display:flex;gap:24px;margin-bottom:24px;">
         <div style="text-align:center;padding:16px;background:var(--bg-secondary);border-radius:var(--radius);flex:1;">
           <div style="font-size:32px;font-weight:700;">${kappa.toFixed(3)}</div>
@@ -4596,18 +11189,18 @@ function initIRRDashboard(state) {
         <table style="margin-bottom:24px;">
           <thead><tr><th>Code</th><th>Kappa</th><th>Agreement</th><th>Coder 1</th><th>Coder 2</th></tr></thead>
           <tbody>
-            ${perCode.map(r => `
+            ${perCode.map((r) => `
               <tr>
-                <td><span class="code-color" style="background:${r.code.color};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
+                <td><span class="code-color" style="background:${safeColor(r.code.color)};display:inline-block;"></span> ${escapeHtml(r.code.name)}</td>
                 <td>${r.kappa.toFixed(3)}</td>
                 <td>${(r.agreement * 100).toFixed(1)}%</td>
                 <td>${r.c1Count}</td>
                 <td>${r.c2Count}</td>
               </tr>
-            `).join('')}
+            `).join("")}
           </tbody>
         </table>
-      ` : ''}
+      ` : ""}
 
       ${disagreements.length > 0 ? `
         <h3 style="margin-bottom:8px;">Disagreement Details (first 50)</h3>
@@ -4615,257 +11208,89 @@ function initIRRDashboard(state) {
         <table>
           <thead><tr><th>Code</th><th>Location</th><th>Coder 1</th><th>Coder 2</th></tr></thead>
           <tbody>
-            ${disagreements.slice(0, 50).map(d => `
+            ${disagreements.slice(0, 50).map((d) => `
               <tr>
                 <td>${escapeHtml(d.codeName)}</td>
-                <td>Chars ${d.offsetStart}-${d.offsetEnd}</td>
-                <td>${d.coder1Applied ? 'Applied' : '-'}</td>
-                <td>${d.coder2Applied ? 'Applied' : '-'}</td>
+                <td>${escapeHtml(where(d.offsetStart).title)}, characters ${where(d.offsetStart).local}–${where(d.offsetStart).local + (d.offsetEnd - d.offsetStart)}</td>
+                <td>${d.coder1Applied ? "Applied" : "-"}</td>
+                <td>${d.coder2Applied ? "Applied" : "-"}</td>
               </tr>
-            `).join('')}
+            `).join("")}
           </tbody>
         </table>
-      ` : ''}
+      ` : ""}
     `;
-
-    // Full report export button
-    const fullExportHtml = '<button class="btn btn-small" id="irr-full-export" style="margin:8px 0;">Export Full Report (CSV)</button>';
-    resultsEl.insertAdjacentHTML('afterbegin', fullExportHtml);
-    document.getElementById('irr-full-export').addEventListener('click', () => {
-      const lines = [];
-      lines.push('=== IRR Full Report ===');
-      lines.push(`Generated,${new Date().toISOString()}`);
-      lines.push(`Coder 1,${document.getElementById('irr-coder1').value}`);
-      lines.push(`Coder 2,${document.getElementById('irr-coder2').value}`);
-      lines.push('');
-      lines.push('=== Overall ===');
-      lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
-      lines.push(`Percent Agreement,${(pctAgree * 100).toFixed(2)}%`);
-      lines.push(`Interpretation,${kappaInterpretation(kappa)}`);
-      lines.push(`Total Disagreements,${disagreements.length}`);
-      lines.push('');
-      lines.push('=== Per-Code ===');
-      lines.push('Code,Kappa,Agreement,Coder 1 Segments,Coder 2 Segments');
-      for (const r of perCode) {
-        lines.push(`"${r.code.name}",${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
-      }
-      lines.push('');
-      lines.push('=== Disagreements ===');
-      lines.push('Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied');
-      for (const d of disagreements) {
-        lines.push(`"${d.codeName}",${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`);
-      }
-      downloadCSV(lines.join('\n'), 'irr-full-report.csv');
-    });
-
-    const exportBtn = document.getElementById('irr-export');
-    if (exportBtn) {
-      exportBtn.addEventListener('click', () => {
-        const header = 'Code,Location Start,Location End,Coder 1 Applied,Coder 2 Applied';
-        const rows = disagreements.map(d =>
-          `${d.codeName},${d.offsetStart},${d.offsetEnd},${d.coder1Applied},${d.coder2Applied}`
-        );
-        downloadCSV([header, ...rows].join('\n'), 'irr-disagreements.csv');
+      const fullExportHtml = '<button class="btn btn-small" id="irr-full-export" style="margin:8px 0;">Export Full Report (CSV)</button>';
+      resultsEl.insertAdjacentHTML("afterbegin", fullExportHtml);
+      document.getElementById("irr-full-export").addEventListener("click", () => {
+        const lines = [];
+        lines.push("=== IRR Full Report ===");
+        lines.push(`Generated,${(/* @__PURE__ */ new Date()).toISOString()}`);
+        lines.push(`Coder 1,${csvEscape(coderName(state2, coder1))}`);
+        lines.push(`Coder 2,${csvEscape(coderName(state2, coder2))}`);
+        lines.push("");
+        lines.push("=== Overall ===");
+        lines.push(`Cohen's Kappa,${kappa.toFixed(4)}`);
+        lines.push(`Percent Agreement,${(pctAgree * 100).toFixed(2)}%`);
+        lines.push(`Interpretation,${kappaInterpretation(kappa)}`);
+        lines.push(`Total Disagreements,${disagreements.length}`);
+        lines.push("");
+        lines.push("=== Per-Code ===");
+        lines.push("Code,Kappa,Agreement,Coder 1 Segments,Coder 2 Segments");
+        for (const r of perCode) {
+          lines.push(`${csvEscape(r.code.name)},${r.kappa.toFixed(4)},${(r.agreement * 100).toFixed(2)}%,${r.c1Count},${r.c2Count}`);
+        }
+        lines.push("");
+        lines.push("=== Disagreements ===");
+        lines.push("Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied");
+        for (const d of disagreements) {
+          const w = where(d.offsetStart);
+          lines.push(`${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`);
+        }
+        downloadCSV(lines.join("\n"), "irr-full-report.csv");
       });
-    }
-  }
-
-  function kappaInterpretation(k) {
-    if (k < 0) return 'Poor';
-    if (k < 0.21) return 'Slight';
-    if (k < 0.41) return 'Fair';
-    if (k < 0.61) return 'Moderate';
-    if (k < 0.81) return 'Substantial';
-    return 'Almost Perfect';
-  }
-
-  state.subscribe('ui.activeTab', (tab) => {
-    if (tab === 'irr') render();
-  });
-
-  render();
-}
-
-// ── js/components/conflict-resolver.js ──
-
-function initConflictResolver(container, state, storage) {
-  const conflicts = state.get('conflicts') || [];
-  if (conflicts.length === 0) {
-    container.innerHTML = '<p>No conflicts to resolve.</p>';
-    return;
-  }
-
-  let currentIndex = 0;
-
-  function render() {
-    if (currentIndex >= conflicts.length) {
-      // All resolved
-      state.set('conflicts', []);
-      state.set('ui.modal', null, { trackDirty: false });
-      return;
-    }
-
-    const conflict = conflicts[currentIndex];
-    container.innerHTML = `
-      <div class="modal-header">
-        <h2>Conflicts Detected</h2>
-        <button class="modal-close" id="conflict-close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p style="color:var(--text-secondary);margin-bottom:12px;">
-          Conflict ${currentIndex + 1} of ${conflicts.length}
-        </p>
-        ${renderConflict(conflict)}
-      </div>
-      <div class="modal-footer">
-        <button class="btn" id="conflict-skip">Skip for now</button>
-        <button class="btn btn-primary" id="conflict-apply">Apply & Continue</button>
-      </div>
-    `;
-
-    document.getElementById('conflict-close').addEventListener('click', () => {
-      state.set('ui.modal', null, { trackDirty: false });
-    });
-
-    document.getElementById('conflict-skip').addEventListener('click', () => {
-      currentIndex++;
-      render();
-    });
-
-    document.getElementById('conflict-apply').addEventListener('click', () => {
-      applyResolution(conflict);
-      currentIndex++;
-      render();
-    });
-  }
-
-  function renderConflict(conflict) {
-    switch (conflict.type) {
-      case 'code-rename':
-        return `
-          <p>Code <strong>${conflict.itemId}</strong> was renamed by multiple users:</p>
-          <div style="margin:12px 0;">
-            ${conflict.versions.map((v, i) => `
-              <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
-                <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
-                "${escapeHtml(v.value)}" <span style="color:var(--text-muted);">(by ${v.by}, ${new Date(v.at).toLocaleString()})</span>
-              </label>
-            `).join('')}
-            <label style="display:block;padding:8px;">
-              <input type="radio" name="conflict-choice" value="custom" />
-              Custom: <input type="text" id="conflict-custom" style="width:200px;margin-left:8px;" />
-            </label>
-          </div>
-        `;
-
-      case 'code-deleted':
-        return `
-          <p>Code was modified by one user and deleted by another:</p>
-          <div style="margin:12px 0;">
-            ${conflict.versions.map((v, i) => `
-              <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
-                <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
-                ${v.action === 'deleted' ? 'Delete' : `Keep "${escapeHtml(v.value)}"`}
-                <span style="color:var(--text-muted);">(by ${v.by})</span>
-              </label>
-            `).join('')}
-          </div>
-        `;
-
-      case 'note-content':
-        return `
-          <p>Note "${escapeHtml(conflict.title)}" was edited by multiple users:</p>
-          <div style="margin:12px 0;">
-            ${conflict.versions.map((v, i) => `
-              <label style="display:block;padding:8px;background:var(--bg-secondary);border-radius:var(--radius-sm);margin-bottom:6px;cursor:pointer;">
-                <input type="radio" name="conflict-choice" value="${i}" ${i === 0 ? 'checked' : ''} />
-                Version by ${v.by} (${new Date(v.at).toLocaleString()})
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;max-height:100px;overflow:auto;">${v.content?.slice(0, 300) || ''}</div>
-              </label>
-            `).join('')}
-          </div>
-        `;
-
-      default:
-        return `<p>Unknown conflict type: ${conflict.type}</p>`;
-    }
-  }
-
-  function applyResolution(conflict) {
-    const selected = container.querySelector('input[name="conflict-choice"]:checked');
-    if (!selected) return;
-
-    const value = selected.value;
-
-    switch (conflict.type) {
-      case 'code-rename': {
-        const codes = state.get('codebook.codes') || [];
-        const code = codes.find(c => c.id === conflict.itemId);
-        if (!code) break;
-        let newName;
-        if (value === 'custom') {
-          newName = document.getElementById('conflict-custom').value.trim();
-        } else {
-          newName = conflict.versions[parseInt(value)].value;
-        }
-        if (newName) {
-          code.name = newName;
-          state.set('codebook.codes', [...codes]);
-        }
-        break;
-      }
-
-      case 'code-deleted': {
-        const codes = state.get('codebook.codes') || [];
-        const version = conflict.versions[parseInt(value)];
-        if (version.action === 'deleted') {
-          // Confirm deletion
-          const code = codes.find(c => c.id === conflict.itemId);
-          if (code) {
-            code.deleted = true;
-            state.set('codebook.codes', [...codes]);
-          }
-        }
-        // Otherwise keep as-is (already preserved in merge)
-        break;
-      }
-
-      case 'note-content': {
-        const idx = parseInt(value);
-        const version = conflict.versions[idx];
-        const note = state.get(`notes.items.${conflict.itemId}`);
-        if (note && version) {
-          note.content = version.content;
-          note.modified = version.at;
-          note.modifiedBy = version.by;
-          state.set(`notes.items.${conflict.itemId}`, { ...note });
-        }
-        break;
+      const exportBtn = document.getElementById("irr-export");
+      if (exportBtn) {
+        exportBtn.addEventListener("click", () => {
+          const header = "Code,Document,Location Start,Location End,Coder 1 Applied,Coder 2 Applied";
+          const rows = disagreements.map((d) => {
+            const w = where(d.offsetStart);
+            return `${csvEscape(d.codeName)},${csvEscape(w.title)},${w.local},${w.local + (d.offsetEnd - d.offsetStart)},${d.coder1Applied},${d.coder2Applied}`;
+          });
+          downloadCSV([header, ...rows].join("\n"), "irr-disagreements.csv");
+        });
       }
     }
+    function kappaInterpretation(k) {
+      if (k < 0) return "Poor";
+      if (k < 0.21) return "Slight";
+      if (k < 0.41) return "Fair";
+      if (k < 0.61) return "Moderate";
+      if (k < 0.81) return "Substantial";
+      return "Almost Perfect";
+    }
+    state2.subscribe("ui.activeTab", (tab) => {
+      if (tab === "irr") render();
+    });
+    state2.subscribe("project", () => {
+      if (state2.get("ui.activeTab") === "irr") render();
+    });
+    render();
   }
 
-  render();
-}
-
-// ── js/components/settings.js ──
-
-function initSettings(state, storage) {
-  // Listen for settings modal
-  const origSubscribe = state.subscribe('ui.modal', (modal) => {
-    if (modal === 'settings') {
-      openSettings();
-    }
-  });
-
-  function openSettings() {
-    const modal = document.getElementById('modal-content');
-    const user = state.get('user') || {};
-    const project = state.get('project') || {};
-
-    const colors = ['#2196F3', '#4CAF50', '#FF9800', '#E91E63', '#9C27B0', '#00BCD4', '#795548', '#607D8B'];
-
-    modal.innerHTML = `
+  // app/js/components/settings.js
+  function initSettings(state2, storage2) {
+    const origSubscribe = state2.subscribe("ui.modal", (modal) => {
+      if (modal === "settings") {
+        openSettings();
+      }
+    });
+    function openSettings() {
+      const modal = document.getElementById("modal-content");
+      const user = state2.get("user") || {};
+      const project = state2.get("project") || {};
+      const colors = ["#2196F3", "#4CAF50", "#FF9800", "#E91E63", "#9C27B0", "#00BCD4", "#795548", "#607D8B"];
+      modal.innerHTML = `
       <div class="modal-header">
         <h2>Settings</h2>
         <button class="modal-close" id="settings-close">&times;</button>
@@ -4879,14 +11304,14 @@ function initSettings(state, storage) {
         <div class="form-group">
           <label>Color</label>
           <div class="color-picker-grid">
-            ${colors.map(c => `
-              <div class="color-swatch ${c === user.color ? 'selected' : ''}" style="background:${c}" data-color="${c}"></div>
-            `).join('')}
+            ${colors.map((c) => `
+              <div class="color-swatch ${c === user.color ? "selected" : ""}" style="background:${c}" data-color="${c}"></div>
+            `).join("")}
           </div>
         </div>
         <div class="form-group">
           <label>User ID</label>
-          <input type="text" value="${user.id || ''}" disabled style="background:var(--bg-secondary);color:var(--text-muted);font-size:11px;" />
+          <input type="text" value="${user.id || ""}" disabled style="background:var(--bg-secondary);color:var(--text-muted);font-size:11px;" />
         </div>
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
@@ -4903,31 +11328,24 @@ function initSettings(state, storage) {
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
-        <h3 style="margin-bottom:12px;">Team Members</h3>
-        <div id="settings-members">
-          ${renderMembers(project)}
-        </div>
-        <div style="margin-top:8px;display:flex;gap:6px;">
-          <input type="text" id="settings-add-member-id" placeholder="User ID" style="flex:1;" />
-          <select id="settings-add-member-role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select>
-          <button class="btn btn-small" id="settings-add-member">Add</button>
-        </div>
-
-        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
-
-        <h3 style="margin-bottom:12px;">Activity Log</h3>
-        <div style="max-height:200px;overflow-y:auto;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:8px;">
-          ${(state.get('activityLog') || []).slice(-50).reverse().map(e =>
-            `<div style="margin-bottom:4px;"><span style="color:var(--text-muted);">${new Date(e.timestamp).toLocaleString()}</span> <strong>${escapeHtml(e.action)}</strong> ${escapeHtml(e.summary || '')}</div>`
-          ).join('') || '<div style="color:var(--text-muted);">No activity yet.</div>'}
-        </div>
+        <div id="coders-panel-slot"></div>
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <h3 style="margin-bottom:12px;">Actions</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="settings-save-all">Save All Now</button>
-          <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+          <button class="btn" id="settings-save-all">Save Now</button>
+        </div>
+
+        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">REFI-QDA (for NVivo, ATLAS.ti, MAXQDA, QualCoder and other QDA tools)</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-small" id="settings-export-qdpx">Export REFI-QDA Project (.qdpx)</button>
+          <button class="btn btn-small" id="settings-export-qdc">Export REFI-QDA Codebook (.qdc)</button>
+          <button class="btn btn-small" id="settings-import-qdc">Import Codebook (.qdc)…</button>
+        </div>
+        <div style="margin-top:6px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px;">
+          <label><input type="checkbox" id="settings-qdpx-pdf-source" /> Export PDFs as PDF documents (default exports their text, which every tool can read)</label>
+          <label><input type="checkbox" id="settings-qdpx-crlf" /> Use Windows line endings in text files (for MAXQDA)</label>
         </div>
 
         <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">Exports (CSV)</h4>
@@ -4943,1021 +11361,939 @@ function initSettings(state, storage) {
         <button class="btn btn-primary" id="settings-save">Save Settings</button>
       </div>
     `;
-
-    document.getElementById('modal-overlay').classList.remove('hidden');
-
-    let selectedColor = user.color;
-
-    modal.querySelectorAll('.color-swatch').forEach(swatch => {
-      swatch.addEventListener('click', () => {
-        modal.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
-        swatch.classList.add('selected');
-        selectedColor = swatch.dataset.color;
-      });
-    });
-
-    const close = () => {
-      state.set('ui.modal', null, { trackDirty: false });
-    };
-
-    document.getElementById('settings-close').addEventListener('click', close);
-    document.getElementById('settings-cancel').addEventListener('click', close);
-
-    document.getElementById('settings-save').addEventListener('click', () => {
-      const name = document.getElementById('settings-name').value.trim();
-      const newUser = { ...user, displayName: name, color: selectedColor };
-      state.set('user', newUser, { trackDirty: false });
-      localStorage.setItem('koali-user', JSON.stringify(newUser));
-
-      const projName = document.getElementById('settings-project-name').value.trim();
-      const projDesc = document.getElementById('settings-project-desc').value.trim();
-      if (project) {
-        state.set('project', {
-          ...project,
-          name: projName || project.name,
-          description: projDesc,
-          modified: new Date().toISOString()
+      document.getElementById("modal-overlay").classList.remove("hidden");
+      renderCodersPanel(state2, document.getElementById("coders-panel-slot"));
+      let selectedColor = user.color;
+      modal.querySelectorAll(".color-swatch").forEach((swatch) => {
+        swatch.addEventListener("click", () => {
+          modal.querySelectorAll(".color-swatch").forEach((s) => s.classList.remove("selected"));
+          swatch.classList.add("selected");
+          selectedColor = swatch.dataset.color;
         });
-      }
-
-      close();
-    });
-
-    document.getElementById('settings-save-all').addEventListener('click', () => {
-      storage.saveAll();
-    });
-
-    document.getElementById('settings-backup').addEventListener('click', () => {
-      storage.backupProject();
-    });
-
-    document.getElementById('settings-add-member').addEventListener('click', () => {
-      const memberId = document.getElementById('settings-add-member-id').value.trim();
-      const role = document.getElementById('settings-add-member-role').value;
-      if (!memberId) return;
-      const proj = state.get('project') || {};
-      const members = proj.members || [];
-      if (members.find(m => m.userId === memberId)) { alert('Already a member.'); return; }
-      members.push({ userId: memberId, role });
-      state.set('project', { ...proj, members });
-      document.getElementById('settings-members').innerHTML = renderMembers(state.get('project'));
-      document.getElementById('settings-add-member-id').value = '';
-    });
-
-    document.getElementById('settings-export-codebook').addEventListener('click', () => {
-      const codes = state.get('codebook.codes') || [];
-      const header = 'Code Name,Description,Color,Parent,Created';
-      const rows = codes.filter(c => !c.deleted).map(c => {
-        const parent = c.parentId ? (codes.find(p => p.id === c.parentId)?.name || '') : '';
-        return [csvEscape(c.name), csvEscape(c.description), c.color, csvEscape(parent), c.created].join(',');
       });
-      downloadCSV([header, ...rows].join('\n'), 'codebook.csv');
-    });
-
-    document.getElementById('settings-export-segments').addEventListener('click', () => {
-      const codings = state.get('codings') || {};
-      const sources = state.get('sources.manifest') || [];
-      const codes = state.get('codebook.codes') || [];
-      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), 'coded-segments.csv');
-    });
-
-    document.getElementById('settings-export-notes').addEventListener('click', () => {
-      const items = state.get('notes.items') || {};
-      const notes = Object.values(items);
-      downloadCSV(notesToCSV(notes), 'notes.csv');
-    });
-
-    document.getElementById('settings-export-themes').addEventListener('click', () => {
-      const themes = state.get('themes.themes') || [];
-      const codes = state.get('codebook.codes') || [];
-      const codings = state.get('codings') || {};
-      downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
-    });
+      const close2 = () => {
+        state2.set("ui.modal", null, { trackDirty: false });
+      };
+      document.getElementById("settings-close").addEventListener("click", close2);
+      document.getElementById("settings-cancel").addEventListener("click", close2);
+      document.getElementById("settings-save").addEventListener("click", () => {
+        const name = document.getElementById("settings-name").value.trim();
+        const newUser = { ...user, displayName: name, color: selectedColor };
+        state2.set("user", newUser, { trackDirty: false });
+        storeSet("koali-user", JSON.stringify(newUser));
+        if (name && name !== user.displayName && active.session) ops().setUserName(active.session.engine.user, name);
+        const projName = document.getElementById("settings-project-name").value.trim();
+        const projDesc = document.getElementById("settings-project-desc").value.trim();
+        const changes = {};
+        if (projName && projName !== project.name) changes.name = projName;
+        if (projDesc !== (project.description || "")) changes.description = projDesc;
+        if (Object.keys(changes).length) ops().setProjectInfo(changes);
+        close2();
+      });
+      document.getElementById("settings-save-all").addEventListener("click", () => {
+        active.session?.flush();
+      });
+      document.getElementById("settings-export-codebook").addEventListener("click", () => {
+        const codes = state2.get("codebook.codes") || [];
+        const header = "Code Name,Description,Color,Parent,Created";
+        const rows = codes.filter((c) => !c.deleted).map((c) => {
+          const parent = c.parentId ? codes.find((p) => p.id === c.parentId)?.name || "" : "";
+          return [csvEscape(c.name), csvEscape(c.description), c.color, csvEscape(parent), c.created].join(",");
+        });
+        downloadCSV([header, ...rows].join("\n"), "codebook.csv");
+      });
+      const refiButtons = ["settings-export-qdpx", "settings-export-qdc", "settings-import-qdc"].map((id) => document.getElementById(id));
+      async function runExport(button, busyLabel, task, failure = { status: "Export failed", message: "Koali couldn’t export this project." }) {
+        const label = button.textContent;
+        refiButtons.forEach((b) => {
+          b.disabled = true;
+        });
+        button.textContent = busyLabel;
+        try {
+          await task();
+        } catch (e) {
+          console.error(`REFI-QDA: ${failure.status}`, e);
+          state2.set("ui.status", failure.status, { trackDirty: false });
+          alert(`${failure.message} ${e.message || e}`);
+        } finally {
+          refiButtons.forEach((b) => {
+            if (b.isConnected) b.disabled = false;
+          });
+          if (button.isConnected) button.textContent = label;
+        }
+      }
+      document.getElementById("settings-export-qdpx").addEventListener("click", (ev) => {
+        const pdfAsText = !document.getElementById("settings-qdpx-pdf-source").checked;
+        const crlf = document.getElementById("settings-qdpx-crlf").checked;
+        runExport(ev.currentTarget, "Exporting…", () => exportProjectQdpx(state2, storage2, { pdfAsText, crlf }));
+      });
+      document.getElementById("settings-export-qdc").addEventListener("click", (ev) => {
+        runExport(ev.currentTarget, "Exporting…", () => exportCodebookQdc(state2));
+      });
+      document.getElementById("settings-import-qdc").addEventListener("click", (ev) => {
+        runExport(ev.currentTarget, "Importing…", () => importCodebookFlow(state2), { status: "Import failed", message: "Koali couldn’t import the codebook." });
+      });
+      document.getElementById("settings-export-segments").addEventListener("click", () => {
+        const codings = active.session?.exportCodings() || state2.get("codings") || {};
+        const sources = state2.get("sources.manifest") || [];
+        const codes = state2.get("codebook.codes") || [];
+        downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state2, id)), "coded-segments.csv");
+      });
+      document.getElementById("settings-export-notes").addEventListener("click", () => {
+        const items = state2.get("notes.items") || {};
+        const notes = Object.values(items);
+        downloadCSV(notesToCSV(notes, (id) => coderName(state2, id)), "notes.csv");
+      });
+      document.getElementById("settings-export-themes").addEventListener("click", () => {
+        const themes = state2.get("themes.themes") || [];
+        const codes = state2.get("codebook.codes") || [];
+        const codings = state2.get("codings") || {};
+        downloadCSV(themesToCSV(themes, codes, codings, (id) => coderName(state2, id)), "themes.csv");
+      });
+    }
   }
-}
 
-function renderMembers(project) {
-  const members = (project && project.members) || [];
-  if (members.length === 0) return '<div style="color:var(--text-muted);font-size:13px;">No team members added. All users have full access.</div>';
-  return members.map(m =>
-    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px;">
-      <span>${escapeHtml(m.userId)}</span>
-      <span style="color:var(--text-secondary);">(${m.role})</span>
-    </div>`
-  ).join('');
-}
+  // app/js/components/explorer.js
+  function initExplorer(state2) {
+    const codeListEl = document.getElementById("explorer-code-list");
+    const filterEl = document.getElementById("explorer-code-filter");
+    const contentEl = document.getElementById("explorer-content");
+    const toolbarEl = document.getElementById("explorer-toolbar");
+    const selectedCodeIds = /* @__PURE__ */ new Set();
+    let sortBy = "source";
+    let mode = "browse";
+    const reviewCount = () => {
+      const r = state2.get("review") || {};
+      return (r.unplaced || []).length + (r.toCheck || []).length;
+    };
+    function renderToolbar() {
+      const n = reviewCount();
+      if (mode === "check" && !n) mode = "browse";
+      toolbarEl.innerHTML = `
+      <button class="mode-btn ${mode === "browse" ? "active" : ""}" data-mode="browse">Browse</button>
+      <button class="mode-btn ${mode === "group" ? "active" : ""}" data-mode="group">Group into Themes</button>
+      ${n ? `<button class="mode-btn ${mode === "check" ? "active" : ""}" data-mode="check">Needs checking (${n})</button>` : ""}
+      <div class="explorer-sep"></div>
+      <label style="font-size:12px;color:var(--text-muted);">Sort:</label>
+      <select class="explorer-sort-select">
+        <option value="source" ${sortBy === "source" ? "selected" : ""}>Source</option>
+        <option value="date" ${sortBy === "date" ? "selected" : ""}>Date</option>
+        <option value="code" ${sortBy === "code" ? "selected" : ""}>Code</option>
+      </select>
+    `;
+      toolbarEl.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mode = btn.dataset.mode;
+          renderToolbar();
+          renderCodeList();
+          renderContent();
+        });
+      });
+      toolbarEl.querySelector(".explorer-sort-select").addEventListener("change", (e) => {
+        sortBy = e.target.value;
+        renderContent();
+      });
+    }
+    function renderCodeList() {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const counts = countSegmentsByCode(state2.get("codings") || {});
+      const filter = (filterEl.value || "").trim().toLowerCase();
+      codeListEl.innerHTML = "";
+      for (const code of codes) {
+        if (filter && !code.name.toLowerCase().includes(filter)) continue;
+        const count = counts[code.id] || 0;
+        const item = document.createElement("div");
+        item.className = "explorer-code-item" + (selectedCodeIds.has(code.id) ? " selected" : "");
+        if (mode === "group") {
+          item.draggable = true;
+          item.dataset.codeId = code.id;
+        }
+        item.innerHTML = `
+        <span class="code-color" style="background:${safeColor(code.color, "#999")}"></span>
+        <span class="code-name">${escapeHtml(code.name)}</span>
+        <span class="code-count">${count}</span>
+      `;
+        item.addEventListener("click", () => {
+          if (mode === "browse") {
+            if (selectedCodeIds.has(code.id)) {
+              selectedCodeIds.delete(code.id);
+            } else {
+              selectedCodeIds.add(code.id);
+            }
+            renderCodeList();
+            renderContent();
+          }
+        });
+        if (mode === "group") {
+          item.addEventListener("dragstart", (e) => {
+            e.dataTransfer.setData("text/plain", code.id);
+          });
+        }
+        codeListEl.appendChild(item);
+      }
+      if (codes.length === 0) {
+        codeListEl.innerHTML = '<div class="empty-state" style="padding:16px;font-size:13px;">No codes yet.</div>';
+      }
+    }
+    function getSegments() {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const codeMap = {};
+      for (const c of codes) codeMap[c.id] = c;
+      const allCodings = state2.get("codings") || {};
+      const sources = state2.get("sources.manifest") || [];
+      const sourceMap = {};
+      for (const s of sources) sourceMap[s.id] = s;
+      const segments = [];
+      for (const [sourceId, coding] of Object.entries(allCodings)) {
+        for (const seg of coding.segments || []) {
+          if (selectedCodeIds.has(seg.codeId)) {
+            const src = sourceMap[sourceId];
+            segments.push({ ...seg, sourceId, sourceName: src?.title || src?.originalName || src?.filename || sourceId });
+          }
+        }
+      }
+      if (sortBy === "date") {
+        segments.sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+      } else if (sortBy === "code") {
+        segments.sort((a, b) => (codeMap[a.codeId]?.name || "").localeCompare(codeMap[b.codeId]?.name || ""));
+      } else {
+        segments.sort((a, b) => a.sourceName.localeCompare(b.sourceName) || (a.start?.offset || 0) - (b.start?.offset || 0));
+      }
+      return { segments, codeMap };
+    }
+    function renderBrowse() {
+      if (selectedCodeIds.size === 0) {
+        contentEl.innerHTML = '<div class="empty-state">Select one or more codes from the left to explore segments.</div>';
+        return;
+      }
+      const { segments, codeMap } = getSegments();
+      if (segments.length === 0) {
+        contentEl.innerHTML = '<div class="empty-state">No segments found for the selected codes.</div>';
+        return;
+      }
+      contentEl.innerHTML = "";
+      for (const seg of segments) {
+        const code = codeMap[seg.codeId];
+        const card = document.createElement("div");
+        card.className = "explorer-segment-card";
+        card.innerHTML = `
+        <div class="explorer-segment-meta">
+          <span class="explorer-segment-source">${escapeHtml(seg.sourceName)}</span>
+          ${seg.speaker ? `<span class="explorer-segment-speaker">${escapeHtml(seg.speaker)}</span>` : ""}
+        </div>
+        <div class="explorer-segment-text">${escapeHtml(seg.text || "")}</div>
+        <div>
+          <span class="explorer-segment-code-chip" style="background:${safeColor(code?.color, "#999")}20;color:${safeColor(code?.color, "#999")};border:1px solid ${safeColor(code?.color, "#999")}40;">
+            ${escapeHtml(code?.name || "Unknown")}
+          </span>
+        </div>
+      `;
+        contentEl.appendChild(card);
+      }
+    }
+    function renderGroup() {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const codeMap = {};
+      for (const c of codes) codeMap[c.id] = c;
+      const existingThemes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      contentEl.innerHTML = "";
+      for (const theme of existingThemes) {
+        contentEl.appendChild(renderGroupZone(theme, codeMap));
+      }
+      const newZone = document.createElement("div");
+      newZone.className = "explorer-group-zone";
+      newZone.innerHTML = '<span class="explorer-group-zone-label">Drop codes here to create a new theme...</span>';
+      newZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        newZone.classList.add("drag-over");
+      });
+      newZone.addEventListener("dragleave", () => newZone.classList.remove("drag-over"));
+      newZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        newZone.classList.remove("drag-over");
+        const codeId = e.dataTransfer.getData("text/plain");
+        if (!codeId || !codeMap[codeId]) return;
+        const name = prompt("Theme name:");
+        if (!name) return;
+        ops().createTheme({ name, color: nextThemeColor(), codeIds: [codeId] });
+        renderContent();
+      });
+      contentEl.appendChild(newZone);
+      const stats = document.createElement("div");
+      stats.className = "explorer-stats";
+      const assignedCount = new Set(existingThemes.flatMap((t) => t.codeIds)).size;
+      stats.textContent = `${existingThemes.length} themes · ${assignedCount} of ${codes.length} codes assigned`;
+      contentEl.appendChild(stats);
+    }
+    function renderGroupZone(theme, codeMap) {
+      const zone = document.createElement("div");
+      zone.className = "explorer-group-zone";
+      zone.style.borderColor = theme.color || "var(--border)";
+      const header = document.createElement("div");
+      header.style.cssText = "width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;";
+      header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${safeColor(theme.color, "#999")};flex-shrink:0;"></span>
+      <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
+      zone.appendChild(header);
+      for (const codeId of theme.codeIds || []) {
+        const code = codeMap[codeId];
+        if (!code) continue;
+        const chip = document.createElement("span");
+        chip.className = "explorer-group-chip";
+        chip.innerHTML = `<span class="code-color" style="background:${safeColor(code.color, "#999")};width:8px;height:8px;border-radius:2px;"></span>
+        ${escapeHtml(code.name)}
+        <span class="remove" title="Remove from theme">×</span>`;
+        chip.querySelector(".remove").addEventListener("click", () => {
+          ops().removeCodesFromTheme(theme.id, [codeId]);
+          renderContent();
+        });
+        zone.appendChild(chip);
+      }
+      zone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        zone.classList.add("drag-over");
+      });
+      zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("drag-over");
+        const codeId = e.dataTransfer.getData("text/plain");
+        if (!codeId) return;
+        if (!theme.codeIds.includes(codeId) && ops().addCodesToTheme(theme.id, [codeId])) renderContent();
+      });
+      return zone;
+    }
+    function renderContent() {
+      if (mode === "group") {
+        renderGroup();
+      } else if (mode === "check") {
+        renderReview();
+      } else {
+        renderBrowse();
+      }
+    }
+    function renderReview() {
+      const review = state2.get("review") || { unplaced: [], toCheck: [] };
+      const sources = new Map((state2.get("sources.manifest") || []).map((s) => [s.id, s]));
+      const codes = new Map((state2.get("codebook.codes") || []).map((c) => [c.id, c]));
+      const item = ({ sourceId, segment }, kind) => `
+      <div class="explorer-segment">
+        <div class="explorer-segment-header">
+          <span class="code-color" style="background:${safeColor(codes.get(segment.codeId)?.color, "#999")}"></span>
+          <strong>${escapeHtml(codes.get(segment.codeId)?.name || "")}</strong>
+          <span style="color:var(--text-muted);font-size:12px;"> · ${escapeHtml(sources.get(sourceId)?.title || "")}</span>
+        </div>
+        <div class="explorer-segment-text">“${escapeHtml((segment.legacyText ?? segment.text ?? "").slice(0, 300))}”</div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          ${kind === "toCheck" ? `<button class="btn btn-small review-open" data-source-id="${escapeHtml(sourceId)}">Show in document</button>` : ""}
+          <button class="btn btn-small review-checked" data-segment-id="${escapeHtml(segment.id)}">Mark as checked</button>
+        </div>
+      </div>`;
+      contentEl.innerHTML = `
+      ${review.toCheck.length ? `<h4 style="margin:4px 0 8px;">Check the right passage is coded (${review.toCheck.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">These passages appear more than once in their document, so Koali used the closest match when the project was updated.</p>
+        ${review.toCheck.map((r) => item(r, "toCheck")).join("")}` : ""}
+      ${review.unplaced.length ? `<h4 style="margin:16px 0 8px;">Couldn’t be placed (${review.unplaced.length})</h4>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">Koali couldn’t find these passages in their document when the project was updated. They’re kept here with their text; code the passage again if you still need it.</p>
+        ${review.unplaced.map((r) => item(r, "unplaced")).join("")}` : ""}`;
+      contentEl.querySelectorAll(".review-checked").forEach((b) => b.addEventListener("click", () => ops().markChecked(b.dataset.segmentId)));
+      contentEl.querySelectorAll(".review-open").forEach((b) => b.addEventListener("click", () => {
+        document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
+        state2.set("sources.activeSourceId", b.dataset.sourceId, { trackDirty: false });
+      }));
+    }
+    filterEl.addEventListener("input", renderCodeList);
+    state2.subscribe("codebook.codes", () => {
+      renderCodeList();
+      renderContent();
+    });
+    state2.subscribe("codings", () => {
+      renderCodeList();
+      renderContent();
+    });
+    state2.subscribe("themes.themes", () => {
+      if (mode === "group") renderContent();
+    });
+    state2.subscribe("review", () => {
+      renderToolbar();
+      if (mode === "check") renderContent();
+    });
+    renderToolbar();
+    renderCodeList();
+  }
 
-// ── js/components/theme-panel.js ──
-
-function initThemePanel(state, storage) {
-  const container = document.getElementById('themes-panel');
-  if (!container) return;
-  const expandedThemes = new Set();
-
-  function render() {
-    const themes = (state.get('themes.themes') || []).filter(t => !t.deleted);
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const codings = state.get('codings') || {};
-    const sources = state.get('sources.manifest') || [];
-    const sourceMap = {};
-    for (const s of sources) sourceMap[s.id] = s;
-
-    container.innerHTML = `
+  // app/js/components/theme-panel.js
+  function initThemePanel(state2, storage2) {
+    const container = document.getElementById("themes-panel");
+    if (!container) return;
+    const expandedThemes = /* @__PURE__ */ new Set();
+    function render() {
+      const themes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const codings = state2.get("codings") || {};
+      const sources = state2.get("sources.manifest") || [];
+      const sourceMap = {};
+      for (const s of sources) sourceMap[s.id] = s;
+      container.innerHTML = `
       <div class="themes-toolbar">
         <button id="btn-new-theme" class="btn btn-small btn-primary">+ New Theme</button>
       </div>
       <div class="themes-list">
-        ${themes.length === 0 ? '<div class="empty-state" style="height:80px;font-size:13px;">No themes yet. Create a theme to group codes into higher-order patterns.</div>' : ''}
-        ${themes.map(theme => {
-          const segments = getThemeSegments(theme, codings);
-          const themeCodes = codes.filter(c => theme.codeIds.includes(c.id));
-          const isExpanded = expandedThemes.has(theme.id);
-          const codeMap = {};
-          for (const c of themeCodes) codeMap[c.id] = c;
-
-          // Group segments by code for expanded view
-          let segmentsHTML = '';
-          if (isExpanded && segments.length > 0) {
-            const groupedByCode = {};
-            for (const seg of segments) {
-              if (!groupedByCode[seg.codeId]) groupedByCode[seg.codeId] = [];
-              groupedByCode[seg.codeId].push(seg);
-            }
-            segmentsHTML = Object.entries(groupedByCode).map(([codeId, segs]) => {
-              const code = codeMap[codeId];
-              if (!code) return '';
-              return `
-                <div class="theme-segment-group" style="border-left-color:${code.color}">
+        ${themes.length === 0 ? '<div class="empty-state" style="height:80px;font-size:13px;">No themes yet. Create a theme to group codes into higher-order patterns.</div>' : ""}
+        ${themes.map((theme) => {
+        const segments = getThemeSegments(theme, codings);
+        const themeCodes = codes.filter((c) => theme.codeIds.includes(c.id));
+        const isExpanded = expandedThemes.has(theme.id);
+        const codeMap = {};
+        for (const c of themeCodes) codeMap[c.id] = c;
+        let segmentsHTML = "";
+        if (isExpanded && segments.length > 0) {
+          const groupedByCode = {};
+          for (const seg of segments) {
+            if (!groupedByCode[seg.codeId]) groupedByCode[seg.codeId] = [];
+            groupedByCode[seg.codeId].push(seg);
+          }
+          segmentsHTML = Object.entries(groupedByCode).map(([codeId, segs]) => {
+            const code = codeMap[codeId];
+            if (!code) return "";
+            return `
+                <div class="theme-segment-group" style="border-left-color:${safeColor(code.color)}">
                   <div class="theme-segment-group-header">
-                    <span class="code-color" style="background:${code.color}"></span>
+                    <span class="code-color" style="background:${safeColor(code.color)}"></span>
                     ${escapeHtml(code.name)} <span class="theme-segment-count">(${segs.length})</span>
                   </div>
-                  ${segs.map(seg => {
-                    const src = sourceMap[seg.sourceId];
-                    const text = (seg.text || '').slice(0, 150) + ((seg.text || '').length > 150 ? '...' : '');
-                    return `
-                      <div class="theme-segment-item" data-source-id="${seg.sourceId}" data-code-id="${seg.codeId}">
+                  ${segs.map((seg) => {
+              const src = sourceMap[seg.sourceId];
+              const text = (seg.text || "").slice(0, 150) + ((seg.text || "").length > 150 ? "..." : "");
+              return `
+                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}">
                         <div class="theme-segment-text">&ldquo;${escapeHtml(text)}&rdquo;</div>
                         <div class="theme-segment-meta">
-                          ${seg.speaker ? `<span class="theme-segment-speaker">${escapeHtml(seg.speaker)}</span> &middot; ` : ''}
-                          <span class="theme-segment-source">${escapeHtml(src?.title || 'Unknown source')}</span>
+                          ${seg.speaker ? `<span class="theme-segment-speaker">${escapeHtml(seg.speaker)}</span> &middot; ` : ""}
+                          <span class="theme-segment-source">${escapeHtml(src?.title || "Unknown source")}</span>
                         </div>
                       </div>
                     `;
-                  }).join('')}
+            }).join("")}
                 </div>
               `;
-            }).join('');
-          }
-
-          return `
-            <div class="theme-card${isExpanded ? ' expanded' : ''}" data-theme-id="${theme.id}">
+          }).join("");
+        }
+        return `
+            <div class="theme-card${isExpanded ? " expanded" : ""}" data-theme-id="${escapeAttr(theme.id)}">
               <div class="theme-card-header">
-                <span class="theme-color-swatch" style="background:${theme.color}"></span>
+                <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
                 <span class="theme-name">${escapeHtml(theme.name)}</span>
                 <span class="theme-stats">${themeCodes.length} codes &middot; ${segments.length} segments</span>
-                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${theme.id}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
+                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? "Collapse" : "Explore segments"}">${isExpanded ? "&#9650;" : "&#9660;"}</button>` : ""}
               </div>
-              ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ''}
+              ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ""}
               <div class="theme-codes-list">
-                ${themeCodes.map(c => `
-                  <span class="theme-code-chip" data-code-id="${c.id}">
-                    <span class="code-color" style="background:${c.color}"></span>
+                ${themeCodes.map((c) => `
+                  <span class="theme-code-chip" data-code-id="${escapeAttr(c.id)}">
+                    <span class="code-color" style="background:${safeColor(c.color)}"></span>
                     ${escapeHtml(c.name)}
-                    <span class="theme-code-remove" data-theme-id="${theme.id}" data-code-id="${c.id}" title="Remove from theme">&times;</span>
+                    <span class="theme-code-remove" data-theme-id="${escapeAttr(theme.id)}" data-code-id="${escapeAttr(c.id)}" title="Remove from theme">&times;</span>
                   </span>
-                `).join('')}
-                <button class="theme-add-code-btn btn btn-small" data-theme-id="${theme.id}">+ Add Code</button>
+                `).join("")}
+                <button class="theme-add-code-btn btn btn-small" data-theme-id="${escapeAttr(theme.id)}">+ Add Code</button>
               </div>
-              ${isExpanded ? `<div class="theme-segments">${segmentsHTML}</div>` : ''}
+              ${isExpanded ? `<div class="theme-segments">${segmentsHTML}</div>` : ""}
             </div>
           `;
-        }).join('')}
+      }).join("")}
       </div>
     `;
-
-    // New theme button
-    container.querySelector('#btn-new-theme')?.addEventListener('click', () => showThemeDialog());
-
-    // Theme card context menus
-    container.querySelectorAll('.theme-card').forEach(card => {
-      card.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showThemeContextMenu(e, card.dataset.themeId);
+      container.querySelector("#btn-new-theme")?.addEventListener("click", () => showThemeDialog());
+      container.querySelectorAll(".theme-card").forEach((card) => {
+        card.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          showThemeContextMenu(e, card.dataset.themeId);
+        });
       });
-    });
-
-    // Add code buttons
-    container.querySelectorAll('.theme-add-code-btn').forEach(btn => {
-      btn.addEventListener('click', () => showAddCodeDialog(btn.dataset.themeId));
-    });
-
-    // Remove code buttons
-    container.querySelectorAll('.theme-code-remove').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        state.pushUndo();
-        const themes = removeCodesFromTheme(
-          state.get('themes.themes'),
-          btn.dataset.themeId,
-          [btn.dataset.codeId],
-          state.get('user.id')
-        );
-        state.set('themes.themes', themes);
+      container.querySelectorAll(".theme-add-code-btn").forEach((btn) => {
+        btn.addEventListener("click", () => showAddCodeDialog(btn.dataset.themeId));
       });
-    });
-
-    // Drag-drop support: allow dropping codes onto theme cards
-    container.querySelectorAll('.theme-card').forEach(card => {
-      card.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        card.classList.add('drag-over');
+      container.querySelectorAll(".theme-code-remove").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          ops().removeCodesFromTheme(btn.dataset.themeId, [btn.dataset.codeId]);
+        });
       });
-      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-      card.addEventListener('drop', (e) => {
-        e.preventDefault();
-        card.classList.remove('drag-over');
-        const codeId = e.dataTransfer.getData('text/plain');
-        if (codeId) {
-          state.pushUndo();
-          const themes = addCodesToTheme(
-            state.get('themes.themes'),
-            card.dataset.themeId,
-            [codeId],
-            state.get('user.id')
-          );
-          state.set('themes.themes', themes);
-        }
+      container.querySelectorAll(".theme-card").forEach((card) => {
+        card.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          card.classList.add("drag-over");
+        });
+        card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+        card.addEventListener("drop", (e) => {
+          e.preventDefault();
+          card.classList.remove("drag-over");
+          const codeId = e.dataTransfer.getData("text/plain");
+          if (codeId) ops().addCodesToTheme(card.dataset.themeId, [codeId]);
+        });
       });
-    });
-
-    // Expand/collapse buttons
-    container.querySelectorAll('.theme-expand-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.dataset.themeId;
-        if (expandedThemes.has(id)) {
-          expandedThemes.delete(id);
-        } else {
-          expandedThemes.add(id);
-        }
-        render();
+      container.querySelectorAll(".theme-expand-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.themeId;
+          if (expandedThemes.has(id)) {
+            expandedThemes.delete(id);
+          } else {
+            expandedThemes.add(id);
+          }
+          render();
+        });
       });
-    });
-
-    // Segment click → navigate to source and code
-    container.querySelectorAll('.theme-segment-item').forEach(item => {
-      item.addEventListener('click', () => {
-        const sourceId = item.dataset.sourceId;
-        const codeId = item.dataset.codeId;
-        // Switch to coding tab and open source
-        document.querySelector('[data-tab="coding"]')?.click();
-        state.set('sources.activeSourceId', sourceId, { trackDirty: false });
-        state.set('ui.activeCodeId', codeId, { trackDirty: false });
+      container.querySelectorAll(".theme-segment-item").forEach((item) => {
+        item.addEventListener("click", () => {
+          const sourceId = item.dataset.sourceId;
+          const codeId = item.dataset.codeId;
+          document.querySelector('[data-tab="coding"]')?.click();
+          state2.set("sources.activeSourceId", sourceId, { trackDirty: false });
+          state2.set("ui.activeCodeId", codeId, { trackDirty: false });
+        });
       });
-    });
-  }
-
-  function showThemeDialog(existingTheme = null) {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const isEdit = !!existingTheme;
-    const selectedCodeIds = new Set(existingTheme?.codeIds || []);
-
-    const modal = document.getElementById('modal-content');
-    modal.innerHTML = `
+    }
+    function showThemeDialog(existingTheme = null) {
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
+      const isEdit = !!existingTheme;
+      const selectedCodeIds = new Set(existingTheme?.codeIds || []);
+      const modal = document.getElementById("modal-content");
+      modal.innerHTML = `
       <div class="modal-header">
-        <h2>${isEdit ? 'Edit Theme' : 'New Theme'}</h2>
+        <h2>${isEdit ? "Edit Theme" : "New Theme"}</h2>
         <button class="modal-close" id="theme-modal-close">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
           <label>Theme Name</label>
-          <input type="text" id="theme-name-input" value="${escapeHtml(existingTheme?.name || '')}" placeholder="e.g., Systemic Barriers" />
+          <input type="text" id="theme-name-input" value="${escapeHtml(existingTheme?.name || "")}" placeholder="e.g., Systemic Barriers" />
         </div>
         <div class="form-group">
           <label>Description</label>
-          <textarea id="theme-desc-input" rows="3" placeholder="Describe the pattern this theme represents...">${escapeHtml(existingTheme?.description || '')}</textarea>
+          <textarea id="theme-desc-input" rows="3" placeholder="Describe the pattern this theme represents...">${escapeHtml(existingTheme?.description || "")}</textarea>
         </div>
         <div class="form-group">
           <label>Color</label>
           <div class="color-picker-grid" id="theme-color-picker">
-            ${['#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1','#EF4444','#10B981','#3B82F6','#F97316','#84CC16','#E63946','#457B9D','#2A9D8F','#E9C46A','#264653','#6A4C93'].map(c => `
-              <span class="color-swatch${c === (existingTheme?.color || '#8B5CF6') ? ' selected' : ''}" data-color="${c}" style="background:${c}"></span>
-            `).join('')}
+            ${["#8B5CF6", "#EC4899", "#14B8A6", "#F59E0B", "#6366F1", "#EF4444", "#10B981", "#3B82F6", "#F97316", "#84CC16", "#E63946", "#457B9D", "#2A9D8F", "#E9C46A", "#264653", "#6A4C93"].map((c) => `
+              <span class="color-swatch${c === (existingTheme?.color || "#8B5CF6") ? " selected" : ""}" data-color="${c}" style="background:${c}"></span>
+            `).join("")}
           </div>
         </div>
         <div class="form-group">
           <label>Associated Codes</label>
           <div class="theme-code-selector" id="theme-code-selector">
-            ${codes.map(c => `
+            ${codes.map((c) => `
               <label class="theme-code-option">
-                <input type="checkbox" value="${c.id}" ${selectedCodeIds.has(c.id) ? 'checked' : ''} />
-                <span class="code-color" style="background:${c.color}"></span>
+                <input type="checkbox" value="${escapeAttr(c.id)}" ${selectedCodeIds.has(c.id) ? "checked" : ""} />
+                <span class="code-color" style="background:${safeColor(c.color)}"></span>
                 ${escapeHtml(c.name)}
               </label>
-            `).join('')}
-            ${codes.length === 0 ? '<div style="color:var(--text-muted);font-size:13px;">No codes created yet.</div>' : ''}
+            `).join("")}
+            ${codes.length === 0 ? '<div style="color:var(--text-muted);font-size:13px;">No codes created yet.</div>' : ""}
           </div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="theme-cancel-btn">Cancel</button>
-        <button class="btn btn-primary" id="theme-save-btn">${isEdit ? 'Save Changes' : 'Create Theme'}</button>
+        <button class="btn btn-primary" id="theme-save-btn">${isEdit ? "Save Changes" : "Create Theme"}</button>
       </div>
     `;
-
-    state.set('ui.modal', 'theme-editor', { trackDirty: false });
-
-    let selectedColor = existingTheme?.color || '#8B5CF6';
-
-    modal.querySelectorAll('.color-swatch').forEach(sw => {
-      sw.addEventListener('click', () => {
-        modal.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
-        sw.classList.add('selected');
-        selectedColor = sw.dataset.color;
+      state2.set("ui.modal", "theme-editor", { trackDirty: false });
+      let selectedColor = existingTheme?.color || "#8B5CF6";
+      modal.querySelectorAll(".color-swatch").forEach((sw) => {
+        sw.addEventListener("click", () => {
+          modal.querySelectorAll(".color-swatch").forEach((s) => s.classList.remove("selected"));
+          sw.classList.add("selected");
+          selectedColor = sw.dataset.color;
+        });
       });
-    });
-
-    modal.querySelector('#theme-modal-close').addEventListener('click', () => {
-      state.set('ui.modal', null, { trackDirty: false });
-    });
-
-    modal.querySelector('#theme-cancel-btn').addEventListener('click', () => {
-      state.set('ui.modal', null, { trackDirty: false });
-    });
-
-    modal.querySelector('#theme-save-btn').addEventListener('click', () => {
-      const name = modal.querySelector('#theme-name-input').value.trim();
-      if (!name) { alert('Please enter a theme name.'); return; }
-      const description = modal.querySelector('#theme-desc-input').value.trim();
-      const checkedCodes = [...modal.querySelectorAll('#theme-code-selector input:checked')].map(cb => cb.value);
-
-      state.pushUndo();
-
-      if (isEdit) {
-        const themes = updateTheme(state.get('themes.themes'), existingTheme.id, {
-          name, description, color: selectedColor, codeIds: checkedCodes
-        }, state.get('user.id'));
-        state.set('themes.themes', themes);
-      } else {
-        const theme = createTheme(name, description, selectedColor, checkedCodes, state.get('user.id'));
-        const themes = [...(state.get('themes.themes') || []), theme];
-        state.set('themes.themes', themes);
+      modal.querySelector("#theme-modal-close").addEventListener("click", () => {
+        state2.set("ui.modal", null, { trackDirty: false });
+      });
+      modal.querySelector("#theme-cancel-btn").addEventListener("click", () => {
+        state2.set("ui.modal", null, { trackDirty: false });
+      });
+      modal.querySelector("#theme-save-btn").addEventListener("click", () => {
+        const name = modal.querySelector("#theme-name-input").value.trim();
+        if (!name) {
+          alert("Please enter a theme name.");
+          return;
+        }
+        if (readOnlyStop()) return;
+        const description = modal.querySelector("#theme-desc-input").value.trim();
+        const checkedCodes = [...modal.querySelectorAll("#theme-code-selector input:checked")].map((cb) => cb.value);
+        if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes });
+        else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes });
+        state2.set("ui.modal", null, { trackDirty: false });
+      });
+    }
+    function showAddCodeDialog(themeId) {
+      const themes = state2.get("themes.themes") || [];
+      const theme = themes.find((t) => t.id === themeId);
+      if (!theme) return;
+      const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted && !theme.codeIds.includes(c.id));
+      if (codes.length === 0) {
+        alert("All codes are already in this theme.");
+        return;
       }
-
-      state.set('ui.modal', null, { trackDirty: false });
-    });
-  }
-
-  function showAddCodeDialog(themeId) {
-    const themes = state.get('themes.themes') || [];
-    const theme = themes.find(t => t.id === themeId);
-    if (!theme) return;
-
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted && !theme.codeIds.includes(c.id));
-    if (codes.length === 0) { alert('All codes are already in this theme.'); return; }
-
-    const name = prompt('Add code to theme. Enter code name:\n' + codes.map(c => `  - ${c.name}`).join('\n'));
-    if (!name) return;
-    const code = codes.find(c => c.name.toLowerCase() === name.toLowerCase());
-    if (!code) { alert('Code not found.'); return; }
-
-    state.pushUndo();
-    const updated = addCodesToTheme(themes, themeId, [code.id], state.get('user.id'));
-    state.set('themes.themes', updated);
-  }
-
-  function showThemeContextMenu(e, themeId) {
-    const menu = document.getElementById('context-menu');
-    menu.innerHTML = `
+      const name = prompt("Add code to theme. Enter code name:\n" + codes.map((c) => `  - ${c.name}`).join("\n"));
+      if (!name) return;
+      const code = codes.find((c) => c.name.toLowerCase() === name.toLowerCase());
+      if (!code) {
+        alert("Code not found.");
+        return;
+      }
+      ops().addCodesToTheme(themeId, [code.id]);
+    }
+    function showThemeContextMenu(e, themeId) {
+      const menu = document.getElementById("context-menu");
+      menu.innerHTML = `
       <div class="context-menu-item" data-action="edit">Edit Theme</div>
       <div class="context-menu-sep"></div>
       <div class="context-menu-item danger" data-action="delete">Delete Theme</div>
     `;
-    menu.style.left = e.clientX + 'px';
-    menu.style.top = e.clientY + 'px';
-    menu.classList.remove('hidden');
-
-    menu.querySelectorAll('.context-menu-item').forEach(item => {
-      item.addEventListener('click', () => {
-        menu.classList.add('hidden');
-        const themes = state.get('themes.themes') || [];
-        const theme = themes.find(t => t.id === themeId);
-        if (!theme) return;
-
-        if (item.dataset.action === 'edit') {
-          showThemeDialog(theme);
-        } else if (item.dataset.action === 'delete') {
-          if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
-          state.pushUndo();
-          state.set('themes.themes', deleteTheme(themes, themeId));
-        }
-      }, { once: true });
-    });
-  }
-
-  // Subscribe to state changes
-  state.subscribe('themes', render);
-  state.subscribe('codebook.codes', render);
-  state.subscribe('codings', render);
-
-  render();
-}
-
-/**
- * Render theme badges on a code node (called from code-panel).
- */
-function getThemeBadgesForCode(themes, codeId) {
-  return getThemesForCode(themes || [], codeId);
-}
-
-// ── js/components/explorer.js ──
-
-// Explorer module version — kept in sync with koali.js bundled version.
-// The app loads koali.js directly; this file exists for the ES module build path.
-
-function initExplorer(state) {
-  const codeListEl = document.getElementById('explorer-code-list');
-  const filterEl = document.getElementById('explorer-code-filter');
-  const contentEl = document.getElementById('explorer-content');
-  const toolbarEl = document.getElementById('explorer-toolbar');
-  const selectedCodeIds = new Set();
-  let sortBy = 'source';
-  let mode = 'browse';
-
-  function renderToolbar() {
-    toolbarEl.innerHTML = `
-      <button class="mode-btn ${mode === 'browse' ? 'active' : ''}" data-mode="browse">Browse</button>
-      <button class="mode-btn ${mode === 'group' ? 'active' : ''}" data-mode="group">Group into Themes</button>
-      <div class="explorer-sep"></div>
-      <label style="font-size:12px;color:var(--text-muted);">Sort:</label>
-      <select class="explorer-sort-select">
-        <option value="source" ${sortBy === 'source' ? 'selected' : ''}>Source</option>
-        <option value="date" ${sortBy === 'date' ? 'selected' : ''}>Date</option>
-        <option value="code" ${sortBy === 'code' ? 'selected' : ''}>Code</option>
-      </select>
-    `;
-    toolbarEl.querySelectorAll('.mode-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        mode = btn.dataset.mode;
-        renderToolbar();
-        renderCodeList();
-        renderContent();
-      });
-    });
-    toolbarEl.querySelector('.explorer-sort-select').addEventListener('change', (e) => {
-      sortBy = e.target.value;
-      renderContent();
-    });
-  }
-
-  function renderCodeList() {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const counts = countSegmentsByCode(state.get('codings') || {});
-    const filter = (filterEl.value || '').trim().toLowerCase();
-
-    codeListEl.innerHTML = '';
-    for (const code of codes) {
-      if (filter && !code.name.toLowerCase().includes(filter)) continue;
-      const count = counts[code.id] || 0;
-
-      const item = document.createElement('div');
-      item.className = 'explorer-code-item' + (selectedCodeIds.has(code.id) ? ' selected' : '');
-      if (mode === 'group') {
-        item.draggable = true;
-        item.dataset.codeId = code.id;
-      }
-      item.innerHTML = `
-        <span class="code-color" style="background:${code.color || '#999'}"></span>
-        <span class="code-name">${code.name}</span>
-        <span class="code-count">${count}</span>
-      `;
-      item.addEventListener('click', () => {
-        if (mode === 'browse') {
-          if (selectedCodeIds.has(code.id)) {
-            selectedCodeIds.delete(code.id);
-          } else {
-            selectedCodeIds.add(code.id);
+      menu.style.left = e.clientX + "px";
+      menu.style.top = e.clientY + "px";
+      menu.classList.remove("hidden");
+      menu.querySelectorAll(".context-menu-item").forEach((item) => {
+        item.addEventListener("click", () => {
+          menu.classList.add("hidden");
+          const themes = state2.get("themes.themes") || [];
+          const theme = themes.find((t) => t.id === themeId);
+          if (!theme) return;
+          if (item.dataset.action === "edit") {
+            showThemeDialog(theme);
+          } else if (item.dataset.action === "delete") {
+            if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
+            ops().deleteTheme(themeId);
           }
-          renderCodeList();
-          renderContent();
-        }
+        }, { once: true });
       });
-      if (mode === 'group') {
-        item.addEventListener('dragstart', (e) => {
-          e.dataTransfer.setData('text/plain', code.id);
-        });
-      }
-      codeListEl.appendChild(item);
     }
-
-    if (codes.length === 0) {
-      codeListEl.innerHTML = '<div class="empty-state" style="padding:16px;font-size:13px;">No codes yet.</div>';
-    }
+    state2.subscribe("themes", render);
+    state2.subscribe("codebook.codes", render);
+    state2.subscribe("codings", render);
+    render();
   }
 
-
-  function getSegments() {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const codeMap = {};
-    for (const c of codes) codeMap[c.id] = c;
-
-    const allCodings = state.get('codings') || {};
-    const sources = state.get('sources.manifest') || [];
-    const sourceMap = {};
-    for (const s of sources) sourceMap[s.id] = s;
-
-    const segments = [];
-    for (const [sourceId, coding] of Object.entries(allCodings)) {
-      for (const seg of (coding.segments || [])) {
-        if (selectedCodeIds.has(seg.codeId)) {
-          const src = sourceMap[sourceId];
-          segments.push({ ...seg, sourceId, sourceName: src?.title || src?.originalName || src?.filename || sourceId });
-        }
-      }
+  // app/js/components/collab.js
+  function initCollab(state2) {
+    const presenceEl = document.getElementById("presence");
+    const filterEl = document.getElementById("coder-filter");
+    const changesBtn = document.getElementById("btn-changes");
+    function renderPresence() {
+      const sync = state2.get("ui.sync");
+      const here = (sync?.here || []).filter((h) => h.userId);
+      const byUser = /* @__PURE__ */ new Map();
+      for (const h of here) byUser.set(h.userId, h);
+      const me = active.session?.engine.user;
+      presenceEl.innerHTML = [...byUser.values()].map((h) => {
+        const name = coderName(state2, h.userId);
+        const self = h.userId === me;
+        const initials = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+        return `<span class="presence-chip" title="${escapeHtml(self ? "You, on another computer" : `${name} has this project open`)}">${escapeHtml(initials)}</span>`;
+      }).join("");
     }
-
-    if (sortBy === 'date') {
-      segments.sort((a, b) => (b.created || 0) - (a.created || 0));
-    } else if (sortBy === 'code') {
-      segments.sort((a, b) => (codeMap[a.codeId]?.name || '').localeCompare(codeMap[b.codeId]?.name || ''));
-    } else {
-      segments.sort((a, b) => a.sourceName.localeCompare(b.sourceName) || (a.start?.offset || 0) - (b.start?.offset || 0));
+    state2.subscribe("ui.sync", renderPresence);
+    state2.subscribe("project", renderPresence);
+    function renderFilter() {
+      const project = state2.get("project") || {};
+      const coders = state2.get("coders") || [];
+      const locked = !!project.independentForMe;
+      const value = locked ? "me" : state2.get("ui.coderFilter") || "all";
+      const me = active.session?.engine.user;
+      filterEl.innerHTML = `
+      <option value="all">Coding from everyone</option>
+      <option value="me">Only my coding</option>
+      ${coders.filter((c) => c.id !== me).map((c) => `<option value="${escapeHtml(c.id)}">Only ${escapeHtml(coderName(state2, c.id))}</option>`).join("")}`;
+      filterEl.value = [...filterEl.options].some((o) => o.value === value) ? value : "all";
+      filterEl.disabled = locked;
+      filterEl.title = locked ? "Independent coding is on: you see only your own coding until the lead turns it off." : "Whose coded passages to show";
+      filterEl.classList.toggle("hidden", !locked && coders.length < 2);
     }
-    return { segments, codeMap };
-  }
-
-  function renderBrowse() {
-    if (selectedCodeIds.size === 0) {
-      contentEl.innerHTML = '<div class="empty-state">Select one or more codes from the left to explore segments.</div>';
-      return;
-    }
-    const { segments, codeMap } = getSegments();
-    if (segments.length === 0) {
-      contentEl.innerHTML = '<div class="empty-state">No segments found for the selected codes.</div>';
-      return;
-    }
-    contentEl.innerHTML = '';
-    for (const seg of segments) {
-      const code = codeMap[seg.codeId];
-      const card = document.createElement('div');
-      card.className = 'explorer-segment-card';
-      card.innerHTML = `
-        <div class="explorer-segment-meta">
-          <span class="explorer-segment-source">${escapeHtml(seg.sourceName)}</span>
-          ${seg.speaker ? `<span class="explorer-segment-speaker">${escapeHtml(seg.speaker)}</span>` : ''}
-        </div>
-        <div class="explorer-segment-text">${escapeHtml(seg.text || '')}</div>
-        <div>
-          <span class="explorer-segment-code-chip" style="background:${code?.color || '#999'}20;color:${code?.color || '#999'};border:1px solid ${code?.color || '#999'}40;">
-            ${code?.name || 'Unknown'}
-          </span>
-        </div>
-      `;
-      contentEl.appendChild(card);
-    }
-  }
-
-  function renderGroup() {
-    const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
-    const codeMap = {};
-    for (const c of codes) codeMap[c.id] = c;
-    const existingThemes = (state.get('themes.themes') || []).filter(t => !t.deleted);
-
-    contentEl.innerHTML = '';
-    for (const theme of existingThemes) {
-      contentEl.appendChild(renderGroupZone(theme, codeMap));
-    }
-
-    const newZone = document.createElement('div');
-    newZone.className = 'explorer-group-zone';
-    newZone.innerHTML = '<span class="explorer-group-zone-label">Drop codes here to create a new theme...</span>';
-    newZone.addEventListener('dragover', (e) => { e.preventDefault(); newZone.classList.add('drag-over'); });
-    newZone.addEventListener('dragleave', () => newZone.classList.remove('drag-over'));
-    newZone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      newZone.classList.remove('drag-over');
-      const codeId = e.dataTransfer.getData('text/plain');
-      if (!codeId || !codeMap[codeId]) return;
-      const name = prompt('Theme name:');
-      if (!name) return;
-      const theme = createTheme(name, '', null, [codeId], state.get('user.id'));
-      const themes = [...(state.get('themes.themes') || []), theme];
-      state.set('themes.themes', themes);
-      renderContent();
+    filterEl.addEventListener("change", () => {
+      state2.set("ui.coderFilter", filterEl.value, { trackDirty: false });
+      active.session?.refresh();
     });
-    contentEl.appendChild(newZone);
-
-    const stats = document.createElement('div');
-    stats.className = 'explorer-stats';
-    const assignedCount = new Set(existingThemes.flatMap(t => t.codeIds)).size;
-    stats.textContent = `${existingThemes.length} themes \u00B7 ${assignedCount} of ${codes.length} codes assigned`;
-    contentEl.appendChild(stats);
+    state2.subscribe("coders", renderFilter);
+    state2.subscribe("project", renderFilter);
+    const show2 = (v) => {
+      if (v == null) return "<em>(empty)</em>";
+      const t = typeof v === "string" && /<[a-z][\s\S]*>/i.test(v) ? htmlToPlainText(v) : String(v);
+      return escapeHtml(t.length > 400 ? `${t.slice(0, 400)}…` : t);
+    };
+    function counts() {
+      const s = active.session;
+      if (!s) return 0;
+      const me = s.view.canon(s.engine.user);
+      return s.otherVersions().filter((o) => o.current.u === me || o.others.some((x2) => x2.u === me)).length;
+    }
+    function renderBadge() {
+      const n = counts();
+      changesBtn.dataset.count = n ? String(n) : "";
+      changesBtn.title = n ? `Recent changes: ${n} edit${n === 1 ? "" : "s"} made at the same time as a teammate’s` : "Recent changes";
+    }
+    state2.subscribe("codebook", renderBadge);
+    state2.subscribe("notes", renderBadge);
+    state2.subscribe("sources", renderBadge);
+    function openChanges() {
+      const s = active.session;
+      if (!s) return;
+      const versions = s.otherVersions();
+      const deleted = s.recentlyDeleted();
+      const notes = state2.get("ui.historyNotes") || [];
+      const name = (u) => escapeHtml(coderName(state2, u));
+      const modal = document.getElementById("modal-content");
+      modal.innerHTML = `
+      <div class="modal-header"><h2>Recent changes</h2><button class="modal-close" id="rc-close">&times;</button></div>
+      <div class="modal-body refi-report">
+        ${versions.length ? `<h4>Edited at the same time</h4>
+          <p>When two people change the same thing before seeing each other’s change, the later one is kept. The other version is here if you want it back.</p>
+          ${versions.map((o, i2) => `
+            <div class="rc-item">
+              <div><strong>${escapeHtml(o.label)}</strong> (${escapeHtml(o.field)})</div>
+              <div class="rc-version"><span class="rc-who">Now, by ${name(o.current.u)}:</span> ${show2(o.current.v)}</div>
+              ${o.others.map((x2, j) => `<div class="rc-version"><span class="rc-who">${name(x2.u)}’s version:</span> ${show2(x2.v)} <button class="btn btn-small rc-use" data-i="${i2}" data-j="${j}">Use this version</button></div>`).join("")}
+            </div>`).join("")}` : ""}
+        ${deleted.length ? `<h4>Deleted in the last 30 days</h4>
+          ${deleted.map((d, i2) => `<div class="rc-item">${escapeHtml(d.label)} <span class="rc-who">deleted by ${name(d.by)}, ${escapeHtml(new Date(d.at).toLocaleString())}</span> <button class="btn btn-small rc-restore" data-i="${i2}">Restore</button></div>`).join("")}` : ""}
+        ${notes.length ? `<h4>Not undone</h4><ul class="refi-report-notes">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
+        ${!versions.length && !deleted.length && !notes.length ? "<p>Nothing to show: no edits made at the same time as a teammate’s, and nothing deleted lately.</p>" : ""}
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" id="rc-done">Done</button></div>`;
+      state2.set("ui.modal", "recent-changes", { trackDirty: false });
+      const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+      modal.querySelector("#rc-close").addEventListener("click", close2);
+      modal.querySelector("#rc-done").addEventListener("click", close2);
+      modal.querySelectorAll(".rc-use").forEach((b) => b.addEventListener("click", () => {
+        const o = versions[Number(b.dataset.i)];
+        s.ops.useVersion(o.key, o.field, o.others[Number(b.dataset.j)].v);
+        openChanges();
+      }));
+      modal.querySelectorAll(".rc-restore").forEach((b) => b.addEventListener("click", () => {
+        const d = deleted[Number(b.dataset.i)];
+        s.ops.useVersion(d.key, "deleted", false);
+        openChanges();
+      }));
+    }
+    changesBtn.addEventListener("click", openChanges);
+    renderPresence();
+    renderFilter();
+    renderBadge();
   }
 
-  function renderGroupZone(theme, codeMap) {
-    const zone = document.createElement('div');
-    zone.className = 'explorer-group-zone';
-    zone.style.borderColor = theme.color || 'var(--border)';
-
-    const header = document.createElement('div');
-    header.style.cssText = 'width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;';
-    header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${theme.color || '#999'};flex-shrink:0;"></span>
-      <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
-    zone.appendChild(header);
-
-    for (const codeId of (theme.codeIds || [])) {
-      const code = codeMap[codeId];
-      if (!code) continue;
-      const chip = document.createElement('span');
-      chip.className = 'explorer-group-chip';
-      chip.innerHTML = `<span class="code-color" style="background:${code.color || '#999'};width:8px;height:8px;border-radius:2px;"></span>
-        ${escapeHtml(code.name)}
-        <span class="remove" title="Remove from theme">\u00D7</span>`;
-      chip.querySelector('.remove').addEventListener('click', () => {
-        const themes = state.get('themes.themes') || [];
-        const t = themes.find(th => th.id === theme.id);
-        if (t) {
-          t.codeIds = t.codeIds.filter(id => id !== codeId);
-          t.modified = new Date().toISOString();
-          state.set('themes.themes', [...themes]);
-          renderContent();
-        }
+  // app/js/app.js
+  var state = new KoaliState();
+  var storage = new KoaliStorage(state);
+  state.subscribe("ui.view", (view) => {
+    document.getElementById("home-view").classList.toggle("hidden", view !== "home");
+    document.getElementById("workspace-view").classList.toggle("hidden", view !== "workspace");
+    if (view === "workspace") {
+      if (active.session) storage.dirHandle = active.session.root;
+      initWorkspace();
+    }
+  });
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      const tabId = `tab-${btn.dataset.tab}`;
+      document.getElementById(tabId).classList.add("active");
+      state.set("ui.activeTab", btn.dataset.tab, { trackDirty: false });
+    });
+  });
+  state.subscribe("sources.manifest", (sources) => {
+    document.getElementById("status-sources").textContent = `Sources: ${(sources || []).length}`;
+  });
+  state.subscribe("codebook.codes", (codes) => {
+    document.getElementById("status-codes").textContent = `Codes: ${(codes || []).length}`;
+  });
+  state.subscribe("codings", (codings) => {
+    let total = 0;
+    for (const src of Object.values(codings || {})) {
+      total += (src.segments || []).length;
+    }
+    document.getElementById("status-segments").textContent = `Segments: ${total}`;
+  });
+  state.subscribe("themes.themes", (themes) => {
+    const count = (themes || []).filter((t) => !t.deleted).length;
+    document.getElementById("status-themes").textContent = `Themes: ${count}`;
+  });
+  state.subscribe("ui.status", (status) => {
+    document.getElementById("status-save").textContent = status || "Ready";
+  });
+  state.subscribe("ui.sync", (sync) => {
+    const dot = document.getElementById("sync-status");
+    if (!sync || !dot) return;
+    let colour = "var(--success)", title = "Saved";
+    if (sync.readOnly === "other-tab") {
+      colour = "var(--text-muted)";
+      title = "Read-only: this project is open in another tab";
+    } else if (sync.readOnly) {
+      colour = "var(--danger)";
+      title = "Read-only: saved by a newer version of Koali. Reload to update.";
+    } else if (sync.error) {
+      colour = "var(--danger)";
+      title = `Couldn’t save (${sync.error}); trying again`;
+    } else if (sync.dirty) {
+      colour = "var(--warning, #E9C46A)";
+      title = "Saving…";
+    }
+    if (!sync.readOnly && (sync.unreadable || sync.torn || sync.missingTexts?.length)) title += " · some files are still syncing to this computer";
+    if (sync.lastPoll) title += ` · checked for changes at ${new Date(sync.lastPoll).toLocaleTimeString()}`;
+    dot.style.color = colour;
+    dot.title = title;
+    const banner = document.getElementById("sync-banner");
+    if (banner) {
+      let msg = "", danger = false;
+      if (sync.readOnly === "other-tab") msg = "This project is open in another tab or window on this computer. This one is read-only: changes made here aren’t saved.";
+      else if (sync.readOnly) {
+        msg = "Someone saved this project with a newer version of Koali, so it’s read-only here. Reload the page to update Koali.";
+        danger = true;
+      } else if (sync.saveFailures >= 2) {
+        msg = `Koali can’t save to the project folder (${sync.error}). It keeps trying; check the folder is still there and your cloud app is running before you close this tab.`;
+        danger = true;
+      } else if (sync.pollFailures >= 3) msg = "Koali can’t check the project folder for teammates’ changes. It keeps trying; check the folder is still there.";
+      banner.textContent = msg;
+      banner.classList.toggle("hidden", !msg);
+      banner.classList.toggle("danger", danger);
+    }
+  });
+  state.subscribe("project", (project) => {
+    if (project) {
+      document.getElementById("project-name").textContent = project.name;
+      document.title = `${project.name} — Koali`;
+    }
+  });
+  state.subscribe("user", (user) => {
+    document.getElementById("user-display").textContent = user?.displayName || "";
+  });
+  state.subscribe("ui.modal", (modal) => {
+    const overlay = document.getElementById("modal-overlay");
+    if (modal) {
+      overlay.classList.remove("hidden");
+    } else {
+      overlay.classList.add("hidden");
+      document.getElementById("modal-content").innerHTML = "";
+      if (state.get("ui.modalLocked")) state.set("ui.modalLocked", false, { trackDirty: false });
+    }
+  });
+  document.getElementById("modal-overlay").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget && !state.get("ui.modalLocked")) {
+      state.set("ui.modal", null, { trackDirty: false });
+    }
+  });
+  document.addEventListener("click", () => {
+    document.getElementById("context-menu").classList.add("hidden");
+  });
+  initProjectHome(state, storage);
+  var workspaceInitialized = false;
+  function initWorkspace() {
+    if (workspaceInitialized) return;
+    workspaceInitialized = true;
+    initSourcePanel(state, storage);
+    initDocumentViewer(state, storage);
+    initCodePanel(state, storage);
+    initNoteEditor(state, storage);
+    initQueryBuilder(state, storage);
+    initVisualizations(state);
+    initIRRDashboard(state);
+    initThemePanel(state, storage);
+    initSettings(state, storage);
+    initExplorer(state);
+    initCollab(state);
+    initResizers();
+    initKeyboardShortcuts();
+  }
+  function initResizers() {
+    document.querySelectorAll(".resizer").forEach((resizer) => {
+      let startX, startWidth, panel;
+      resizer.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const side = resizer.dataset.resize;
+        panel = side === "left" ? document.getElementById("panel-left") : document.getElementById("panel-right");
+        startX = e.clientX;
+        startWidth = panel.offsetWidth;
+        resizer.classList.add("active");
+        const onMouseMove = (e2) => {
+          const dx = e2.clientX - startX;
+          const newWidth = side === "left" ? startWidth + dx : startWidth - dx;
+          panel.style.width = Math.max(120, Math.min(600, newWidth)) + "px";
+        };
+        const onMouseUp = () => {
+          resizer.classList.remove("active");
+          document.removeEventListener("mousemove", onMouseMove);
+          document.removeEventListener("mouseup", onMouseUp);
+        };
+        document.addEventListener("mousemove", onMouseMove);
+        document.addEventListener("mouseup", onMouseUp);
       });
-      zone.appendChild(chip);
-    }
-
-    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag-over'); });
-    zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
-    zone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      zone.classList.remove('drag-over');
-      const codeId = e.dataTransfer.getData('text/plain');
-      if (!codeId) return;
-      const themes = state.get('themes.themes') || [];
-      const t = themes.find(th => th.id === theme.id);
-      if (t && !t.codeIds.includes(codeId)) {
-        t.codeIds.push(codeId);
-        t.modified = new Date().toISOString();
-        state.set('themes.themes', [...themes]);
-        renderContent();
-      }
     });
-    return zone;
   }
-
-  function renderContent() {
-    if (mode === 'group') {
-      renderGroup();
-    } else {
-      renderBrowse();
-    }
+  var isTyping = (el2) => !!el2 && (el2.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el2.tagName));
+  var liveSelection = () => {
+    const sel = window.getSelection?.();
+    return !!sel && !sel.isCollapsed && !!document.getElementById("document-viewer")?.contains(sel.anchorNode);
+  };
+  function showHistoryResult(r, verb) {
+    if (!r) return;
+    const notes = [];
+    if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? "one change was" : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? "it" : "them"} since`);
+    if (r.refused.length) notes.push(`${r.refused.length === 1 ? "something you created was" : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? "it" : "them"}`);
+    state.set("ui.status", `${verb}: ${r.label}${notes.length ? ` — ${notes.join("; ")}` : ""}`, { trackDirty: false });
+    if (notes.length) state.set("ui.historyNotes", [`${verb} “${r.label}”: ${notes.join("; ")}`, ...state.get("ui.historyNotes") || []].slice(0, 20), { trackDirty: false });
   }
-
-  filterEl.addEventListener('input', renderCodeList);
-  state.subscribe('codebook.codes', () => { renderCodeList(); renderContent(); });
-  state.subscribe('codings', () => { renderCodeList(); renderContent(); });
-  state.subscribe('themes.themes', () => { if (mode === 'group') renderContent(); });
-  renderToolbar();
-  renderCodeList();
-}
-
-// ── js/components/project-home.js ──
-
-function initProjectHome(state, storage) {
-  const btnCreate = document.getElementById('btn-create-project');
-  const btnOpen = document.getElementById('btn-open-project');
-  const nameInput = document.getElementById('input-user-name');
-  const recentEl = document.getElementById('recent-projects');
-  const warningEl = document.getElementById('no-fs-warning');
-
-  // Check File System Access API
-  if (!storage.hasFileSystemAccess) {
-    warningEl.classList.remove('hidden');
-    btnCreate.disabled = true;
-    btnOpen.disabled = true;
-    return;
-  }
-
-  // Load user from localStorage
-  const savedUser = localStorage.getItem('koali-user');
-  if (savedUser) {
-    const user = JSON.parse(savedUser);
-    state.set('user', user, { trackDirty: false });
-    nameInput.value = user.displayName || '';
-  } else {
-    const user = { id: uuid(), displayName: '', color: '#2196F3' };
-    state.set('user', user, { trackDirty: false });
-  }
-
-  nameInput.addEventListener('change', () => {
-    const user = state.get('user');
-    user.displayName = nameInput.value.trim();
-    state.set('user', user, { trackDirty: false });
-    localStorage.setItem('koali-user', JSON.stringify(user));
-  });
-
-  // Render recent projects
-  renderRecent();
-
-  btnCreate.addEventListener('click', async () => {
-    try {
-      ensureUser();
-      await storage.pickFolder();
-      const manifest = createProject('Untitled Project', '', state.get('user.id'));
-
-      // Prompt for name
-      const name = prompt('Project name:', 'My Research Project');
-      if (name === null) return;
-      manifest.name = name || 'Untitled Project';
-
-      await storage.createProject(manifest);
-
-      // Load into state
-      state.set('project', manifest);
-      state.set('codebook', { version: 1, modified: manifest.created, modifiedBy: state.get('user.id'), codes: [] });
-      state.set('sources', { manifest: [], activeSourceId: null });
-      state.set('codings', {});
-      state.set('notes', { manifest: [], items: {} });
-      state.set('themes', { version: 1, themes: [] });
-      state.set('queries', { saved: [] });
-      state.set('ui.view', 'workspace', { trackDirty: false });
-
-      addRecent(manifest.name);
-    } catch (e) {
-      if (e.name !== 'AbortError') {
-        console.error('Create project failed:', e);
-        alert('Failed to create project: ' + e.message);
+  function initKeyboardShortcuts() {
+    document.addEventListener("keydown", (e) => {
+      const isMod = e.metaKey || e.ctrlKey;
+      const typing = isTyping(e.target);
+      const key = e.key.toLowerCase();
+      if (isMod && key === "s") {
+        e.preventDefault();
+        active.session?.flush();
+        return;
       }
-    }
-  });
-
-  btnOpen.addEventListener('click', async () => {
-    try {
-      ensureUser();
-      await storage.pickFolder();
-      const data = await storage.openProject();
-
-      state.set('project', data.project);
-      state.set('codebook', data.codebook);
-      state.set('sources', data.sources);
-      state.set('codings', data.codings);
-      state.set('notes', data.notes);
-      state.set('themes', data.themes);
-      state.set('queries', data.queries);
-      state.set('conflicts', data.conflicts);
-      state.set('ui.view', 'workspace', { trackDirty: false });
-
-      addRecent(data.project.name);
-
-      // If conflicts exist, notify
-      if (data.conflicts.length > 0) {
-        state.set('ui.modal', 'conflicts', { trackDirty: false });
+      if (isMod && !typing && (key === "z" || key === "y")) {
+        e.preventDefault();
+        const redo = key === "y" || e.shiftKey;
+        const h = active.session?.history;
+        if (!h) return;
+        showHistoryResult(redo ? h.redo() : h.undo(), redo ? "Redone" : "Undone");
+        return;
       }
-    } catch (e) {
-      if (e.name !== 'AbortError') {
-        console.error('Open project failed:', e);
-        alert('Failed to open project: ' + e.message);
-      }
-    }
-  });
-
-  function ensureUser() {
-    const user = state.get('user');
-    if (!user.displayName) {
-      const name = nameInput.value.trim() || prompt('Enter your name:');
-      if (!name) throw new Error('Name required');
-      user.displayName = name;
-      nameInput.value = name;
-      state.set('user', user, { trackDirty: false });
-      localStorage.setItem('koali-user', JSON.stringify(user));
-    }
-  }
-
-  function addRecent(name) {
-    const recent = JSON.parse(localStorage.getItem('koali-recent') || '[]');
-    const filtered = recent.filter(r => r.name !== name);
-    filtered.unshift({ name, lastOpened: new Date().toISOString() });
-    localStorage.setItem('koali-recent', JSON.stringify(filtered.slice(0, 10)));
-    renderRecent();
-  }
-
-  function renderRecent() {
-    const recent = JSON.parse(localStorage.getItem('koali-recent') || '[]');
-    if (recent.length === 0) {
-      recentEl.innerHTML = '';
-      return;
-    }
-    recentEl.innerHTML = `<h3>Recent Projects</h3>` +
-      recent.map(r => `<div class="recent-item">${escapeHtml(r.name)}</div>`).join('');
-  }
-}
-
-// ── js/app.js ──
-
-const state = new KoaliState();
-const storage = new KoaliStorage(state);
-
-// ── View Routing ──
-state.subscribe('ui.view', (view) => {
-  document.getElementById('home-view').classList.toggle('hidden', view !== 'home');
-  document.getElementById('workspace-view').classList.toggle('hidden', view !== 'workspace');
-  if (view === 'workspace') {
-    initWorkspace();
-  }
-});
-
-// ── Tab Switching ──
-document.querySelectorAll('.tab-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-    btn.classList.add('active');
-    const tabId = `tab-${btn.dataset.tab}`;
-    document.getElementById(tabId).classList.add('active');
-    state.set('ui.activeTab', btn.dataset.tab, { trackDirty: false });
-  });
-});
-
-// ── Status Bar ──
-state.subscribe('sources.manifest', (sources) => {
-  document.getElementById('status-sources').textContent = `Sources: ${(sources || []).length}`;
-});
-state.subscribe('codebook.codes', (codes) => {
-  document.getElementById('status-codes').textContent = `Codes: ${(codes || []).length}`;
-});
-state.subscribe('codings', (codings) => {
-  let total = 0;
-  for (const src of Object.values(codings || {})) {
-    total += (src.segments || []).length;
-  }
-  document.getElementById('status-segments').textContent = `Segments: ${total}`;
-});
-state.subscribe('themes.themes', (themes) => {
-  const count = (themes || []).filter(t => !t.deleted).length;
-  document.getElementById('status-themes').textContent = `Themes: ${count}`;
-});
-state.subscribe('ui.status', (status) => {
-  document.getElementById('status-save').textContent = status || 'Ready';
-});
-
-// ── Project Name ──
-state.subscribe('project', (project) => {
-  if (project) {
-    document.getElementById('project-name').textContent = project.name;
-    document.title = `${project.name} — Koali`;
-  }
-});
-
-// ── User Display ──
-state.subscribe('user', (user) => {
-  document.getElementById('user-display').textContent = user?.displayName || '';
-});
-
-// ── Modal ──
-state.subscribe('ui.modal', (modal) => {
-  const overlay = document.getElementById('modal-overlay');
-  if (modal) {
-    overlay.classList.remove('hidden');
-    if (modal === 'conflicts') {
-      initConflictResolver(document.getElementById('modal-content'), state, storage);
-    }
-  } else {
-    overlay.classList.add('hidden');
-    document.getElementById('modal-content').innerHTML = '';
-  }
-});
-
-document.getElementById('modal-overlay').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) {
-    state.set('ui.modal', null, { trackDirty: false });
-  }
-});
-
-// ── Context Menu ──
-document.addEventListener('click', () => {
-  document.getElementById('context-menu').classList.add('hidden');
-});
-
-// ── Init Home ──
-initProjectHome(state, storage);
-
-// ── Workspace Init ──
-let workspaceInitialized = false;
-function initWorkspace() {
-  if (workspaceInitialized) return;
-  workspaceInitialized = true;
-
-  initSourcePanel(state, storage);
-  initDocumentViewer(state, storage);
-  initCodePanel(state, storage);
-  initNoteEditor(state, storage);
-  initQueryBuilder(state, storage);
-  initVisualizations(state);
-  initIRRDashboard(state);
-  initThemePanel(state, storage);
-  initSettings(state, storage);
-  initExplorer(state);
-  initResizers();
-  initKeyboardShortcuts();
-  storage.startAutosave();
-}
-
-// ── Resizers ──
-function initResizers() {
-  document.querySelectorAll('.resizer').forEach(resizer => {
-    let startX, startWidth, panel;
-
-    resizer.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      const side = resizer.dataset.resize;
-      panel = side === 'left' ? document.getElementById('panel-left') : document.getElementById('panel-right');
-      startX = e.clientX;
-      startWidth = panel.offsetWidth;
-      resizer.classList.add('active');
-
-      const onMouseMove = (e) => {
-        const dx = e.clientX - startX;
-        const newWidth = side === 'left' ? startWidth + dx : startWidth - dx;
-        panel.style.width = Math.max(120, Math.min(600, newWidth)) + 'px';
-      };
-
-      const onMouseUp = () => {
-        resizer.classList.remove('active');
-        document.removeEventListener('mousemove', onMouseMove);
-        document.removeEventListener('mouseup', onMouseUp);
-      };
-
-      document.addEventListener('mousemove', onMouseMove);
-      document.addEventListener('mouseup', onMouseUp);
-    });
-  });
-}
-
-// ── Keyboard Shortcuts ──
-function initKeyboardShortcuts() {
-  document.addEventListener('keydown', (e) => {
-    const isMod = e.metaKey || e.ctrlKey;
-
-    // Ctrl+S — save
-    if (isMod && e.key === 's') {
-      e.preventDefault();
-      storage.saveAll();
-    }
-
-    // Number keys 1-9 — apply code when text selected
-    if (e.key >= '1' && e.key <= '9' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const sel = state.get('ui.selectedText');
-      if (sel) {
-        const codes = state.get('codebook.codes') || [];
-        const rootCodes = codes.filter(c => !c.parentId && !c.deleted);
-        const idx = parseInt(e.key) - 1;
-        if (rootCodes[idx]) {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('koali-apply-code', { detail: { codeId: rootCodes[idx].id } }));
+      if (typing) return;
+      if (e.key >= "1" && e.key <= "9" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const sel = state.get("ui.selectedText");
+        if (sel && liveSelection()) {
+          const codes = state.get("codebook.codes") || [];
+          const rootCodes = codes.filter((c) => !c.parentId && !c.deleted);
+          const idx = parseInt(e.key) - 1;
+          if (rootCodes[idx]) {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent("koali-apply-code", { detail: { codeId: rootCodes[idx].id } }));
+          }
         }
       }
-    }
-
-    // / — quick code search
-    if (e.key === '/' && state.get('ui.selectedText') && !isMod) {
-      e.preventDefault();
-      const input = document.getElementById('quick-code-search');
-      if (input) input.focus();
-    }
-
-    // Ctrl+Shift+C — new code
-    if (isMod && e.shiftKey && e.key === 'C') {
-      e.preventDefault();
-      window.dispatchEvent(new CustomEvent('koali-new-code'));
-    }
-
-    // Ctrl+Shift+M — new note
-    if (isMod && e.shiftKey && e.key === 'M') {
-      e.preventDefault();
-      window.dispatchEvent(new CustomEvent('koali-new-note'));
-    }
-
-    // Ctrl+Z — undo
-    if (isMod && e.key === 'z' && !e.shiftKey) {
-      e.preventDefault();
-      state.undo();
-    }
-
-    // Ctrl+Shift+Z — redo
-    if (isMod && e.shiftKey && e.key === 'z') {
-      e.preventDefault();
-      state.redo();
-    }
+      if (e.key === "/" && state.get("ui.selectedText") && liveSelection() && !isMod) {
+        e.preventDefault();
+        const input = document.getElementById("quick-code-search");
+        if (input) input.focus();
+      }
+      if (isMod && e.shiftKey && key === "c") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("koali-new-code"));
+      }
+      if (isMod && e.shiftKey && key === "m") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("koali-new-note"));
+      }
+    });
+  }
+  document.getElementById("btn-settings").addEventListener("click", () => {
+    state.set("ui.modal", "settings", { trackDirty: false });
   });
-}
-
-// ── Settings Button ──
-document.getElementById('btn-settings').addEventListener('click', () => {
-  state.set('ui.modal', 'settings', { trackDirty: false });
-});
-
-// Expose for debugging
-window.__koali = { state, storage };
-
+  window.__koali = { state, storage, active };
 })();

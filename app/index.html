@@ -20,6 +20,7 @@
       <div class="home-actions">
         <button id="btn-create-project" class="btn btn-primary btn-large">Create New Project</button>
         <button id="btn-open-project" class="btn btn-secondary btn-large">Open Existing Project</button>
+        <button id="btn-import-project" class="home-import">Import a project from NVivo, ATLAS.ti, MAXQDA or QualCoder (.qdpx)</button>
       </div>
       <div id="no-fs-warning" class="warning hidden">
         Your browser does not support the File System Access API. Please use Chrome or Edge for the full experience.
@@ -54,11 +55,15 @@
         <button class="tab-btn" data-tab="irr">IRR</button>
       </nav>
       <div class="toolbar-right">
+        <span id="presence" class="presence"></span>
+        <select id="coder-filter" class="coder-filter hidden" title="Whose coded passages to show"></select>
+        <button id="btn-changes" class="btn btn-icon changes-btn" title="Recent changes">&#128339;</button>
         <span id="sync-status" class="sync-status" title="Sync status">&#9679;</span>
         <span id="user-display" class="user-display"></span>
         <button id="btn-settings" class="btn btn-icon" title="Settings">&#9881;</button>
       </div>
     </header>
+    <div id="sync-banner" class="sync-banner hidden" role="status"></div>
 
     <!-- WORKSPACE TAB -->
     <main id="tab-workspace" class="tab-content active">

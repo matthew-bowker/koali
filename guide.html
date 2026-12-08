@@ -267,7 +267,8 @@
     <a href="#queries">Queries</a>
     <a href="#visualisations">Visualisations</a>
     <a href="#irr">Inter-Rater Reliability</a>
-    <a href="#collaboration">Collaboration</a>
+    <a href="#collaboration">Working Together</a>
+    <a href="#other-software">Other QDA Software</a>
     <a href="#themes">Themes</a>
     <a href="#shortcuts">Keyboard Shortcuts</a>
     <a href="#data-privacy">Data &amp; Privacy</a>
@@ -313,16 +314,18 @@
       <li>Open Koali in your browser.</li>
       <li>On the home screen, enter your display name. This identifies your work in collaborative projects.</li>
       <li>Click <strong>Create New Project</strong>.</li>
-      <li>Choose a folder on your computer. Koali will store all project data here as plain JSON files.</li>
+      <li>Choose a folder on your computer (or in OneDrive, Dropbox or Google Drive, to work with others). If it isn&rsquo;t empty, Koali makes a new folder for the project inside it.</li>
       <li>Give your project a name and optional description.</li>
     </ol>
 
     <h3>Opening an existing project</h3>
     <ol>
       <li>Click <strong>Open Existing Project</strong> on the home screen.</li>
-      <li>Select the folder containing a Koali project (the one with a <code>koali.json</code> file).</li>
+      <li>Select the project&rsquo;s folder.</li>
       <li>Koali loads your project, including all sources, codes, notes, and codings.</li>
     </ol>
+    <p>Projects made with an older version of Koali are updated the first time you open them. Koali shows what will happen first, including any coded passages it couldn&rsquo;t place or that are worth checking, and keeps a copy of the old files in the project&rsquo;s <code>legacy-backup</code> folder. Ask anyone else who has the project open to close it before you update it. If a document&rsquo;s original file is missing, the project is still updated: that document has no text, its coded passages are kept under <strong>Needs checking</strong>, and once you put the file back in the project&rsquo;s <code>sources</code> folder, opening the document offers to rebuild its text.</p>
+
     <p>Recent projects are listed on the home screen for quick access.</p>
 
     <!-- Importing Documents -->
@@ -561,37 +564,69 @@
     <p>A per-code breakdown table shows kappa and agreement for each individual code, helping you identify which codes need clearer definitions. The first 50 disagreements can be reviewed in detail and exported to CSV.</p>
 
     <!-- Collaboration -->
-    <h2 id="collaboration">Collaboration</h2>
+    <h2 id="collaboration">Working Together</h2>
 
     <h3>How it works</h3>
-    <p>Koali uses folder-based collaboration. Place your project folder in a shared location such as Dropbox, OneDrive, Google Drive, or a network drive. Each team member opens the same folder in Koali.</p>
+    <p>Put the project folder in a folder you share with your team, such as OneDrive, Dropbox, Google Drive or a network drive. Everyone opens that folder in Koali. You can all work at the same time, or take turns: each person&rsquo;s computer saves its own changes to its own file in the project, so nobody overwrites anybody else, and everyone&rsquo;s changes appear for the others automatically.</p>
+    <p>How quickly changes appear depends on your cloud storage app: usually within seconds, though Google Drive can take about a minute. Keep the cloud app running while you work.</p>
 
-    <h3>Setting up collaboration</h3>
+    <h3>Getting started</h3>
     <ol>
-      <li>Create a project and save it to a shared folder.</li>
-      <li>Each team member opens the same folder in Koali using <strong>Open Existing Project</strong>.</li>
-      <li>Each person sets their own display name and colour in <strong>Settings</strong> (gear icon) so their work is identifiable.</li>
+      <li>One person creates the project in the shared folder (or moves an existing project folder there).</li>
+      <li>Everyone else opens the same folder with <strong>Open Existing Project</strong>.</li>
+      <li>The first time you open a project on a computer, Koali asks <strong>Which of these is you?</strong> If you&rsquo;ve worked on it before (on another computer or browser), pick yourself so your coding stays under one name.</li>
     </ol>
 
-    <h3>Team members and roles</h3>
-    <p>In Settings, you can add team members by User ID and assign them a role (<strong>Editor</strong> or <strong>Viewer</strong>). The Activity Log in Settings shows a timestamped record of recent project actions.</p>
+    <h3>Seeing who did what</h3>
+    <ul>
+      <li>The round initials in the top right show who else has the project open.</li>
+      <li><strong>Show coding from</strong> (top right) shows everyone&rsquo;s coded passages, only yours, or one person&rsquo;s.</li>
+      <li>In <strong>Settings &rarr; Coders in this project</strong> you can name everyone. If one person appears twice, set <strong>Same person as&hellip;</strong>; if you joined the wrong two, click <strong>Separate</strong>. If you picked the wrong name when Koali asked who you are, click <strong>Change who I am in this project</strong>.</li>
+    </ul>
 
-    <h3>Backups</h3>
-    <p>Click <strong>Backup Project (JSON)</strong> in Settings to download a full backup of your project data. You can also click <strong>Save All Now</strong> to force an immediate save of all unsaved changes.</p>
+    <h3>When two people change the same thing</h3>
+    <p>If two people edit the same thing before seeing each other&rsquo;s change (renaming the same code, say, or editing the same note), the later change is kept. The other version isn&rsquo;t lost: open <strong>Recent changes</strong> (the clock button in the top right) and click <strong>Use this version</strong> to bring it back. Recent changes also lists anything deleted in the last 30 days, with <strong>Restore</strong>.</p>
+    <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes your own changes, one at a time. It never undoes a teammate&rsquo;s work: if someone has changed the same thing since, or is using a code you created, Koali leaves it and tells you.</p>
 
+    <h3>Independent coding</h3>
+    <p>To compare coders fairly (see Inter-Rater Reliability), the project&rsquo;s <strong>lead</strong> can turn on <strong>Independent coding</strong> in Settings. While it&rsquo;s on, each coder sees only their own coded passages, and only the lead can see everyone&rsquo;s, compare coders, or delete and merge codes. The lead is whoever created the project; anyone can take over with <strong>Make me the lead</strong>.</p>
     <div class="callout callout-note">
       <strong>Note</strong>
-      Koali works best with asynchronous collaboration. Avoid having multiple people edit the same project folder simultaneously. Take turns, and let your cloud service finish syncing before the next person opens the project.
+      Independent coding works by agreement. The project&rsquo;s files are in a shared folder, so anyone determined to could look at them.
     </div>
 
-    <h3>Conflict detection and resolution</h3>
-    <p>When Koali detects that multiple users have made conflicting changes, a conflict resolution dialog appears. Conflict types include:</p>
+    <h3>Backups</h3>
+    <p>Your project is already a folder of files, so any backup of that folder is a backup of the project. To keep a single-file copy, use <strong>Export REFI-QDA Project (.qdpx)</strong> in Settings (see below); you can import it again later.</p>
+
+    <!-- Other QDA software (REFI-QDA) -->
+    <h2 id="other-software">Working with Other QDA Software</h2>
+    <p>Koali reads and writes <strong>REFI-QDA</strong>, the exchange format supported by NVivo, ATLAS.ti, MAXQDA, QualCoder and other qualitative analysis tools. A REFI-QDA project is a single <strong>.qdpx</strong> file; a codebook on its own is a <strong>.qdc</strong> file.</p>
+
+    <h3>Exporting your project</h3>
+    <p>In <strong>Settings</strong>, click <strong>Export REFI-QDA Project (.qdpx)</strong>. Koali prepares the file, asks where to save it, and then shows a short report: how many coded passages were exported and anything worth checking. Your Koali project isn&rsquo;t changed.</p>
     <ul>
-      <li><strong>Code renamed</strong> &mdash; two people renamed the same code differently. Choose one version or enter a custom name.</li>
-      <li><strong>Code deleted</strong> &mdash; one person edited a code while another deleted it. Choose to keep or delete it.</li>
-      <li><strong>Note content</strong> &mdash; two people edited the same note. Choose which version to keep.</li>
+      <li><strong>Export REFI-QDA Codebook (.qdc)</strong> saves just your codes and themes.</li>
+      <li>Tick <strong>Export PDFs as PDF documents</strong> if the other tool should show the original PDF pages. By default PDFs are exported as their text, which every tool can read.</li>
+      <li>Tick <strong>Use Windows line endings</strong> if you&rsquo;re moving the project to MAXQDA.</li>
     </ul>
-    <p>Conflicts are shown one at a time. You can resolve them immediately or skip and return later.</p>
+
+    <h3>Importing a project</h3>
+    <ol>
+      <li>On the home page, click <strong>Import a project from NVivo, ATLAS.ti, MAXQDA or QualCoder (.qdpx)</strong> and choose the .qdpx file.</li>
+      <li>Koali shows what the project contains and anything that can&rsquo;t come across.</li>
+      <li>Click <strong>Choose folder&hellip;</strong> and pick where to save it. Nothing already in that folder is changed: if it isn&rsquo;t empty, Koali makes a new folder inside it.</li>
+      <li>Koali saves the project and opens it, with a report of what was imported. Your .qdpx file isn&rsquo;t changed.</li>
+    </ol>
+    <p><strong>What comes across:</strong> documents (text, Word, the text of PDFs, and transcripts of recordings), codes with their hierarchy, colours and descriptions, coded passages and who coded them, notes and memos, sets (as themes or document groups), and document attributes.</p>
+    <p><strong>What doesn&rsquo;t:</strong> pictures, the audio or video itself (its transcript is imported), areas drawn on PDF pages, codes applied inside notes, and diagrams. The report lists everything that was left out.</p>
+
+    <div class="callout callout-tip">
+      <strong>Tip</strong>
+      After importing, look at a few coded passages in each document. Tools don&rsquo;t all count positions in a document the same way. Koali corrects the usual difference (Windows line breaks), and the report warns you about any document where many passages start or end in the middle of a word.
+    </div>
+
+    <h3>Importing a codebook</h3>
+    <p>In <strong>Settings</strong>, click <strong>Import Codebook (.qdc)</strong> and choose a .qdc file (or a .qdpx, to take just its codes). Koali adds the codes you don&rsquo;t have yet, under the right parent codes. Codes you already have are matched by name and place in the tree and left as they are. To undo the import, press <kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>&#8984;</kbd>+<kbd>Z</kbd> on a Mac).</p>
 
     <!-- Themes -->
     <h2 id="themes">Themes</h2>
@@ -652,18 +687,16 @@
     <p>All project data lives in the folder you chose when creating the project. Nothing is ever uploaded or transmitted. There are no accounts and no sign-in.</p>
 
     <h3>Project file structure</h3>
-    <p>Your project folder contains human-readable JSON files:</p>
+    <p>A project folder is also a standard REFI-QDA project, plus Koali&rsquo;s own files:</p>
     <table>
       <tr><th>File / Folder</th><th>Contents</th></tr>
-      <tr><td><code>koali.json</code></td><td>Project manifest (name, description, metadata).</td></tr>
-      <tr><td><code>codebook.json</code></td><td>All code definitions and hierarchy.</td></tr>
-      <tr><td><code>sources/</code></td><td>Imported document files and a source manifest.</td></tr>
-      <tr><td><code>coding/</code></td><td>Per-document coding data (one file per source).</td></tr>
-      <tr><td><code>notes/</code></td><td>Individual note files and a note manifest.</td></tr>
-      <tr><td><code>queries/</code></td><td>Saved query definitions.</td></tr>
-      <tr><td><code>themes.json</code></td><td>Theme definitions and code associations.</td></tr>
+      <tr><td><code>sources/</code></td><td>Each document&rsquo;s text (<code>.txt</code>), its layout, and the original file you imported.</td></tr>
+      <tr><td><code>koali/coders/</code></td><td>One folder per computer that has worked on the project, holding that computer&rsquo;s changes. Only that computer writes them.</td></tr>
+      <tr><td><code>koali/baseline/</code></td><td>The project as it was imported or updated from an older version.</td></tr>
+      <tr><td><code>koali/format.json</code></td><td>Marks the folder as a Koali project and lists the files it needs.</td></tr>
+      <tr><td><code>legacy-backup/</code></td><td>Only in projects updated from an older version: the old files, unchanged.</td></tr>
     </table>
-    <p>Because everything is plain JSON, you can inspect, back up, or version-control your project with any standard tool.</p>
+    <p>Everything is plain text (JSON), so you can inspect, back up, or version-control your project with any standard tool. Don&rsquo;t edit Koali&rsquo;s files by hand while the project is open.</p>
 
     <h3>Browser caching</h3>
     <p>Koali uses IndexedDB to cache parsed document content for faster loading. This data stays in your browser and can be cleared at any time through your browser's settings without affecting your project files.</p>
@@ -684,11 +717,13 @@
       <li>Try clearing your browser's IndexedDB cache and reloading the project.</li>
     </ul>
 
-    <h3>Sync conflicts on shared folders</h3>
+    <h3>Working with others in a shared folder</h3>
     <ul>
-      <li>Ensure your cloud sync service has finished syncing before opening the project.</li>
-      <li>Avoid having two people work in the same project folder at the same time.</li>
-      <li>If conflicts appear, use the conflict resolution dialog to choose the correct version.</li>
+      <li><strong>&ldquo;Still syncing&rdquo;:</strong> some of the project&rsquo;s files haven&rsquo;t reached your computer yet. Keep your cloud storage app running and click <strong>Check again</strong>.</li>
+      <li><strong>A teammate&rsquo;s changes haven&rsquo;t appeared:</strong> check their cloud app has finished uploading and yours has finished downloading. Hovering over the dot in the top right shows when Koali last checked.</li>
+      <li><strong>&ldquo;This tab is read-only&rdquo;:</strong> the project is already open in another tab on this computer. Close that tab; this one becomes editable straight away. Anything you try to save meanwhile stays on screen, so you can copy it.</li>
+      <li><strong>&ldquo;Koali can&rsquo;t save to the project folder&rdquo;:</strong> check the folder is still there and your cloud app is running. Koali keeps trying; don&rsquo;t close the tab until the message goes away.</li>
+      <li><strong>Something changed unexpectedly:</strong> open <strong>Recent changes</strong> to see other versions and anything deleted lately.</li>
     </ul>
 
     <h3>Permission prompts</h3>

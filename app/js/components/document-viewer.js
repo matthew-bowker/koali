@@ -1,164 +1,138 @@
-import { detectSourceType, isTranscriptType } from '../models/source.js';
-import { parseText } from '../parsers/text.js';
-import { parseVTT } from '../parsers/vtt.js';
-import { parseSRT } from '../parsers/srt.js';
-import { parseZoomJSON } from '../parsers/zoom-json.js';
-import { parseDOCX } from '../parsers/docx.js';
-import { parsePDF } from '../parsers/pdf.js';
+import { safeColor, htmlToPlainText, escapeHtml, escapeAttr } from '../utils/html-safety.js';
+import { renderCanonical, canonicalOffset, canonicalRange, locateInRender } from './canonical-view.js';
+import { active, ops } from '../project/active.js';
+import { getDir, readText } from '../sync/fs.js';
+import { repairText } from '../project/convert.js';
+import { PARSERS, buildCanonical } from '../project/add-documents.js';
 
-const parserMap = {
-  'text': parseText,
-  'transcript-vtt': parseVTT,
-  'transcript-srt': parseSRT,
-  'transcript-zoom-json': parseZoomJSON,
-  'docx': parseDOCX,
-  'pdf': parsePDF,
-};
-
-export function initDocumentViewer(state, storage) {
+/**
+ * The document viewer. Every document is shown from its canonical text
+ * (sources/<id>.txt): what's on the page is exactly that text, so a position
+ * in the text and a position on screen are the same number. Note markers are
+ * drawn by CSS and add no characters.
+ */
+export function initDocumentViewer(state) {
   const viewer = document.getElementById('document-viewer');
   const toolbar = document.getElementById('document-toolbar');
   const titleEl = document.getElementById('doc-title');
   const searchEl = document.getElementById('doc-search');
-  let currentParsed = null;
   let currentSourceId = null;
   let contentRoot = null;
+  let canonical = null; // { text, render } of the open document
+
+  viewer.addEventListener('mouseup', handleSelection);
+
+  // A selection belongs to the document it was made in: drop it when another opens.
+  const dropSelection = () => { if (state.get('ui.selectedText')) state.set('ui.selectedText', null, { trackDirty: false }); };
 
   state.subscribe('sources.activeSourceId', async (sourceId) => {
-    if (!sourceId) {
+    if (state.get('ui.selectedText')?.sourceId !== sourceId) dropSelection();
+    const sources = state.get('sources.manifest') || [];
+    const source = sourceId ? sources.find(s => s.id === sourceId) : null;
+    if (!source) {
+      if (sourceId && currentSourceId === sourceId) return; // a teammate's change hasn't arrived yet
       viewer.innerHTML = '<div class="empty-state">Select a document from the left panel to begin coding.</div>';
       toolbar.classList.add('hidden');
-      currentParsed = null;
       currentSourceId = null;
+      canonical = null;
+      contentRoot = null;
       return;
     }
-
-    const sources = state.get('sources.manifest') || [];
-    const source = sources.find(s => s.id === sourceId);
-    if (!source) return;
+    titleEl.textContent = source.title;
+    // Already showing it (the documents list changed for another reason): keep the page as it is.
+    if (sourceId === currentSourceId && canonical) return;
 
     currentSourceId = sourceId;
     toolbar.classList.remove('hidden');
-    titleEl.textContent = source.title;
     viewer.innerHTML = '<div class="empty-state">Loading...</div>';
-
-    // Try cache first
-    let parsed = await storage.getCached(`parsed-${sourceId}`);
-    if (!parsed) {
-      // Re-parse from file
-      try {
-        const file = await storage.readFile(`sources/${source.filename}`);
-        const parser = parserMap[source.type];
-        if (!parser) {
-          viewer.innerHTML = `<div class="empty-state">Unsupported file type: ${source.type}</div>`;
-          return;
-        }
-        parsed = await parser(file);
-        await storage.setCached(`parsed-${sourceId}`, parsed);
-      } catch (e) {
-        console.error('Failed to load document:', e);
-        viewer.innerHTML = `<div class="empty-state">Failed to load document: ${e.message}</div>`;
+    contentRoot = null;
+    canonical = null;
+    // A slower load must not replace a document opened after it.
+    const stillCurrent = () => currentSourceId === sourceId;
+    try {
+      const loaded = await loadDocument(source);
+      if (!stillCurrent()) return;
+      if (!loaded) {
+        viewer.innerHTML = '<div class="empty-state">This document is still syncing to this computer. It will open once your cloud storage app has finished downloading it.</div>';
+        currentSourceId = null; // try again next time it's selected or the list updates
         return;
       }
-    }
-
-    currentParsed = parsed;
-    renderDocument(parsed, source);
-  });
-
-  // Re-render highlights when codings change
-  state.subscribe('codings', () => {
-    if (currentSourceId && contentRoot) {
-      renderHighlights();
+      canonical = loaded;
+      renderDocument();
+    } catch (e) {
+      if (!stillCurrent()) return;
+      console.error('Failed to load document:', e);
+      viewer.innerHTML = `<div class="empty-state">Failed to load document: ${escapeHtml(e.message || String(e))}</div>`;
     }
   });
 
-  function renderDocument(parsed, source) {
+  async function loadDocument(source) {
+    const session = active.session;
+    const text = session?.text(source.id) ?? await session?.loadText(source.id);
+    if (text === undefined) return null;
+    let render = null;
+    if (source.renderFile) {
+      try {
+        const dir = await getDir(session.root, 'sources');
+        const r = dir ? await readText(dir, source.renderFile) : null;
+        if (r) render = JSON.parse(r.text);
+      } catch { /* shown as plain text */ }
+    }
+    return { text, render, mismatch: session?.textProblem(source.id) === 'mismatch', textMissing: !!source.textMissing && !text };
+  }
+
+  function renderDocument() {
     viewer.innerHTML = '';
     const container = document.createElement('div');
     container.className = 'doc-content';
     contentRoot = container;
-
-    if (isTranscriptType(source.type) || parsed.cues) {
-      renderTranscript(container, parsed);
-    } else if (parsed.html) {
-      renderHTML(container, parsed);
-    } else if (parsed.pages && parsed.pages.length > 1) {
-      renderPages(container, parsed);
-    } else {
-      renderPlainText(container, parsed);
+    if (canonical.mismatch || canonical.textMissing) {
+      const source = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
+      const warn = document.createElement('div');
+      warn.className = 'warning';
+      warn.innerHTML = canonical.textMissing
+        // Its original was missing or unreadable when the old project was updated.
+        ? `Koali has no text for this document: its original file wasn\u2019t available when the project was updated. Its coded passages are kept under <strong>Needs checking</strong> in Explorer. If you put the file back in the project\u2019s <code>sources</code> folder${source?.originalFile ? ` as <code>${escapeHtml(source.originalFile)}</code>` : ''}, Koali can rebuild the text. <button class="btn btn-small" id="doc-repair">Rebuild the text</button>`
+        // Only possible if two people updated an old project at the same moment.
+        : 'This document\u2019s text doesn\u2019t match the text it was coded on, so highlights may be out of place. <button class="btn btn-small" id="doc-repair">Try to repair</button>';
+      viewer.appendChild(warn);
+      warn.querySelector('#doc-repair').addEventListener('click', async () => {
+        const session = active.session;
+        const source = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
+        const ok = source && await repairText(session.root, source, {
+          buildFromOriginal: async (file, type) => { const parser = PARSERS[type]; return parser ? buildCanonical(type, await parser(file)).text : null; },
+        }).catch(() => false);
+        if (ok) {
+          await session.reloadText(source.id);
+          canonical = null; currentSourceId = null;
+          state.set('sources.activeSourceId', source.id, { trackDirty: false });
+        } else {
+          warn.textContent = 'Koali couldn\u2019t rebuild this document\u2019s text from its original file. Its coded passages are unchanged; check them before relying on them.';
+        }
+      });
     }
-
+    renderCanonical(container, canonical.text, canonical.render);
     viewer.appendChild(container);
     setupSelectionHandler();
     renderHighlights();
   }
 
-  function renderTranscript(container, parsed) {
-    const cues = parsed.cues || [];
-    for (const cue of cues) {
-      const row = document.createElement('div');
-      row.className = 'transcript-cue';
-      row.dataset.cueIndex = cue.index;
-
-      const timeEl = document.createElement('span');
-      timeEl.className = 'cue-time';
-      timeEl.textContent = cue.startTime || '';
-
-      const speakerEl = document.createElement('span');
-      speakerEl.className = 'cue-speaker';
-      speakerEl.textContent = cue.speaker || '';
-
-      const textEl = document.createElement('span');
-      textEl.className = 'cue-text';
-      textEl.textContent = cue.text;
-
-      row.appendChild(timeEl);
-      row.appendChild(speakerEl);
-      row.appendChild(textEl);
-      container.appendChild(row);
-    }
-  }
-
-  function renderHTML(container, parsed) {
-    const div = document.createElement('div');
-    div.className = 'doc-html-content';
-    div.innerHTML = parsed.html;
-    container.appendChild(div);
-  }
-
-  function renderPages(container, parsed) {
-    for (const page of parsed.pages) {
-      const pageDiv = document.createElement('div');
-      pageDiv.className = 'doc-page';
-      pageDiv.dataset.page = page.pageNum;
-
-      const numEl = document.createElement('div');
-      numEl.className = 'doc-page-num';
-      numEl.textContent = `Page ${page.pageNum}`;
-
-      const textEl = document.createElement('div');
-      textEl.className = 'doc-page-text';
-      textEl.textContent = page.text;
-
-      pageDiv.appendChild(numEl);
-      pageDiv.appendChild(textEl);
-      container.appendChild(pageDiv);
-    }
-  }
-
-  function renderPlainText(container, parsed) {
-    const pre = document.createElement('div');
-    pre.className = 'doc-plain-text';
-    pre.style.whiteSpace = 'pre-wrap';
-    pre.textContent = parsed.text || '';
-    container.appendChild(pre);
-  }
+  // Redraw highlights when this document's passages change, or a code's name or colour does.
+  state.subscribe('codings', (_v, _old, changedPath) => {
+    if (!currentSourceId || !contentRoot) return;
+    if (changedPath === 'codings' || changedPath === `codings.${currentSourceId}`) syncHighlights();
+  });
+  state.subscribe('codebook.codes', () => { if (currentSourceId && contentRoot) syncHighlights(); });
+  // The open document was removed (by you or a teammate).
+  state.subscribe('sources', () => {
+    if (!currentSourceId) return;
+    const src = (state.get('sources.manifest') || []).find(s => s.id === currentSourceId);
+    if (src) titleEl.textContent = src.title;
+    else if (state.get('sources.activeSourceId') === currentSourceId) state.set('sources.activeSourceId', null, { trackDirty: false });
+  });
 
   // ── Text Selection ──
   function setupSelectionHandler() {
-    viewer.addEventListener('mouseup', handleSelection);
-
     // Delegated click handler for code highlights (works on cloned marks too)
     contentRoot.addEventListener('click', (e) => {
       const mark = e.target.closest('.code-highlight');
@@ -191,169 +165,140 @@ export function initDocumentViewer(state, storage) {
     });
   }
 
+  /**
+   * A selection: offsets count the document's own text, the passage is trimmed
+   * of surrounding spaces, and its text is taken from the document itself.
+   */
   function handleSelection() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !contentRoot) {
-      return;
-    }
-
-    // Ensure selection is within our content
-    if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) {
-      return;
-    }
-
+    // Clicking in the text without selecting anything lets go of the last selection.
+    if (!sel || sel.isCollapsed) { dropSelection(); return; }
+    if (!contentRoot || !canonical) return;
+    if (!contentRoot.contains(sel.anchorNode) || !contentRoot.contains(sel.focusNode)) return;
     const range = sel.getRangeAt(0);
-    const text = sel.toString().trim();
-    if (!text) return;
-
-    const startOffset = computeOffset(contentRoot, range.startContainer, range.startOffset);
-    const endOffset = computeOffset(contentRoot, range.endContainer, range.endOffset);
-
-    // Reject if offset computation failed (node not found in document tree)
-    if (startOffset < 0 || endOffset < 0 || endOffset <= startOffset) return;
-
-    // Resolve container nodes to nearest element for closest() lookups
-    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
-      ? range.startContainer : range.startContainer.parentElement;
-    const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
-      ? range.endContainer : range.endContainer.parentElement;
-
-    // For transcripts, also capture cue info
-    let cueInfo = null;
-    const startCue = startEl?.closest('.transcript-cue');
-    const endCue = endEl?.closest('.transcript-cue');
-    if (startCue) {
-      cueInfo = {
-        startCueIndex: parseInt(startCue.dataset.cueIndex),
-        endCueIndex: endCue ? parseInt(endCue.dataset.cueIndex) : parseInt(startCue.dataset.cueIndex)
-      };
-    }
-
-    // For pages, capture page info
-    let pageInfo = null;
-    const startPage = startEl?.closest('.doc-page');
-    if (startPage) {
-      pageInfo = { page: parseInt(startPage.dataset.page) };
-    }
-
-    // Get speaker if transcript
+    const { text, render } = canonical;
+    let start = canonicalOffset(contentRoot, range.startContainer, range.startOffset);
+    let end = canonicalOffset(contentRoot, range.endContainer, range.endOffset);
+    if (start < 0 || end < 0) return;
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    if (end <= start) return;
+    const startInfo = {}, endInfo = {};
     let speaker = null;
-    if (startCue) {
-      const speakerEl = startCue.querySelector('.cue-speaker');
-      if (speakerEl) speaker = speakerEl.textContent;
+    if (render?.kind === 'transcript') {
+      const i = locateInRender(render, start), j = locateInRender(render, end - 1);
+      if (i >= 0) { startInfo.cueIndex = i; speaker = render.cues[i].speaker || null; }
+      if (j >= 0) endInfo.cueIndex = j;
+    } else if (render?.kind === 'pdf') {
+      const p = locateInRender(render, start);
+      if (p >= 0) startInfo.page = render.pages[p].pageNum;
     }
-
     state.set('ui.selectedText', {
       sourceId: currentSourceId,
-      start: { offset: startOffset, ...pageInfo, ...(cueInfo ? { cueIndex: cueInfo.startCueIndex } : {}) },
-      end: { offset: endOffset, ...(cueInfo ? { cueIndex: cueInfo.endCueIndex } : {}) },
-      text,
-      speaker
+      start: { offset: start, ...startInfo },
+      end: { offset: end, ...endInfo },
+      text: text.slice(start, end),
+      speaker,
     }, { trackDirty: false });
   }
 
-  function computeOffset(root, node, offset) {
-    // If node is an element (not a text node), resolve to equivalent text position.
-    // The Selection API can provide element nodes where offset is a child index.
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      if (offset < node.childNodes.length) {
-        node = node.childNodes[offset];
-        offset = 0;
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          if (inner.nextNode()) {
-            node = inner.currentNode;
-            offset = 0;
-          }
-        }
-      } else {
-        // Past all children — resolve to end of last text node within element
-        const inner = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        let last = null;
-        while (inner.nextNode()) last = inner.currentNode;
-        if (last) {
-          node = last;
-          offset = last.textContent.length;
-        }
-      }
-    }
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    while (walker.nextNode()) {
-      if (walker.currentNode === node) {
-        return charCount + offset;
-      }
-      charCount += walker.currentNode.textContent.length;
-    }
-    return -1;
-  }
-
   // ── Highlight Rendering ──
+  // What's on the page now: segId → { seg, color, name }. Updates redraw only
+  // the passages that changed (a teammate's coding elsewhere costs nothing).
+  let drawn = new Map();
+  const marksOf = (id) => contentRoot.querySelectorAll(`.code-highlight[data-segment-id="${escapeAttr(id)}"]`);
+
+  /** Clear every highlight and draw them all again (a newly opened document). */
   function renderHighlights() {
-    // Remove existing highlights
+    contentRoot.querySelectorAll('.highlight-tag').forEach(el => el.remove());
     contentRoot.querySelectorAll('.code-highlight').forEach(el => {
       const parent = el.parentNode;
       while (el.firstChild) parent.insertBefore(el.firstChild, el);
       parent.removeChild(el);
     });
-    contentRoot.querySelectorAll('.highlight-tag').forEach(el => el.remove());
-
     // Merge adjacent text nodes to prevent fragmentation from splitText calls
     contentRoot.normalize();
+    drawn = new Map();
+    syncHighlights();
+  }
 
-    const codings = state.get(`codings.${currentSourceId}`);
-    if (!codings || !codings.segments || codings.segments.length === 0) return;
-
-    const codes = state.get('codebook.codes') || [];
-    const codeMap = {};
-    for (const c of codes) codeMap[c.id] = c;
-
-    // Sort segments by start offset descending (apply from end to avoid offset shifts)
-    const sortedSegments = [...codings.segments].sort((a, b) => {
-      return (b.start?.offset || 0) - (a.start?.offset || 0);
+  function removeHighlight(id) {
+    contentRoot.querySelectorAll(`.highlight-tag[data-segment-id="${escapeAttr(id)}"]`).forEach(el => el.remove());
+    const parents = new Set();
+    marksOf(id).forEach(el => {
+      const parent = el.parentNode;
+      while (el.firstChild) parent.insertBefore(el.firstChild, el);
+      parent.removeChild(el);
+      parents.add(parent);
     });
+    for (const p of parents) if (p.isConnected) p.normalize();
+    drawn.delete(id);
+  }
 
-    for (const segment of sortedSegments) {
-      const code = codeMap[segment.codeId];
-      if (!code) continue;
-
-      try {
-        const range = offsetToRange(contentRoot, segment.start.offset, segment.end.offset);
-        if (!range) continue;
-
-        const mark = document.createElement('mark');
-        mark.className = 'code-highlight';
-        mark.style.backgroundColor = hexToRGBA(code.color || '#FFD700', 0.3);
-        mark.dataset.segmentId = segment.id;
-        mark.dataset.codeId = segment.codeId;
-        mark.title = code.name;
-
-        highlightRange(range, mark);
-
-        // Show note indicator if segment has a note attached
-        if (segment.noteId) {
-          // Find the first mark in the DOM (mark itself if surroundContents worked,
-          // otherwise the first clone from highlightRange's multi-node fallback)
-          const domMark = contentRoot.querySelector(`.code-highlight[data-segment-id="${segment.id}"]`);
-          if (domMark) {
-            const noteTag = document.createElement('span');
-            noteTag.className = 'highlight-tag highlight-note-tag';
-            noteTag.textContent = '\u{1F4DD}';
-            noteTag.dataset.noteId = segment.noteId;
-            noteTag.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
-            });
-            noteTag.addEventListener('mouseenter', (ev) => showNoteTooltip(ev, segment.noteId));
-            noteTag.addEventListener('mouseleave', hideNoteTooltip);
-            domMark.style.position = 'relative';
-            domMark.appendChild(noteTag);
-          }
-        }
-      } catch (e) {
-        console.warn('Could not highlight segment:', segment.id, e.message);
+  function syncHighlights() {
+    if (!contentRoot || !currentSourceId) return;
+    const segments = state.get(`codings.${currentSourceId}`)?.segments || [];
+    const codeMap = new Map((state.get('codebook.codes') || []).map(c => [c.id, c]));
+    const want = new Map();
+    for (const seg of segments) {
+      const code = codeMap.get(seg.codeId);
+      if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, '#FFD700'), 0.3), name: code.name });
+    }
+    const remove = [];
+    for (const [id, d] of drawn) {
+      const w = want.get(id);
+      if (!w || w.seg !== d.seg) { remove.push(id); continue; }
+      if (w.color !== d.color || w.name !== d.name) {
+        marksOf(id).forEach(m => { m.style.backgroundColor = w.color; m.title = w.name; });
+        drawn.set(id, w);
       }
+    }
+    const removing = new Set(remove);
+    const add = [...want.values()].filter(w => !drawn.has(w.seg.id) || removing.has(w.seg.id));
+    // Most of the page changed (e.g. "Show coding from"): one clean redraw is quicker.
+    if (drawn.size && remove.length + add.length > Math.max(200, drawn.size / 2)) { drawn.clear(); renderHighlights(); return; }
+    for (const id of remove) removeHighlight(id);
+    // Apply from the end so earlier offsets are unaffected.
+    add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
+    for (const w of add) drawHighlight(w);
+  }
+
+  function drawHighlight(w) {
+    const segment = w.seg;
+    try {
+      const range = canonicalRange(contentRoot, segment.start.offset, segment.end.offset);
+      if (!range) return;
+
+      const mark = document.createElement('mark');
+      mark.className = 'code-highlight';
+      mark.style.backgroundColor = w.color;
+      mark.dataset.segmentId = segment.id;
+      mark.dataset.codeId = segment.codeId;
+      mark.title = w.name;
+
+      highlightRange(range, mark);
+      drawn.set(segment.id, w);
+
+      // Note marker, drawn by CSS so it adds no characters to the text.
+      if (segment.noteId && state.get(`notes.items.${segment.noteId}`)) {
+        const domMark = marksOf(segment.id)[0];
+        if (domMark) {
+          const noteTag = document.createElement('span');
+          noteTag.className = 'highlight-tag highlight-note-tag highlight-note-tag-css';
+          noteTag.dataset.noteId = segment.noteId;
+          noteTag.dataset.segmentId = segment.id;
+          noteTag.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
+          });
+          noteTag.addEventListener('mouseenter', (ev) => showNoteTooltip(ev, segment.noteId));
+          noteTag.addEventListener('mouseleave', hideNoteTooltip);
+          domMark.style.position = 'relative';
+          domMark.appendChild(noteTag);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not highlight segment:', segment.id, e.message);
     }
   }
 
@@ -397,36 +342,6 @@ export function initDocumentViewer(state, storage) {
     }
   }
 
-  function offsetToRange(root, startOffset, endOffset) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let charCount = 0;
-    let startNode = null, startOff = 0;
-    let endNode = null, endOff = 0;
-
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const len = node.textContent.length;
-
-      if (!startNode && charCount + len > startOffset) {
-        startNode = node;
-        startOff = startOffset - charCount;
-      }
-      if (!endNode && charCount + len >= endOffset) {
-        endNode = node;
-        endOff = endOffset - charCount;
-        break;
-      }
-      charCount += len;
-    }
-
-    if (!startNode || !endNode) return null;
-
-    const range = document.createRange();
-    range.setStart(startNode, startOff);
-    range.setEnd(endNode, endOff);
-    return range;
-  }
-
   // ── Segment Popover (Uncode) ──
   function showSegmentPopover(e, segment, code) {
     // Remove any existing popover
@@ -439,10 +354,10 @@ export function initDocumentViewer(state, storage) {
     const hasNote = !!segment.noteId;
     popover.innerHTML = `
       <div class="segment-popover-header">
-        <span class="code-color" style="background:${code.color}"></span>
-        <strong>${code.name}</strong>
+        <span class="code-color" style="background:${safeColor(code.color)}"></span>
+        <strong>${escapeHtml(code.name)}</strong>
       </div>
-      <div class="segment-popover-text">${(segment.text || '').slice(0, 80)}${(segment.text || '').length > 80 ? '...' : ''}</div>
+      <div class="segment-popover-text">${escapeHtml((segment.text || '').slice(0, 80))}${(segment.text || '').length > 80 ? '...' : ''}</div>
       <div class="segment-popover-actions">
         <button class="btn btn-small segment-note-btn">${hasNote ? 'View Note' : 'Add Note'}</button>
         <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
@@ -463,15 +378,8 @@ export function initDocumentViewer(state, storage) {
     });
 
     popover.querySelector('.segment-uncode-btn').addEventListener('click', () => {
-      state.pushUndo();
-      const coding = state.get(`codings.${currentSourceId}`);
-      if (coding) {
-        coding.segments = coding.segments.filter(s => s.id !== segment.id);
-        coding.version++;
-        coding.modified = new Date().toISOString();
-        state.set(`codings.${currentSourceId}`, { ...coding });
-      }
       popover.remove();
+      ops().removeSegment(segment.id);
     });
 
     // Close on outside click
@@ -496,9 +404,7 @@ export function initDocumentViewer(state, storage) {
     noteTooltipEl.className = 'note-tooltip';
 
     // Strip HTML tags for plain text preview
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = note.content || '';
-    const plainContent = tempDiv.textContent || tempDiv.innerText || '';
+    const plainContent = htmlToPlainText(note.content || '');
     const preview = plainContent.slice(0, 200) + (plainContent.length > 200 ? '...' : '');
 
     noteTooltipEl.innerHTML =
@@ -519,12 +425,6 @@ export function initDocumentViewer(state, storage) {
       noteTooltipEl.remove();
       noteTooltipEl = null;
     }
-  }
-
-  function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
   }
 
   // ── Search ──

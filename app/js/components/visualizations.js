@@ -2,6 +2,7 @@ import { countSegmentsByCode } from '../models/coding.js';
 import { codesToTree } from '../models/codebook.js';
 import { getThemeSegments } from '../models/theme.js';
 import { downloadDataURL } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
 export function initVisualizations(state) {
   const container = document.getElementById('visualizations');
@@ -101,7 +102,7 @@ export function initVisualizations(state) {
         return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
           <span style="width:140px;font-size:13px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</span>
           <div style="flex:1;background:var(--bg-secondary);border-radius:4px;height:20px;">
-            <div style="width:${pct}%;background:${c.color};height:100%;border-radius:4px;"></div>
+            <div style="width:${pct}%;background:${safeColor(c.color)};height:100%;border-radius:4px;"></div>
           </div>
           <span style="font-size:12px;color:var(--text-muted);width:30px;">${count}</span>
         </div>`;
@@ -119,7 +120,7 @@ export function initVisualizations(state) {
     function renderTreeNode(node, depth) {
       const indent = depth * 24;
       let html = `<div style="padding:4px 0;padding-left:${indent}px;display:flex;align-items:center;gap:6px;">
-        <span class="code-color" style="background:${node.color}"></span>
+        <span class="code-color" style="background:${safeColor(node.color)}"></span>
         <span style="font-size:13px;">${escapeHtml(node.name)}</span>
       </div>`;
       for (const child of (node.childNodes || [])) {
@@ -163,7 +164,7 @@ export function initVisualizations(state) {
             ${codes.map(c => `
               <tr>
                 <td style="white-space:nowrap;">
-                  <span class="code-color" style="background:${c.color};display:inline-block;"></span>
+                  <span class="code-color" style="background:${safeColor(c.color)};display:inline-block;"></span>
                   ${escapeHtml(c.name)}
                 </td>
                 ${sources.map(s => {
@@ -171,7 +172,7 @@ export function initVisualizations(state) {
                   const intensity = maxVal > 0 ? val / maxVal : 0;
                   const bg = `rgba(37,99,235,${intensity * 0.8})`;
                   const textColor = intensity > 0.5 ? 'white' : 'var(--text)';
-                  return `<td class="heatmap-cell" data-code-id="${c.id}" data-source-id="${s.id}" style="background:${bg};color:${textColor};cursor:${val ? 'pointer' : 'default'};">${val || ''}</td>`;
+                  return `<td class="heatmap-cell" data-code-id="${escapeAttr(c.id)}" data-source-id="${escapeAttr(s.id)}" style="background:${bg};color:${textColor};cursor:${val ? 'pointer' : 'default'};">${val || ''}</td>`;
                 }).join('')}
               </tr>
             `).join('')}
@@ -214,7 +215,7 @@ export function initVisualizations(state) {
         <label style="font-size:13px;">Scope:</label>
         <select id="wf-scope">
           <option value="all" ${wordFreqScope === 'all' ? 'selected' : ''}>All coded text</option>
-          ${codes.map(c => `<option value="${c.id}" ${wordFreqScope === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          ${codes.map(c => `<option value="${escapeAttr(c.id)}" ${wordFreqScope === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
         </select>
         <label style="font-size:13px;">Min freq:</label>
         <input type="number" id="wf-min" value="${wordFreqMinFreq}" min="1" max="100" style="width:60px;" />
@@ -315,7 +316,7 @@ export function initVisualizations(state) {
         return `<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;">
           <span style="width:160px;font-size:13px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.name)}</span>
           <div style="flex:1;background:var(--bg-secondary);border-radius:4px;height:20px;">
-            <div style="width:${pct}%;background:${d.color};height:100%;border-radius:4px;"></div>
+            <div style="width:${pct}%;background:${safeColor(d.color)};height:100%;border-radius:4px;"></div>
           </div>
           <span style="font-size:12px;color:var(--text-muted);width:30px;">${d.count}</span>
         </div>`;
@@ -352,7 +353,7 @@ export function initVisualizations(state) {
             ${themes.map(t => `
               <tr>
                 <td style="white-space:nowrap;">
-                  <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${t.color};"></span>
+                  <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${safeColor(t.color)};"></span>
                   ${escapeHtml(t.name)}
                 </td>
                 ${sources.map(s => {
@@ -387,7 +388,7 @@ export function initVisualizations(state) {
       const sortedCodes = themeCodes.sort((a, b) => (codeSegCounts[b.id] || 0) - (codeSegCounts[a.id] || 0));
 
       return `
-        <div style="border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:16px;border-left:4px solid ${theme.color};">
+        <div style="border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:16px;border-left:4px solid ${safeColor(theme.color)};">
           <h3 style="margin-bottom:4px;">${escapeHtml(theme.name)}</h3>
           ${theme.description ? `<p style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">${escapeHtml(theme.description)}</p>` : ''}
           <div style="display:flex;gap:20px;font-size:13px;color:var(--text-muted);margin-bottom:8px;">
@@ -399,7 +400,7 @@ export function initVisualizations(state) {
             <strong style="color:var(--text-secondary);">Codes by frequency:</strong>
             ${sortedCodes.map(c => `
               <span style="display:inline-flex;align-items:center;gap:3px;margin:2px 6px 2px 0;">
-                <span class="code-color" style="background:${c.color}"></span>
+                <span class="code-color" style="background:${safeColor(c.color)}"></span>
                 ${escapeHtml(c.name)} (${codeSegCounts[c.id] || 0})
               </span>
             `).join('')}
@@ -414,10 +415,4 @@ export function initVisualizations(state) {
   });
 
   render();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

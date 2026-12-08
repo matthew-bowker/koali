@@ -13,3 +13,8 @@ Thumbs.db
 # Transcript data (VTT files)
 *.vtt
 app/data/
+
+# Node
+node_modules/
+tests/browser/build/
+!tests/fixtures/files/*.vtt

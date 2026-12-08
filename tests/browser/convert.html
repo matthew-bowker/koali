@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Updating an old project (real app)</title>
+<pre id="result">RUNNING</pre>
+<script src="../../app/lib/pdf.min.js"></script>
+<script src="../../app/lib/pdf.worker.min.js"></script>
+<script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = '../../app/lib/pdf.worker.min.js';</script>
+<script src="../../app/lib/mammoth.browser.min.js"></script>
+<iframe id="app" style="width:1200px;height:800px"></iframe>
+<script src="build/convert.entry.js"></script>

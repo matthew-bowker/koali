@@ -1,7 +1,11 @@
-import { createCode, addCodeToList, updateCode, deleteCode, moveCode, mergeCodes, codesToTree, codesToCSV } from '../models/codebook.js';
-import { createSegment, removeSegment, countSegmentsByCode, remapCode } from '../models/coding.js';
+import { codesToTree, codesToCSV, isSelfOrDescendant, nextColor } from '../models/codebook.js';
+import { countSegmentsByCode } from '../models/coding.js';
+import { ops, readOnlyStop } from '../project/active.js';
 import { getThemesForCode } from '../models/theme.js';
 import { printCodebookPDF } from '../utils/export.js';
+import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
+
+const LEAD_ONLY = 'While independent coding is on, only the lead can merge or delete codes.';
 
 export function initCodePanel(state, storage) {
   const treeEl = document.getElementById('code-tree');
@@ -133,11 +137,11 @@ export function initCodePanel(state, storage) {
       e.preventDefault();
       row.classList.remove('drag-over');
       const draggedId = e.dataTransfer.getData('text/plain');
-      if (draggedId && draggedId !== node.id) {
-        state.pushUndo();
-        const codes = moveCode(state.get('codebook.codes'), draggedId, node.id);
-        state.set('codebook.codes', codes);
+      if (draggedId && isSelfOrDescendant(state.get('codebook.codes') || [], draggedId, node.id)) {
+        state.set('ui.status', 'A code can\u2019t be moved inside one of its own sub-codes', { trackDirty: false });
+        return;
       }
+      if (draggedId && draggedId !== node.id) ops().moveCode(draggedId, node.id);
     });
 
     div.appendChild(row);
@@ -159,14 +163,11 @@ export function initCodePanel(state, storage) {
   function applyCode(codeId) {
     const sel = state.get('ui.selectedText');
     if (!sel) return;
+    // Never code a selection left over from a document that's no longer open.
+    if (sel.sourceId !== state.get('sources.activeSourceId')) { state.set('ui.selectedText', null, { trackDirty: false }); return; }
+    if (readOnlyStop()) return;
 
-    state.pushUndo();
-    const segment = createSegment(codeId, sel.start, sel.end, sel.text, state.get('user.id'), sel.speaker);
-    const coding = state.get(`codings.${sel.sourceId}`) || { sourceId: sel.sourceId, version: 0, segments: [] };
-    coding.segments = [...coding.segments, segment];
-    coding.version++;
-    coding.modified = new Date().toISOString();
-    state.set(`codings.${sel.sourceId}`, { ...coding });
+    ops().addSegment({ sourceId: sel.sourceId, codeId, start: sel.start, end: sel.end, speaker: sel.speaker ?? null });
 
     // Clear selection
     window.getSelection()?.removeAllRanges();
@@ -242,8 +243,8 @@ export function initCodePanel(state, storage) {
     filtered = filtered.sort((a, b) => (usageCounts[b.id] || 0) - (usageCounts[a.id] || 0));
 
     quickList.innerHTML = filtered.slice(0, 15).map(c => `
-      <div class="quick-code-item" data-code-id="${c.id}">
-        <span class="code-color" style="background:${c.color}"></span>
+      <div class="quick-code-item" data-code-id="${escapeAttr(c.id)}">
+        <span class="code-color" style="background:${safeColor(c.color)}"></span>
         <span>${escapeHtml(c.name)}</span>
         <span style="font-size:10px;color:var(--text-muted);margin-left:auto;">${usageCounts[c.id] || 0}</span>
       </div>
@@ -302,6 +303,7 @@ export function initCodePanel(state, storage) {
     modal.querySelector('#code-form-save').addEventListener('click', () => {
       const name = modal.querySelector('#code-form-name').value.trim();
       if (!name) { alert('Please enter a code name.'); return; }
+      if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const description = descField.value.trim();
       state.set('ui.modal', null, { trackDirty: false });
       onSave(name, description);
@@ -315,10 +317,7 @@ export function initCodePanel(state, storage) {
     showCodeFormDialog({
       title: 'New Code',
       onSave: (name, description) => {
-        state.pushUndo();
-        const code = createCode(name, description, null, parentId, state.get('user.id'));
-        const codes = addCodeToList(state.get('codebook.codes') || [], code);
-        state.set('codebook.codes', codes);
+        ops().createCode({ name, description, color: nextColor(), parentId });
         if (parentId) expandedNodes.add(parentId);
       }
     });
@@ -335,9 +334,7 @@ export function initCodePanel(state, storage) {
       nameVal: code.name,
       descVal: code.description,
       onSave: (name, description) => {
-        state.pushUndo();
-        const updated = updateCode(codes, codeId, { name, description }, state.get('user.id'));
-        state.set('codebook.codes', updated);
+        ops().updateCode(codeId, { name, description });
       }
     });
   }
@@ -382,29 +379,21 @@ export function initCodePanel(state, storage) {
         break;
 
       case 'merge': {
+        if (readOnlyStop()) return;
         const targets = codes.filter(c => c.id !== codeId && !c.deleted);
         const targetName = prompt('Merge into which code? Enter name:\n' + targets.map(c => `  - ${c.name}`).join('\n'));
         if (!targetName) return;
         const target = targets.find(c => c.name.toLowerCase() === targetName.toLowerCase());
         if (!target) { alert('Code not found.'); return; }
 
-        state.pushUndo();
-        const result = mergeCodes(codes, codeId, target.id);
-        state.set('codebook.codes', result.codes);
-        // Remap codings
-        const codings = state.get('codings');
-        for (const [srcId, coding] of Object.entries(codings)) {
-          coding.segments = remapCode(coding.segments, codeId, target.id);
-          state.set(`codings.${srcId}`, { ...coding });
-        }
+        if (!ops().mergeCodes(codeId, target.id)) alert(LEAD_ONLY);
         break;
       }
 
       case 'delete':
-        if (!confirm(`Delete code "${code.name}"? This will remove all associated coded segments.`)) return;
-        state.pushUndo();
-        const updated = deleteCode(codes, codeId);
-        state.set('codebook.codes', updated);
+        if (readOnlyStop()) return;
+        if (!confirm(`Delete code "${code.name}"? Its sub-codes and coded segments are hidden too. You can undo this with Ctrl+Z.`)) return;
+        if (!ops().deleteCode(codeId)) alert(LEAD_ONLY);
         break;
 
       case 'export': {
@@ -434,24 +423,15 @@ export function initCodePanel(state, storage) {
   // ── Subscribe ──
   state.subscribe('codebook.codes', renderTree);
   state.subscribe('codings', renderTree);
+  state.subscribe('themes', renderTree);
 
   // Allow dropping codes to root (panel body)
   treeEl.addEventListener('dragover', (e) => e.preventDefault());
   treeEl.addEventListener('drop', (e) => {
     e.preventDefault();
     const draggedId = e.dataTransfer.getData('text/plain');
-    if (draggedId && e.target === treeEl) {
-      state.pushUndo();
-      const codes = moveCode(state.get('codebook.codes'), draggedId, null);
-      state.set('codebook.codes', codes);
-    }
+    if (draggedId && e.target === treeEl) ops().moveCode(draggedId, null);
   });
 
   renderTree();
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
 }

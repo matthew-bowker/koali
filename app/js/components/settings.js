@@ -1,4 +1,12 @@
 import { notesToCSV, themesToCSV, allCodedSegmentsToCSV, downloadCSV } from '../utils/export.js';
+import { exportProjectQdpx, exportCodebookQdc } from './refi-export.js';
+import { importCodebookFlow } from './refi-import.js';
+import { ops, active } from '../project/active.js';
+import { renderCodersPanel } from './coders-panel.js';
+import { coderName } from '../utils/coders.js';
+import { storeSet } from '../sync/identity.js';
+import { escapeHtml, escapeAttr } from '../utils/html-safety.js';
+import { csvEscape } from '../utils/csv.js';
 
 export function initSettings(state, storage) {
   // Listen for settings modal
@@ -53,31 +61,24 @@ export function initSettings(state, storage) {
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
-        <h3 style="margin-bottom:12px;">Team Members</h3>
-        <div id="settings-members">
-          ${renderMembers(project)}
-        </div>
-        <div style="margin-top:8px;display:flex;gap:6px;">
-          <input type="text" id="settings-add-member-id" placeholder="User ID" style="flex:1;" />
-          <select id="settings-add-member-role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select>
-          <button class="btn btn-small" id="settings-add-member">Add</button>
-        </div>
-
-        <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
-
-        <h3 style="margin-bottom:12px;">Activity Log</h3>
-        <div style="max-height:200px;overflow-y:auto;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:8px;">
-          ${(state.get('activityLog') || []).slice(-50).reverse().map(e =>
-            `<div style="margin-bottom:4px;"><span style="color:var(--text-muted);">${new Date(e.timestamp).toLocaleString()}</span> <strong>${escapeHtml(e.action)}</strong> ${escapeHtml(e.summary || '')}</div>`
-          ).join('') || '<div style="color:var(--text-muted);">No activity yet.</div>'}
-        </div>
+        <div id="coders-panel-slot"></div>
 
         <hr style="margin:16px 0;border:none;border-top:1px solid var(--border);" />
 
         <h3 style="margin-bottom:12px;">Actions</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="settings-save-all">Save All Now</button>
-          <button class="btn" id="settings-backup">Backup Project (JSON)</button>
+          <button class="btn" id="settings-save-all">Save Now</button>
+        </div>
+
+        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">REFI-QDA (for NVivo, ATLAS.ti, MAXQDA, QualCoder and other QDA tools)</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-small" id="settings-export-qdpx">Export REFI-QDA Project (.qdpx)</button>
+          <button class="btn btn-small" id="settings-export-qdc">Export REFI-QDA Codebook (.qdc)</button>
+          <button class="btn btn-small" id="settings-import-qdc">Import Codebook (.qdc)\u2026</button>
+        </div>
+        <div style="margin-top:6px;font-size:12px;color:var(--text-secondary);display:flex;flex-direction:column;gap:2px;">
+          <label><input type="checkbox" id="settings-qdpx-pdf-source" /> Export PDFs as PDF documents (default exports their text, which every tool can read)</label>
+          <label><input type="checkbox" id="settings-qdpx-crlf" /> Use Windows line endings in text files (for MAXQDA)</label>
         </div>
 
         <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-secondary);">Exports (CSV)</h4>
@@ -95,6 +96,7 @@ export function initSettings(state, storage) {
     `;
 
     document.getElementById('modal-overlay').classList.remove('hidden');
+    renderCodersPanel(state, document.getElementById('coders-panel-slot'));
 
     let selectedColor = user.color;
 
@@ -117,41 +119,23 @@ export function initSettings(state, storage) {
       const name = document.getElementById('settings-name').value.trim();
       const newUser = { ...user, displayName: name, color: selectedColor };
       state.set('user', newUser, { trackDirty: false });
-      localStorage.setItem('koali-user', JSON.stringify(newUser));
+      storeSet('koali-user', JSON.stringify(newUser));
+      // Your name in this project, as your teammates see it.
+      if (name && name !== user.displayName && active.session) ops().setUserName(active.session.engine.user, name);
 
+      // Only what changed is saved, so a teammate's edit to the other field isn't overwritten.
       const projName = document.getElementById('settings-project-name').value.trim();
       const projDesc = document.getElementById('settings-project-desc').value.trim();
-      if (project) {
-        state.set('project', {
-          ...project,
-          name: projName || project.name,
-          description: projDesc,
-          modified: new Date().toISOString()
-        });
-      }
+      const changes = {};
+      if (projName && projName !== project.name) changes.name = projName;
+      if (projDesc !== (project.description || '')) changes.description = projDesc;
+      if (Object.keys(changes).length) ops().setProjectInfo(changes);
 
       close();
     });
 
     document.getElementById('settings-save-all').addEventListener('click', () => {
-      storage.saveAll();
-    });
-
-    document.getElementById('settings-backup').addEventListener('click', () => {
-      storage.backupProject();
-    });
-
-    document.getElementById('settings-add-member').addEventListener('click', () => {
-      const memberId = document.getElementById('settings-add-member-id').value.trim();
-      const role = document.getElementById('settings-add-member-role').value;
-      if (!memberId) return;
-      const proj = state.get('project') || {};
-      const members = proj.members || [];
-      if (members.find(m => m.userId === memberId)) { alert('Already a member.'); return; }
-      members.push({ userId: memberId, role });
-      state.set('project', { ...proj, members });
-      document.getElementById('settings-members').innerHTML = renderMembers(state.get('project'));
-      document.getElementById('settings-add-member-id').value = '';
+      active.session?.flush();
     });
 
     document.getElementById('settings-export-codebook').addEventListener('click', () => {
@@ -164,53 +148,58 @@ export function initSettings(state, storage) {
       downloadCSV([header, ...rows].join('\n'), 'codebook.csv');
     });
 
+    // Both REFI buttons are disabled while either export runs, so a second click can't start another.
+    const refiButtons = ['settings-export-qdpx', 'settings-export-qdc', 'settings-import-qdc'].map(id => document.getElementById(id));
+    async function runExport(button, busyLabel, task, failure = { status: 'Export failed', message: 'Koali couldn\u2019t export this project.' }) {
+      const label = button.textContent;
+      refiButtons.forEach(b => { b.disabled = true; });
+      button.textContent = busyLabel;
+      try {
+        await task();
+      } catch (e) {
+        console.error(`REFI-QDA: ${failure.status}`, e);
+        state.set('ui.status', failure.status, { trackDirty: false });
+        alert(`${failure.message} ${e.message || e}`);
+      } finally {
+        refiButtons.forEach(b => { if (b.isConnected) b.disabled = false; });
+        if (button.isConnected) button.textContent = label;
+      }
+    }
+
+    document.getElementById('settings-export-qdpx').addEventListener('click', (ev) => {
+      const pdfAsText = !document.getElementById('settings-qdpx-pdf-source').checked;
+      const crlf = document.getElementById('settings-qdpx-crlf').checked;
+      runExport(ev.currentTarget, 'Exporting\u2026', () => exportProjectQdpx(state, storage, { pdfAsText, crlf }));
+    });
+
+    document.getElementById('settings-export-qdc').addEventListener('click', (ev) => {
+      runExport(ev.currentTarget, 'Exporting\u2026', () => exportCodebookQdc(state));
+    });
+    document.getElementById('settings-import-qdc').addEventListener('click', (ev) => {
+      runExport(ev.currentTarget, 'Importing\u2026', () => importCodebookFlow(state), { status: 'Import failed', message: 'Koali couldn\u2019t import the codebook.' });
+    });
+
     document.getElementById('settings-export-segments').addEventListener('click', () => {
-      const codings = state.get('codings') || {};
+      // Everyone's passages (whatever "Show coding from" says), like the REFI-QDA export;
+      // only your own while you're coding independently and aren't the lead.
+      const codings = active.session?.exportCodings() || state.get('codings') || {};
       const sources = state.get('sources.manifest') || [];
       const codes = state.get('codebook.codes') || [];
-      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes), 'coded-segments.csv');
+      downloadCSV(allCodedSegmentsToCSV(codings, sources, codes, (id) => coderName(state, id)), 'coded-segments.csv');
     });
 
     document.getElementById('settings-export-notes').addEventListener('click', () => {
       const items = state.get('notes.items') || {};
       const notes = Object.values(items);
-      downloadCSV(notesToCSV(notes), 'notes.csv');
+      downloadCSV(notesToCSV(notes, (id) => coderName(state, id)), 'notes.csv');
     });
 
     document.getElementById('settings-export-themes').addEventListener('click', () => {
       const themes = state.get('themes.themes') || [];
       const codes = state.get('codebook.codes') || [];
       const codings = state.get('codings') || {};
-      downloadCSV(themesToCSV(themes, codes, codings), 'themes.csv');
+      downloadCSV(themesToCSV(themes, codes, codings, (id) => coderName(state, id)), 'themes.csv');
     });
   }
 }
 
-function renderMembers(project) {
-  const members = (project && project.members) || [];
-  if (members.length === 0) return '<div style="color:var(--text-muted);font-size:13px;">No team members added. All users have full access.</div>';
-  return members.map(m =>
-    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px;">
-      <span>${escapeHtml(m.userId)}</span>
-      <span style="color:var(--text-secondary);">(${m.role})</span>
-    </div>`
-  ).join('');
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text || '';
-  return div.innerHTML;
-}
-
-function escapeAttr(text) {
-  return (text || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
-
-function csvEscape(str) {
-  if (!str) return '';
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
-}
