@@ -359,6 +359,10 @@ MyResearchProject/
 
 The schemas below describe version 1 (the JSON files a project is updated from). In version 2 the same data lives as entities with per-field clocks; components still read these shapes, produced by `sync/projection.js`.
 
+Version 2 adds two theme features (December 2026), stored as extra fields that older versions keep and ignore:
+- **Subthemes:** a theme's `parentId` names the theme it's part of. Counts, charts and queries include a theme's subthemes' codes; membership edits, code badges and exports use its own codes.
+- **The Themagic map:** `pos` on themes and codes records where they sit on the map, relative to their parent theme or to the middle of their themes. See `spec/refi-qda/NOTES.md` (Themagic).
+
 ### 5.2 Core Data Schemas
 
 #### Project Manifest (koali.json)

@@ -270,6 +270,7 @@
     <a href="#collaboration">Working Together</a>
     <a href="#other-software">Other QDA Software</a>
     <a href="#themes">Themes</a>
+    <a href="#themagic">Themagic: the theme map</a>
     <a href="#shortcuts">Keyboard Shortcuts</a>
     <a href="#data-privacy">Data &amp; Privacy</a>
     <a href="#troubleshooting">Troubleshooting</a>
@@ -609,6 +610,7 @@
       <li><strong>Export REFI-QDA Codebook (.qdc)</strong> saves just your codes and themes.</li>
       <li>Tick <strong>Export PDFs as PDF documents</strong> if the other tool should show the original PDF pages. By default PDFs are exported as their text, which every tool can read.</li>
       <li>Tick <strong>Use Windows line endings</strong> if you&rsquo;re moving the project to MAXQDA.</li>
+      <li><strong>Themes and subthemes</strong> become sets, each with its own codes. Other programs can&rsquo;t nest sets, so subthemes appear alongside their parents there; your Themagic map is included as a diagram, which some programs can show. Importing the file back into Koali restores the subthemes and the map exactly.</li>
     </ul>
 
     <h3>Importing a project</h3>
@@ -619,7 +621,7 @@
       <li>Koali saves the project and opens it, with a report of what was imported. Your .qdpx file isn&rsquo;t changed.</li>
     </ol>
     <p><strong>What comes across:</strong> documents (text, Word, the text of PDFs, and transcripts of recordings), codes with their hierarchy, colours and descriptions, coded passages and who coded them, notes and memos, sets (as themes or document groups), and document attributes.</p>
-    <p><strong>What doesn&rsquo;t:</strong> pictures, the audio or video itself (its transcript is imported), areas drawn on PDF pages, codes applied inside notes, and diagrams. The report lists everything that was left out.</p>
+    <p><strong>What doesn&rsquo;t:</strong> pictures, the audio or video itself (its transcript is imported), areas drawn on PDF pages, codes applied inside notes, and diagrams made in other programs. The report lists everything that was left out.</p>
 
     <div class="callout callout-tip">
       <strong>Tip</strong>
@@ -644,9 +646,17 @@
 
     <h3>Managing themes</h3>
     <ul>
-      <li><strong>Add codes</strong> &mdash; click the <strong>+ Add Code</strong> button on a theme card, or drag a code from the Workspace codebook tree and drop it onto a theme card.</li>
+      <li><strong>Add codes</strong> &mdash; click the <strong>+ Add Code</strong> button on a theme card, use Explorer&rsquo;s <strong>Group into Themes</strong> mode, or drag codes onto themes in <a href="#themagic">Themagic</a>.</li>
       <li><strong>Remove codes</strong> &mdash; click the &times; button next to a code chip on the theme card.</li>
-      <li><strong>Edit or delete</strong> &mdash; right-click a theme card to edit its name, description, colour, and code associations, or to delete the theme. Deleting a theme does not delete the codes it contains.</li>
+      <li><strong>Edit or delete</strong> &mdash; right-click a theme card to edit its name, description, colour, parent theme and codes, or to delete the theme. Deleting a theme does not delete the codes it contains.</li>
+    </ul>
+
+    <h3>Subthemes</h3>
+    <p>A theme can sit inside another as a <strong>subtheme</strong>: choose its parent under <strong>Part of theme</strong> when editing it, or rest it inside another theme in Themagic. Subthemes are listed under their parent on the Themes tab.</p>
+    <ul>
+      <li>A theme&rsquo;s passage counts, charts and query selections <strong>include its subthemes&rsquo; codes</strong> (marked &ldquo;incl. subthemes&rdquo;). The codes listed on a theme card are its own.</li>
+      <li>When you delete a theme that has subthemes, Koali asks whether to delete them too or keep them as themes of their own. Either way, undo brings everything back.</li>
+      <li>Teammates using an older version of Koali see subthemes as ordinary themes, so their totals don&rsquo;t include subthemes.</li>
     </ul>
 
     <h3>Theme badges</h3>
@@ -655,6 +665,37 @@
     <div class="callout callout-tip">
       <strong>Tip</strong>
       Use the theme visualisations in the Charts tab (Theme Frequency, Theme &times; Document, and Theme Summary) to explore patterns across your themes.
+    </div>
+
+    <!-- Themagic -->
+    <h2 id="themagic">Themagic: the theme map</h2>
+    <p>Themagic is a map for building themes by hand. Each theme is a bubble, and each code appears once, tied by a string to every theme it belongs to, so a code shared by two themes hangs between them. Open the <strong>Themagic</strong> tab to use it. Everything you do there changes the same themes you see on the Themes tab.</p>
+
+    <h3>Building themes</h3>
+    <ul>
+      <li><strong>Put codes on the map</strong> &mdash; drag them from the list on the left. Codes that aren&rsquo;t in a theme yet wait under <strong>Not on the map</strong>; Shift- or &#8984;/Ctrl-click to drag several at once.</li>
+      <li><strong>Add a code to a theme</strong> &mdash; drop it on the theme&rsquo;s bubble. A dotted string reaches out while you hover, and a label says what will happen before you let go.</li>
+      <li><strong>Take a code out of a theme</strong> &mdash; pull it well away from the theme: the string stretches, flashes and snaps. Bring it back before you let go to keep it.</li>
+      <li><strong>Move a code to another theme</strong> &mdash; drop it on the other theme. If the old string snapped it moves; if the themes are close it&rsquo;s added to both. Hold <kbd>Shift</kbd> as you drop to move it, or <kbd>Alt</kbd>/<kbd>Option</kbd> while dragging to keep every string.</li>
+      <li><strong>Start a theme</strong> &mdash; double-click an empty spot, click <strong>+ Theme</strong>, or rest one loose code on another for a moment: a bubble appears between them. Type a name and press <kbd>Enter</kbd>, or <kbd>Esc</kbd> to cancel.</li>
+      <li><strong>Make a subtheme</strong> &mdash; drag a theme and rest it inside another bubble until the ring fills, then let go. Pull a subtheme far from its parent to make it a theme again.</li>
+      <li><strong>Move things around</strong> &mdash; drag a bubble and its codes and subthemes swing along. Moving things never changes which theme a code is in unless the label says so; small nudges never do.</li>
+    </ul>
+
+    <h3>Reading the map</h3>
+    <ul>
+      <li>Hover a theme to light up its codes and subthemes; click it to open its details on the right: its definition, colour, parent, codes, and every coded passage. Click a passage to open it in the Workspace.</li>
+      <li>Drag the empty map (or scroll) to look around; pinch or <kbd>Ctrl</kbd>+scroll to zoom. Far out, codes become dots and theme names stay readable. <strong>Fit</strong> (the % button) shows everything.</li>
+      <li><strong>Arrange</strong> lays the whole map out tidily. Like everything else, it can be undone.</li>
+      <li><strong>Image</strong> saves the map as an SVG (sharp at any size; good for Word, PowerPoint and print) or a PNG.</li>
+    </ul>
+
+    <h3>Without dragging</h3>
+    <p>Right-click a code for <strong>Add to theme&hellip;</strong>, <strong>Move to theme&hellip;</strong> and <strong>Remove from &hellip;</strong>; right-click a theme to rename it, add a subtheme, choose its parent or delete it. With the keyboard, click the map and use the arrow keys to move between themes and codes; <kbd>Space</kbd> picks one up, the arrows move it and <kbd>Enter</kbd> puts it down. <kbd>A</kbd> adds the selected code to a theme, <kbd>M</kbd> moves it, and <kbd>P</kbd> chooses a theme&rsquo;s parent.</p>
+
+    <div class="callout callout-tip">
+      <strong>Working together</strong>
+      The map is shared: teammates see your layout, and their changes glide into place on your screen. While you&rsquo;re dragging, their changes wait until you let go, and if they removed the theme you were about to drop on, Koali tells you instead of adding the code to it.
     </div>
 
     <!-- Keyboard Shortcuts -->
@@ -669,6 +710,10 @@
       <tr><td><kbd>1</kbd> &ndash; <kbd>9</kbd></td><td>Apply root-level code 1&ndash;9 to selected text</td></tr>
       <tr><td><kbd>/</kbd></td><td>Focus quick code search (when text is selected)</td></tr>
       <tr><td><kbd>Escape</kbd></td><td>Close dialog / cancel</td></tr>
+      <tr><td><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&rarr;</kbd><kbd>&darr;</kbd> (Themagic)</td><td>Move between themes and codes; with something picked up, move it</td></tr>
+      <tr><td><kbd>Space</kbd> / <kbd>Enter</kbd> (Themagic)</td><td>Pick up / put down</td></tr>
+      <tr><td><kbd>A</kbd> / <kbd>M</kbd> / <kbd>P</kbd> (Themagic)</td><td>Add the code to a theme / move it / choose the theme&rsquo;s parent</td></tr>
+      <tr><td><kbd>+</kbd> <kbd>&minus;</kbd> <kbd>0</kbd> (Themagic)</td><td>Zoom in / out / fit the map</td></tr>
       <tr><td><kbd>Enter</kbd></td><td>Confirm dialog</td></tr>
     </table>
     <div class="callout callout-tip">

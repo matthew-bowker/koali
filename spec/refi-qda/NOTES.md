@@ -219,3 +219,28 @@ Old files that reappear later are deleted if identical to the backup, otherwise 
 - `tests/review-*.test.js`: regressions from the adversarial reviews (sealing, forks, undo/redo, cycles, conversion races, torn files, independent-coding leaks, CSV formulas).
 - `tests/browser/together.html`: two app instances on one folder, 43 checks.
 - `tests/browser/convert.html`.
+
+## Themagic: the theme map (December 2026)
+
+A map tab where codes hang on strings from theme bubbles (`app/js/themagic/`). The design came out of an adversarial review; the points that matter for the data:
+
+**Fields** (additive: older Koali keeps them and ignores them; no schema bump).
+- `pos` on `theme:` and `code:` entities: `{x, y, f?}`, whole numbers (`validField`: finite, |v| ≤ 1e6, `f` a string ≤ 64).
+  - A top-level theme and a loose code (no themes) are absolute (no `f`).
+  - A subtheme is relative to its parent's centre, `f: 't:<parentId>'`.
+  - A code with themes is relative to the middle of its live themes, `f: 'c:' + fnv1a(sorted theme ids)`.
+  - If `f` no longer matches (tied or untied elsewhere, re-parented, a theme deleted), the item is placed automatically. So dragging a theme writes one field and its family follows on every computer, and a stale view can't overwrite a teammate's layout.
+- `parentId` on `theme:` (the existing string field): subthemes. The projection keeps only live parents (a missing or deleted parent means top level, as older Koali shows it) and breaks loops by the newest edge. Themes gain `childIds`, `depth` and `allCodeIds` (own plus subthemes' codes).
+- The projection's `themeMap` part (`{themes, codes}` of stored `pos`) goes to state on its own path, so moving things never redraws the Themes list. `latest()` ignores `pos`, so moving something doesn't change "modified".
+
+**Automatic placement** (`themagic/placement.js`) is the same on every computer and writes nothing: sizes come from names and membership counts only (no font measuring, no per-person passage counts), angles from our own sine, loops in a fixed order. Before a gesture is saved, automatically placed items in the themes it touches are written as their own record that isn't an undo step (`editMap({ noUndo: true })`), so undo never makes the layout jump.
+
+**One operation per gesture**: `ops.editMap({ moves, ties, unties, parents, creates, deletes, label, noUndo })`, one record and one undo step, checked against the current view; parts that no longer apply (a theme a teammate just deleted, a loop) are dropped and reported, never written.
+
+**Membership only changes on purpose** (`themagic/rules.js`): a code ties on only to the theme under the pointer; a string snaps only if it was within reach when the code was picked up and is pulled past its break length; Shift moves, Alt keeps every string; a move under 20 px never changes membership (property-tested); nesting needs a 0.42 s rest inside the other bubble.
+
+**Teammates' changes during a drag**: `session.hold()` keeps them back (released on drop, cancel, blur, tab switch, or after 15 s); at the drop, `session.refreshNow()` brings in anything waiting before the drop is decided. Undo/redo are ignored mid-drag.
+
+**Export.** Sets keep plain names and their own (direct) codes. Koali's extras record each theme set's `parent` (set GUID) and `pos`, and `map.codes` (code GUID → position), all absolute; import turns them back into relative positions under the new ids. The map is also written as a `<Graph name="Thematic map">` after `<Sets>`: an Oval vertex per theme (`representedGUID` = its set) and a RoundedRectangle per code on the map, `firstX/firstY` = top-left and `secondX/secondY` = bottom-right (y down, shifted to be non-negative), an Associative edge per string and a OneWay edge per branch. GUIDs are v5 from Koali ids. On re-import Koali's own graph isn't reported as a diagram left behind; other programs' graphs still are.
+
+**Tests.** `tests/themagic-engine.test.js` (geometry, camera, model, placement, rules incl. the 20 px property test, motion), `tests/themagic-data.test.js` (fields, projection, `editMap`, undo, holds; older Koali checked against `tests/fixtures/old-koali/`, main's schema and projection), map round trip in `tests/refi-import.test.js`, the graph validated by `npm run validate`, and `tests/browser/themagic.html` driving the real app with pointer events (67 checks, including two computers and a 300-code map).
