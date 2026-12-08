@@ -1358,3 +1358,6 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-reduced .tm-ghost-string, .tm-reduced .tm-breaking, .tm-reduced .tm-provisional > .tm-bubble, .tm-reduced .tm-merge-ready > .tm-chip { animation: none !important; }
 .tm-reduced .tm-node:hover > .tm-bubble, .tm-reduced .tm-node:hover > .tm-chip { scale: none; translate: none; }
 @media (max-width: 900px) { .tm-root { grid-template-columns: 200px minmax(0, 1fr) auto; } .tm-inspector { width: 280px; } }
+.theme-card-sub { margin-left: calc(var(--depth, 0) * 28px); border-left: 3px solid var(--border); }
+.theme-sub-mark { color: var(--text-muted); font-weight: 400; }
+.themes-toolbar { display: flex; gap: 8px; }

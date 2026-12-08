@@ -41,6 +41,8 @@ export const CODEBOOK_NS = 'urn:QDA-XML:codebook:1.0';
 const GUID_RE = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})$/;
 const RGB_RE = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
 const DIRECTIONS = new Set(['Associative', 'OneWay', 'Bidirectional']);
+const SHAPES = new Set(['Person', 'Oval', 'Rectangle', 'RoundedRectangle', 'Star', 'LeftTriangle', 'RightTriangle', 'UpTriangle', 'DownTriangle', 'Note']);
+const LINE_STYLES = new Set(['dotted', 'dashed', 'solid']);
 const VALUE_ELEMENT = {
   Text: 'TextValue', Boolean: 'BooleanValue', Integer: 'IntegerValue',
   Float: 'FloatValue', Date: 'DateValue', DateTime: 'DateTimeValue',
@@ -187,6 +189,19 @@ export function toQde(model) {
       ...(s.memberSources || []).map(g => el('MemberSource', { targetGUID: g })),
       ...(s.memberNotes || []).map(g => el('MemberNote', { targetGUID: g })),
     ]))),
+    nonEmpty('Graphs', (model.graphs || []).map(g => el('Graph', { guid: g.guid, name: g.name }, [
+      ...(g.vertices || []).map(v => el('Vertex', {
+        guid: v.guid, representedGUID: v.representedGUID || undefined, name: v.name,
+        firstX: String(Math.round(v.firstX)), firstY: String(Math.round(v.firstY)),
+        secondX: v.secondX == null ? undefined : String(Math.round(v.secondX)), secondY: v.secondY == null ? undefined : String(Math.round(v.secondY)),
+        shape: SHAPES.has(v.shape) ? v.shape : undefined, color: color(v.color),
+      })),
+      ...(g.edges || []).map(e => el('Edge', {
+        guid: e.guid, representedGUID: e.representedGUID || undefined, name: e.name,
+        sourceVertex: e.sourceVertex, targetVertex: e.targetVertex, color: color(e.color),
+        direction: DIRECTIONS.has(e.direction) ? e.direction : undefined, lineStyle: LINE_STYLES.has(e.lineStyle) ? e.lineStyle : undefined,
+      })),
+    ]))),
     textEl('Description', model.description),
     ...noteRefs(model.projectNoteGuids),
   ]);
@@ -295,6 +310,21 @@ export function checkIntegrity(model) {
     for (const g of s.memberCodes || []) if (!has(codes, g)) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
     for (const g of s.memberSources || []) if (!has(sources, g)) problems.push(`set "${s.name}" refers to a document that doesn't exist (${g})`);
     for (const g of s.memberNotes || []) if (!has(notes, g)) problems.push(`set "${s.name}" refers to a note that doesn't exist (${g})`);
+  }
+  const everything = new Set(seen);
+  for (const g of model.graphs || []) {
+    checkGuid(g.guid, `graph "${g.name}"`, problems, seen);
+    const vs = new Set();
+    for (const v of g.vertices || []) {
+      checkGuid(v.guid, `a shape in graph "${g.name}"`, problems, seen);
+      vs.add(guidKey(v.guid));
+      if (v.representedGUID && !everything.has(guidKey(v.representedGUID))) problems.push(`a shape in graph "${g.name}" stands for something that doesn't exist (${v.representedGUID})`);
+      if (![v.firstX, v.firstY].every(Number.isFinite)) problems.push(`a shape in graph "${g.name}" has no position`);
+    }
+    for (const e of g.edges || []) {
+      checkGuid(e.guid, `a line in graph "${g.name}"`, problems, seen);
+      for (const end of [e.sourceVertex, e.targetVertex]) if (!vs.has(guidKey(end))) problems.push(`a line in graph "${g.name}" joins a shape that doesn't exist (${end})`);
+    }
   }
   checkNotes(model.projectNoteGuids, 'the project');
   return problems;

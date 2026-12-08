@@ -124,3 +124,20 @@ export function themePath(theme, themes) {
 
 /** A theme's codes; with subthemes, its subthemes' codes too (for counts, charts and queries). */
 export const themeCodeIds = (theme, { withSubthemes = true } = {}) => (withSubthemes ? theme.allCodeIds || theme.codeIds : theme.codeIds) || [];
+
+/** Themes in tree order: each theme followed by its subthemes (oldest first). */
+export function themesInTreeOrder(themes) {
+  const byParent = new Map();
+  const ids = new Set(themes.map(t => t.id));
+  for (const t of themes) {
+    const p = t.parentId && ids.has(t.parentId) ? t.parentId : null;
+    if (!byParent.has(p)) byParent.set(p, []);
+    byParent.get(p).push(t);
+  }
+  const out = [];
+  const seen = new Set();
+  const walk = (p, depth) => { for (const t of byParent.get(p) || []) { if (seen.has(t.id)) continue; seen.add(t.id); out.push({ theme: t, depth }); walk(t.id, depth + 1); } };
+  walk(null, 0);
+  for (const t of themes) if (!seen.has(t.id)) out.push({ theme: t, depth: 0 });
+  return out;
+}

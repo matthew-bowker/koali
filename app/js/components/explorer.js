@@ -1,5 +1,5 @@
 import { countSegmentsByCode } from '../models/coding.js';
-import { nextThemeColor } from '../models/theme.js';
+import { nextThemeColor, themePath } from '../models/theme.js';
 import { ops } from '../project/active.js';
 import { escapeHtml, safeColor } from '../utils/html-safety.js';
 
@@ -192,7 +192,7 @@ export function initExplorer(state) {
     const header = document.createElement('div');
     header.style.cssText = 'width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;';
     header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${safeColor(theme.color, '#999')};flex-shrink:0;"></span>
-      <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
+      <strong style="font-size:13px;">${escapeHtml(themePath(theme, state.get('themes.themes') || []))}</strong>`;
     zone.appendChild(header);
 
     for (const codeId of (theme.codeIds || [])) {

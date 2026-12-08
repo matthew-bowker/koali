@@ -571,3 +571,43 @@ test('codebook import: a code repeated in the file isn’t reported as already i
   assert.equal(out.added, 1);
   assert.equal(out.matched, 0);
 });
+
+test('Themagic: subthemes and the map survive export and re-import (and come back relative to their frames)', async () => {
+  const { buildModel } = await import('../app/js/themagic/model.js');
+  const { layout } = await import('../app/js/themagic/placement.js');
+  const { shapeToBaseline } = await import('../app/js/sync/baseline.js');
+  const { importResultToShape } = await import('../app/js/project/folder.js');
+  const { createStore } = await import('../app/js/sync/store.js');
+  const { createProjector } = await import('../app/js/sync/projection.js');
+  const codes = [{ id: g(10), name: 'Pay', color: '#E63946' }, { id: g(11), name: 'Rent', color: '#457B9D' }, { id: g(12), name: 'Loose idea', color: '#2A9D8F' }];
+  const themes = [
+    { id: g(60), name: 'Money worries', color: '#F59E0B', codeIds: [g(10)] },
+    { id: g(61), name: 'Debt', color: '#6366F1', codeIds: [g(11), g(10)], parentId: g(60) },
+  ];
+  const map = { themes: { [g(60)]: { x: -300, y: -120 }, [g(61)]: { x: -60, y: 200 } }, codes: { [g(10)]: { x: -150, y: 40 }, [g(11)]: { x: 40, y: 320 }, [g(12)]: { x: 400, y: 0 } } };
+  const r = roundTrip({ project: { projectId: g(1), name: 'Map study' }, codes, sources: [], codings: {}, notes: [], themes, groups: [], queries: [], map });
+  const debt = r.themes.themes.find(t => t.id === g(61));
+  assert.equal(debt.parentId, g(60), 'the subtheme is under its parent again');
+  assert.deepEqual(debt.codeIds.sort(), [g(10), g(11)].sort(), 'its own codes only (no roll-up in the sets)');
+  assert.deepEqual(r.themes.themes.find(t => t.id === g(60)).codeIds, [g(10)]);
+  assert.ok(!r.report.notices.some(n => /diagram/.test(n.text || n)), 'Koali’s own map isn’t reported as a diagram left behind');
+  // Through the baseline and projection: the map is where it was.
+  const shape = importResultToShape(r, { lead: ME });
+  const store = createStore();
+  store.mergeEntities(shapeToBaseline(shape).entities, { device: 'baseline' });
+  const v = createProjector().project(store, { me: ME });
+  assert.equal(v.themes.themes.find(t => t.id === g(61)).parentId, g(60));
+  const lay = layout(buildModel({ codes: v.codebook.codes, themes: v.themes.themes, themeMap: v.themeMap }));
+  for (const [id, p] of Object.entries(map.themes)) assert.deepEqual(lay.themes.get(id), p, `theme ${id}`);
+  for (const [id, p] of Object.entries(map.codes)) assert.deepEqual(lay.codes.get(id), p, `code ${id}`);
+  assert.equal(v.themeMap.themes[g(61)].f, `t:${g(60)}`, 'a subtheme is kept relative to its parent');
+});
+
+test('Themagic: a diagram from another program is still reported as not imported', () => {
+  const { model } = koaliToRefi({ project: { projectId: g(1), name: 'P' }, codes: [{ id: g(10), name: 'A' }], themes: [{ id: g(60), name: 'T', codeIds: [g(10)] }], sources: [], notes: [], codings: {} });
+  model.graphs = [{ guid: g(900), name: 'Their network', vertices: [{ guid: g(901), representedGUID: g(10), name: 'A', firstX: 0, firstY: 0 }], edges: [] }];
+  const qde = toQde(model);
+  const parsed = fromQde(qde, { DOMParser }).model;
+  const r = refiToKoali({ model: parsed, readText: () => null, readBytes: () => null, readKoali: () => null }, { userId: ME, now: NOW, projectId: g(1000) });
+  assert.ok(r.report.notices.some(n => /1 diagram/.test(JSON.stringify(n))), JSON.stringify(r.report.notices));
+});

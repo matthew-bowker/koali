@@ -14,6 +14,8 @@
  *  - A failed write is aborted so the chosen file isn't left half-written.
  */
 import { buildLegacyMapping, remapSegments } from '../project/legacy-remap.js';
+import { buildModel } from '../themagic/model.js';
+import { layout } from '../themagic/placement.js';
 import { koaliToRefi, koaliToQdcModel } from '../refi/koali-mapping.js';
 import { toQde, toQdc } from '../refi/serialize.js';
 import { packQdpx } from '../refi/qdpx.js';
@@ -233,11 +235,25 @@ export async function convertLegacyProject(state, storage, onProgress = () => {}
       themes: state.get('themes.themes') || [],
       groups: state.get('sources.groups') || [],
       queries: state.get('queries.saved') || [],
+      map: themagicPositions(state),
     },
     totals, rows, missingDocs,
     /** Plain-language problems (for callers that only need "anything wrong?"). */
     get issues() { return missingDocs.map(d => documentProblemMessage(d.title, d.problem, d.segmentIds.length)); },
   };
+}
+
+/** Where everything sits on the Themagic map (absolute positions, as shown), for the export. */
+export function themagicPositions(state) {
+  try {
+    const model = buildModel({ codes: state.get('codebook.codes') || [], themes: state.get('themes.themes') || [], themeMap: state.get('themeMap'), codings: {} });
+    if (!model.themes.length && !model.codes.some(c => c.onMap)) return null;
+    const lay = layout(model);
+    return { themes: Object.fromEntries(lay.themes), codes: Object.fromEntries(lay.codes) };
+  } catch (e) {
+    console.warn('The map couldn\u2019t be included in the export:', e);
+    return null;
+  }
 }
 
 /** A file name every OS accepts: no reserved characters, controls, leading/trailing dots or spaces, bounded length. */

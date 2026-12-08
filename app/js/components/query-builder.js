@@ -1,4 +1,5 @@
 import { executeQuery } from '../models/query.js';
+import { themePath } from '../models/theme.js';
 import { ops, readOnlyStop } from '../project/active.js';
 import { coderName } from '../utils/coders.js';
 import { queryResultsToCSV, downloadCSV } from '../utils/export.js';
@@ -21,8 +22,8 @@ export function initQueryBuilder(state, storage) {
           <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Quick: Select by Theme</label>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${themes.map(t => `
-              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}">
-                ${escapeHtml(t.name)} (${t.codeIds.length})
+              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}" title="${(t.childIds || []).length ? 'Includes its subthemes\u2019 codes' : ''}">
+                ${escapeHtml(themePath(t, themes))} (${(t.allCodeIds || t.codeIds).length})
               </button>
             `).join('')}
           </div>
@@ -95,7 +96,7 @@ export function initQueryBuilder(state, storage) {
         const theme = themes.find(t => t.id === btn.dataset.themeId);
         if (!theme) return;
         const codesEl = document.getElementById('query-codes');
-        const codeIdSet = new Set(theme.codeIds);
+        const codeIdSet = new Set(theme.allCodeIds || theme.codeIds); // with its subthemes' codes
         Array.from(codesEl.options).forEach(o => o.selected = codeIdSet.has(o.value));
       });
     });

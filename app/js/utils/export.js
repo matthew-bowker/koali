@@ -31,19 +31,24 @@ export function themesToCSV(themes, codes, codings, nameOf = (id) => id) {
     }
   }
 
-  const header = 'Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified';
+  const header = 'Theme ID,Name,Parent Theme,Description,Color,Code Count,Segment Count,Codes,Codes incl. Subthemes,Created By,Created,Modified By,Modified';
   const active = (themes || []).filter(t => !t.deleted);
+  const byId = new Map(active.map(t => [t.id, t]));
   const rows = active.map(t => {
     const codeNames = (t.codeIds || []).map(id => codeMap[id]?.name || '').filter(Boolean);
-    const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+    const all = t.allCodeIds || t.codeIds || [];
+    const allNames = all.map(id => codeMap[id]?.name || '').filter(Boolean);
+    const segCount = all.reduce((sum, id) => sum + (segCounts[id] || 0), 0);
     return [
       t.id,
       csvEscape(t.name || ''),
+      csvEscape(byId.get(t.parentId)?.name || ''),
       csvEscape(t.description || ''),
       t.color || '',
       (t.codeIds || []).length,
       segCount,
       csvEscape(codeNames.join('; ')),
+      csvEscape(allNames.join('; ')),
       csvEscape(nameOf(t.createdBy) || ''),
       t.created || '',
       csvEscape(nameOf(t.modifiedBy) || ''),

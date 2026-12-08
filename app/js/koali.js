@@ -2139,6 +2139,423 @@
     return n < lo ? lo : n > hi ? hi : n;
   }
 
+  // app/js/themagic/geometry.js
+  var CHIP_H = 30;
+  var CHIP_MIN_W = 74;
+  var CHIP_MAX_W = 248;
+  var chars = (s) => [...String(s ?? "")].length;
+  function chipWidth(name) {
+    return Math.round(Math.max(CHIP_MIN_W, Math.min(CHIP_MAX_W, 54 + 7.2 * Math.min(chars(name), 26))));
+  }
+  var DEPTH_SCALE = [1, 0.8, 0.68];
+  function bubbleRadius(name, codeCount, depth = 0) {
+    const base = 50 + 0.9 * Math.min(chars(name), 48) + 6 * Math.sqrt(Math.max(0, codeCount));
+    const r = Math.max(58, Math.min(124, base));
+    return Math.round(r * DEPTH_SCALE[Math.min(depth, DEPTH_SCALE.length - 1)]);
+  }
+  var TAU = 6.283185307179586;
+  var HALF_PI = 1.5707963267948966;
+  var PI = 3.141592653589793;
+  function dsin(x3) {
+    x3 -= TAU * Math.floor(x3 / TAU);
+    if (x3 > PI) x3 -= TAU;
+    if (x3 > HALF_PI) x3 = PI - x3;
+    else if (x3 < -HALF_PI) x3 = -PI - x3;
+    const x22 = x3 * x3;
+    return x3 * (1 - x22 / 6 * (1 - x22 / 20 * (1 - x22 / 42 * (1 - x22 / 72 * (1 - x22 / 110 * (1 - x22 / 156 * (1 - x22 / 210 * (1 - x22 / 272))))))));
+  }
+  var dcos = (x3) => dsin(x3 + HALF_PI);
+  function hashIds(ids2) {
+    let h = 2166136261;
+    const s = ids2.join(",");
+    for (let i2 = 0; i2 < s.length; i2++) {
+      h ^= s.charCodeAt(i2);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  }
+  var codeFrame = (themeIds) => themeIds.length ? `c:${hashIds([...themeIds].sort())}` : "";
+  var themeFrame = (parentId) => parentId ? `t:${parentId}` : "";
+  function rectPush(a, aw, ah, b, bw, bh, gap = 0) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const ox = (aw + bw) / 2 + gap - Math.abs(dx);
+    const oy = (ah + bh) / 2 + gap - Math.abs(dy);
+    if (ox <= 0 || oy <= 0) return null;
+    if (ox < oy) return { x: (dx === 0 ? 1 : Math.sign(dx)) * ox, y: 0 };
+    return { x: 0, y: (dy === 0 ? 1 : Math.sign(dy)) * oy };
+  }
+  function circleRectPush(c, r, b, bw, bh, gap = 0) {
+    const hx = bw / 2, hy = bh / 2;
+    const qx = Math.max(b.x - hx, Math.min(c.x, b.x + hx));
+    const qy = Math.max(b.y - hy, Math.min(c.y, b.y + hy));
+    let dx = qx - c.x, dy = qy - c.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const need = r + gap;
+    if (d >= need) return null;
+    if (d < 1e-9) {
+      const ex = b.x - c.x, ey = b.y - c.y;
+      if (Math.abs(ex) >= Math.abs(ey)) return { x: (ex === 0 ? 1 : Math.sign(ex)) * (need + hx - Math.abs(ex)), y: 0 };
+      return { x: 0, y: (ey === 0 ? 1 : Math.sign(ey)) * (need + hy - Math.abs(ey)) };
+    }
+    const k = (need - d) / d;
+    return { x: dx * k, y: dy * k };
+  }
+  function circlePush(a, ra, b, rb, gap = 0) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const need = ra + rb + gap;
+    if (d >= need) return null;
+    if (d < 1e-9) return { x: need, y: 0 };
+    const k = (need - d) / d;
+    return { x: dx * k, y: dy * k };
+  }
+  var dist = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+  function rectEdgeToward(b, w, h, toward) {
+    const dx = toward.x - b.x, dy = toward.y - b.y;
+    if (dx === 0 && dy === 0) return { x: b.x, y: b.y };
+    const sx = dx === 0 ? Infinity : w / 2 / Math.abs(dx);
+    const sy = dy === 0 ? Infinity : h / 2 / Math.abs(dy);
+    const s = Math.min(sx, sy, 1);
+    return { x: b.x + dx * s, y: b.y + dy * s };
+  }
+  function createGrid(cell = 96) {
+    const cells = /* @__PURE__ */ new Map();
+    const items = /* @__PURE__ */ new Map();
+    const keyOf2 = (i2, j) => `${i2},${j}`;
+    const range = (p, w, h) => [Math.floor((p.x - w / 2) / cell), Math.floor((p.x + w / 2) / cell), Math.floor((p.y - h / 2) / cell), Math.floor((p.y + h / 2) / cell)];
+    return {
+      add(id, p, w, h) {
+        items.set(id, { p, w, h });
+        const [i0, i1, j0, j1] = range(p, w, h);
+        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
+          const k = keyOf2(i2, j);
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push(id);
+        }
+      },
+      /** Ids of boxes overlapping a box (with a gap), in insertion order, no repeats. */
+      hits(p, w, h, gap = 0) {
+        const out = [];
+        const seen = /* @__PURE__ */ new Set();
+        const [i0, i1, j0, j1] = range(p, w + 2 * gap, h + 2 * gap);
+        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
+          for (const id of cells.get(keyOf2(i2, j)) || []) {
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const o = items.get(id);
+            if (rectPush(o.p, o.w, o.h, p, w, h, gap)) out.push(id);
+          }
+        }
+        return out;
+      }
+    };
+  }
+
+  // app/js/themagic/placement.js
+  var GOLDEN = 2.399963229728653;
+  var SPIRAL = 92;
+  var RING_GAP = 42;
+  var RING_STEP = 42;
+  var CHIP_GAP = 8;
+  var BUBBLE_GAP = 12;
+  var DROP_GAP = 30;
+  var ids = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  var r0 = (n) => Math.round(n) + 0;
+  var round = (p) => ({ x: r0(p.x), y: r0(p.y) });
+  function reach(model, t, memo = /* @__PURE__ */ new Map()) {
+    if (memo.has(t.id)) return memo.get(t.id);
+    memo.set(t.id, t.r);
+    const n = t.codeIds.length;
+    let out = t.r + (n ? RING_GAP + 60 + RING_STEP * Math.ceil(n / Math.max(6, t.r / 9)) : 24);
+    for (const ch of t.childIds) {
+      const c = model.themeById.get(ch);
+      if (c) out = Math.max(out, t.r + c.r + 150 + reach(model, c, memo));
+    }
+    memo.set(t.id, out);
+    return out;
+  }
+  var centroid = (pts) => {
+    let x3 = 0, y = 0;
+    for (const p of pts) {
+      x3 += p.x;
+      y += p.y;
+    }
+    return { x: x3 / pts.length, y: y / pts.length };
+  };
+  function layout(model, { held = true } = {}) {
+    const themes = /* @__PURE__ */ new Map();
+    const codes = /* @__PURE__ */ new Map();
+    const auto = { themes: /* @__PURE__ */ new Set(), codes: /* @__PURE__ */ new Set() };
+    const memo = /* @__PURE__ */ new Map();
+    const tops = model.themesByDepth.filter((t) => !t.parentId);
+    const fixedTops = held ? tops.filter((t) => t.stored) : [];
+    for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
+    const placedTops = [...fixedTops];
+    const todo = tops.filter((t) => !themes.has(t.id));
+    const shared = (a, b) => {
+      const s = new Set(a.allCodeIds);
+      let n = 0;
+      for (const c of b.allCodeIds) if (s.has(c)) n++;
+      return n;
+    };
+    const remaining = todo.slice();
+    const anchorAll = placedTops.length ? centroid(placedTops.map((t) => themes.get(t.id))) : { x: 0, y: 0 };
+    while (remaining.length) {
+      let best = 0, bestScore = -1, bestNear = null;
+      for (let i2 = 0; i2 < remaining.length; i2++) {
+        const t2 = remaining[i2];
+        let score = 0, near = null, nearScore = 0;
+        for (const p of placedTops) {
+          const s = shared(t2, p);
+          score += s;
+          if (s > nearScore) {
+            nearScore = s;
+            near = p;
+          }
+        }
+        const key = score * 1e4 + t2.allCodeIds.length;
+        if (key > bestScore) {
+          bestScore = key;
+          best = i2;
+          bestNear = near;
+        }
+      }
+      const t = remaining.splice(best, 1)[0];
+      const anchor = bestNear ? themes.get(bestNear.id) : anchorAll;
+      const rt = reach(model, t, memo);
+      let pos2 = null;
+      for (let k = placedTops.length ? 1 : 0; k < 6e3 && !pos2; k++) {
+        const a = k * GOLDEN, rad = SPIRAL * Math.sqrt(k);
+        const c = { x: anchor.x + rad * dcos(a), y: anchor.y + rad * dsin(a) };
+        let ok = true;
+        for (const p of placedTops) {
+          const q3 = themes.get(p.id);
+          const need = rt + reach(model, p, memo) + 30;
+          if ((q3.x - c.x) ** 2 + (q3.y - c.y) ** 2 < need * need) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) pos2 = c;
+      }
+      if (!pos2) pos2 = { x: anchor.x + 400 * placedTops.length, y: anchor.y };
+      themes.set(t.id, round(pos2));
+      auto.themes.add(t.id);
+      placedTops.push(t);
+    }
+    for (const t of model.themesByDepth) {
+      if (!t.parentId) continue;
+      const parent = themes.get(t.parentId);
+      if (!parent) continue;
+      if (held && t.stored) {
+        themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y });
+        continue;
+      }
+      const p = model.themeById.get(t.parentId);
+      const sibs = p.childIds.map((id) => model.themeById.get(id)).filter(Boolean).sort((a2, b) => a2.created - b.created || ids(a2.id, b.id));
+      const n = sibs.length, i2 = sibs.findIndex((s) => s.id === t.id);
+      const spread = Math.min(0.95, 2 * Math.PI / Math.max(n, 1));
+      const a = Math.PI / 2 + (i2 - (n - 1) / 2) * spread;
+      const d = p.r + t.r + 150 + 0.35 * reach(model, t, memo);
+      themes.set(t.id, round({ x: parent.x + d * dcos(a), y: parent.y + d * dsin(a) }));
+      auto.themes.add(t.id);
+    }
+    const grid = createGrid(96);
+    const bubbles = model.themes.map((t) => ({ id: t.id, r: t.r, p: themes.get(t.id) })).filter((b) => b.p);
+    const hitsBubble = (p, w, h) => {
+      for (const b of bubbles) {
+        const lim = b.r + BUBBLE_GAP + (w + h) / 2;
+        if (Math.abs(b.p.x - p.x) > lim || Math.abs(b.p.y - p.y) > lim) continue;
+        if (circleRectPush(b.p, b.r, p, w, h, BUBBLE_GAP)) return true;
+      }
+      return false;
+    };
+    const free = (p, c) => !hitsBubble(p, c.w, c.h) && grid.hits(p, c.w, c.h, CHIP_GAP).length === 0;
+    const frameCentre = (c) => centroid(c.themeIds.map((id) => themes.get(id)).filter(Boolean));
+    const onMap = model.codes.filter((c) => c.onMap);
+    for (const c of onMap) {
+      if (c.loose) {
+        codes.set(c.id, { x: c.stored.x, y: c.stored.y });
+        grid.add(c.id, codes.get(c.id), c.w, c.h);
+        continue;
+      }
+      if (held && c.stored && c.themeIds.length) {
+        const o = frameCentre(c);
+        codes.set(c.id, { x: o.x + c.stored.x, y: o.y + c.stored.y });
+        grid.add(c.id, codes.get(c.id), c.w, c.h);
+      }
+    }
+    const rest = onMap.filter((c) => !codes.has(c.id)).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id));
+    for (const c of rest) {
+      let pos2 = null;
+      if (c.themeIds.length === 1) {
+        const t = model.themeById.get(c.themeIds[0]);
+        const o = themes.get(t.id);
+        for (let j = 0; j < 40 && !pos2; j++) {
+          const tries = Math.ceil(2 * Math.PI * (t.r + RING_GAP + j * RING_STEP) / 30) + 8;
+          for (let k = 0; k < tries && !pos2; k++) {
+            const a = -0.6 + k * GOLDEN;
+            const ca = dcos(a), sa = dsin(a);
+            const R = t.r + RING_GAP + Math.abs(ca) * c.w / 2 + Math.abs(sa) * c.h / 2 + j * RING_STEP;
+            const p = { x: o.x + R * ca, y: o.y + R * sa };
+            if (free(p, c)) pos2 = p;
+          }
+        }
+        if (!pos2) pos2 = { x: o.x + t.r + 60, y: o.y };
+      } else {
+        const o = frameCentre(c);
+        if (free(o, c)) pos2 = o;
+        for (let j = 1; j < 40 && !pos2; j++) {
+          const R = j * 38;
+          for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos2; a += Math.max(0.08, c.w * 0.6 / R)) {
+            const p = { x: o.x + R * dcos(a), y: o.y + R * dsin(a) };
+            if (free(p, c)) pos2 = p;
+          }
+        }
+        if (!pos2) pos2 = o;
+      }
+      pos2 = round(pos2);
+      codes.set(c.id, pos2);
+      grid.add(c.id, pos2, c.w, c.h);
+      auto.codes.add(c.id);
+    }
+    return { themes, codes, auto };
+  }
+  function bounds(model, lay) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const t of model.themes) {
+      const p = lay.themes.get(t.id);
+      if (!p) continue;
+      x0 = Math.min(x0, p.x - t.r);
+      y0 = Math.min(y0, p.y - t.r);
+      x1 = Math.max(x1, p.x + t.r);
+      y1 = Math.max(y1, p.y + t.r);
+    }
+    for (const c of model.codes) {
+      const p = lay.codes.get(c.id);
+      if (!p) continue;
+      x0 = Math.min(x0, p.x - c.w / 2);
+      y0 = Math.min(y0, p.y - c.h / 2);
+      x1 = Math.max(x1, p.x + c.w / 2);
+      y1 = Math.max(y1, p.y + c.h / 2);
+    }
+    return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+  }
+  function restOutside(o, r, p, w, h) {
+    let dx = p.x - o.x, dy = p.y - o.y;
+    let d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 1e-6) {
+      dx = 0;
+      dy = 1;
+      d = 1;
+    }
+    const ca = dx / d, sa = dy / d;
+    const R = r + DROP_GAP + Math.abs(ca) * w / 2 + Math.abs(sa) * h / 2;
+    return d >= R ? { x: p.x, y: p.y } : { x: o.x + R * ca, y: o.y + R * sa };
+  }
+  function settle(model, lay, { fixedCodes = /* @__PURE__ */ new Set(), movedThemes = /* @__PURE__ */ new Set(), near = 520, iterations = 48 } = {}) {
+    const codes = new Map(lay.codes);
+    const themes = new Map(lay.themes);
+    const outThemes = /* @__PURE__ */ new Map();
+    if (movedThemes.size) {
+      const fam = movedThemes;
+      for (let it = 0; it < 24; it++) {
+        let push = null;
+        for (const t of model.themes) {
+          if (!fam.has(t.id)) continue;
+          const p = themes.get(t.id);
+          for (const o of model.themes) {
+            if (fam.has(o.id)) continue;
+            const q3 = themes.get(o.id);
+            const v = q3 && p && circlePush(q3, o.r, p, t.r, 24);
+            if (v) {
+              push = v;
+              break;
+            }
+          }
+          if (push) break;
+        }
+        if (!push) break;
+        const m = Math.sqrt(push.x * push.x + push.y * push.y);
+        const k = m > 60 ? 60 / m : 1;
+        for (const id of fam) {
+          const p = themes.get(id);
+          if (p) themes.set(id, { x: p.x + push.x * k, y: p.y + push.y * k });
+        }
+        for (const c of model.codes) {
+          if (!c.themeIds.length || !c.themeIds.every((t) => fam.has(t))) continue;
+          const p = codes.get(c.id);
+          if (p) codes.set(c.id, { x: p.x + push.x * k, y: p.y + push.y * k });
+        }
+      }
+      for (const id of fam) if (themes.get(id) !== lay.themes.get(id)) outThemes.set(id, round(themes.get(id)));
+    }
+    const anchors = [];
+    for (const id of fixedCodes) {
+      const p = codes.get(id);
+      if (p) anchors.push(p);
+    }
+    for (const id of movedThemes) {
+      const p = themes.get(id);
+      if (p) anchors.push(p);
+    }
+    const isNear = (p) => anchors.some((a) => Math.abs(a.x - p.x) < near && Math.abs(a.y - p.y) < near);
+    const famCodes = new Set(model.codes.filter((c) => c.themeIds.length && c.themeIds.every((t) => movedThemes.has(t))).map((c) => c.id));
+    const movable = model.codes.filter((c) => codes.has(c.id) && !fixedCodes.has(c.id) && !famCodes.has(c.id) && isNear(codes.get(c.id))).sort((a, b) => ids(a.id, b.id));
+    const movableIds = new Set(movable.map((c) => c.id));
+    const chips = model.codes.filter((c) => codes.has(c.id) && isNear(codes.get(c.id)));
+    const bubbles = model.themes.map((t) => ({ t, p: themes.get(t.id) })).filter((b) => b.p && isNear(b.p));
+    const start = new Map(movable.map((c) => [c.id, codes.get(c.id)]));
+    for (let it = 0; it < iterations; it++) {
+      let any = false;
+      for (const c of movable) {
+        const p = codes.get(c.id);
+        let px = 0, py = 0;
+        for (const b of bubbles) {
+          const v = circleRectPush(b.p, b.t.r, p, c.w, c.h, BUBBLE_GAP);
+          if (v) {
+            px += v.x;
+            py += v.y;
+          }
+        }
+        for (const o of chips) {
+          if (o.id === c.id) continue;
+          const v = rectPush(codes.get(o.id), o.w, o.h, p, c.w, c.h, CHIP_GAP);
+          if (!v) continue;
+          const share = movableIds.has(o.id) ? 0.5 : 1;
+          px += v.x * share;
+          py += v.y * share;
+        }
+        if (px || py) {
+          const m = Math.sqrt(px * px + py * py);
+          const k = m > 28 ? 28 / m : 1;
+          codes.set(c.id, { x: p.x + px * k, y: p.y + py * k });
+          any = true;
+        }
+      }
+      if (!any) break;
+    }
+    const outCodes = /* @__PURE__ */ new Map();
+    for (const c of movable) {
+      const a = start.get(c.id), b = codes.get(c.id);
+      if (Math.abs(a.x - b.x) > 0.5 || Math.abs(a.y - b.y) > 0.5) outCodes.set(c.id, round(b));
+    }
+    return { codes: outCodes, themes: outThemes };
+  }
+  function storedPos(kind, id, p, ctx) {
+    const q3 = round(p);
+    if (kind === "theme") {
+      const parent = ctx.parentOf.get(id) || null;
+      if (!parent) return q3;
+      const o2 = ctx.themePos.get(parent);
+      return { x: r0(p.x - o2.x), y: r0(p.y - o2.y), f: themeFrame(parent) };
+    }
+    const themeIds = (ctx.themesOf.get(id) || []).slice().sort();
+    if (!themeIds.length) return q3;
+    const o = centroid(themeIds.map((t) => ctx.themePos.get(t)));
+    return { x: r0(p.x - o.x), y: r0(p.y - o.y), f: codeFrame(themeIds) };
+  }
+
   // app/js/text/canonical.js
   var TEXT_VERSION = 1;
   var ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
@@ -2541,6 +2958,38 @@
     const white = 1.05 / (L + 0.05), dark = (L + 0.05) / (0.0128 + 0.05);
     return white >= dark ? "#FFFFFF" : "#1E2B1F";
   }
+  function themePath(theme, themes) {
+    const byId2 = new Map((themes || []).map((t) => [t.id, t]));
+    const parts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let t = theme; t && !seen.has(t.id); t = byId2.get(t.parentId)) {
+      seen.add(t.id);
+      parts.unshift(t.name);
+    }
+    return parts.join(" › ");
+  }
+  function themesInTreeOrder(themes) {
+    const byParent = /* @__PURE__ */ new Map();
+    const ids2 = new Set(themes.map((t) => t.id));
+    for (const t of themes) {
+      const p = t.parentId && ids2.has(t.parentId) ? t.parentId : null;
+      if (!byParent.has(p)) byParent.set(p, []);
+      byParent.get(p).push(t);
+    }
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const walk = (p, depth) => {
+      for (const t of byParent.get(p) || []) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        out.push({ theme: t, depth });
+        walk(t.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    for (const t of themes) if (!seen.has(t.id)) out.push({ theme: t, depth: 0 });
+    return out;
+  }
 
   // app/js/refi/koali-mapping.js
   var EXTRAS_PATH = "koali/extras.json";
@@ -2840,13 +3289,27 @@
     const sets = [];
     const extrasSets = {};
     const [themesIn] = dedupeById(input.themes, (t) => !t.deleted);
-    for (const t of themesIn) {
-      if (t.deleted) continue;
+    const liveThemes = themesIn.filter((t) => !t.deleted);
+    const themeGuid = new Map(liveThemes.map((t) => [t.id, guids.claim(t.id, `theme:${t.id}`)]));
+    const mapIn = input.map && typeof input.map === "object" ? input.map : null;
+    const posOf = (kind, id) => {
+      const p2 = mapIn?.[kind]?.[id];
+      return p2 && Number.isFinite(p2.x) && Number.isFinite(p2.y) ? { x: Math.round(p2.x), y: Math.round(p2.y) } : null;
+    };
+    for (const t of liveThemes) {
       const members = [...new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map((c) => codeGuid.get(c.id)))];
-      const guid = guids.claim(t.id, `theme:${t.id}`);
+      const guid = themeGuid.get(t.id);
       sets.push({ guid, name: t.name || "Theme", description: t.description || void 0, memberCodes: members });
-      extrasSets[guid] = { kind: "theme", color: safeColor(t.color, null) };
+      const parent = t.parentId && t.parentId !== t.id ? themeGuid.get(t.parentId) : null;
+      const pos2 = posOf("themes", t.id);
+      extrasSets[guid] = { kind: "theme", color: safeColor(t.color, null), ...parent ? { parent } : {}, ...pos2 ? { pos: pos2 } : {} };
     }
+    const mapCodes = {};
+    for (const c of liveCodes) {
+      const pos2 = posOf("codes", c.id);
+      if (pos2) mapCodes[codeGuid.get(c.id)] = pos2;
+    }
+    const graphs = mapIn ? mapGraph({ liveThemes, themeGuid, liveCodes, codeGuid, resolveCode, posOf, projectId }) : [];
     const [groupsIn] = dedupeById(input.groups, (g) => !g.deleted);
     for (const g of groupsIn) {
       if (g.deleted) continue;
@@ -2871,7 +3334,8 @@
       sources,
       notes,
       links,
-      sets
+      sets,
+      graphs
     };
     const extras = {
       format: "koali-extras",
@@ -2881,10 +3345,61 @@
       sources: extrasSources,
       sets: extrasSets,
       notes: Object.fromEntries(liveNotes.map((n) => [noteGuid.get(n.id), { type: n.type || null, tags: arr(n.tags), html: n.content || "" }])),
-      queries: arr(input.queries)
+      queries: arr(input.queries),
+      ...Object.keys(mapCodes).length || graphs.length ? { map: { version: 1, codes: mapCodes, graph: graphs[0]?.guid || null } } : {}
     };
     files.push({ path: EXTRAS_PATH, data: JSON.stringify(extras, null, 2) });
     return { model, files, extras, report, exportedSegmentIds, deletedCodeSegmentIds, unplacedSegmentIds };
+  }
+  function mapGraph({ liveThemes, themeGuid, liveCodes, codeGuid, resolveCode, posOf, projectId }) {
+    const vertices = [], edges = [];
+    const vOfTheme = /* @__PURE__ */ new Map(), vOfCode = /* @__PURE__ */ new Map();
+    const byId2 = new Map(liveThemes.map((t) => [t.id, t]));
+    const depth = (t) => {
+      let d = 0;
+      const seen = /* @__PURE__ */ new Set();
+      for (let p = t.parentId; p && byId2.has(p) && !seen.has(p) && d < 10; p = byId2.get(p).parentId) {
+        seen.add(p);
+        d++;
+      }
+      return d;
+    };
+    for (const t of liveThemes) {
+      const p = posOf("themes", t.id);
+      if (!p) continue;
+      const r = bubbleRadius(t.name, arr(t.codeIds).length, depth(t));
+      const guid = uuidv5(`graph-vertex:theme:${t.id}`);
+      vOfTheme.set(t.id, guid);
+      vertices.push({ guid, representedGUID: themeGuid.get(t.id), name: t.name || "Theme", firstX: p.x - r, firstY: p.y - r, secondX: p.x + r, secondY: p.y + r, shape: "Oval", color: safeColor(t.color, null) });
+    }
+    for (const c of liveCodes) {
+      const p = posOf("codes", c.id);
+      if (!p) continue;
+      const w = chipWidth(c.name), h = CHIP_H;
+      const guid = uuidv5(`graph-vertex:code:${c.id}`);
+      vOfCode.set(c.id, guid);
+      vertices.push({ guid, representedGUID: codeGuid.get(c.id), name: c.name || "Code", firstX: p.x - Math.round(w / 2), firstY: p.y - h / 2, secondX: p.x + Math.round(w / 2), secondY: p.y + h / 2, shape: "RoundedRectangle", color: safeColor(c.color, null) });
+    }
+    if (!vertices.length) return [];
+    for (const t of liveThemes) {
+      const tv = vOfTheme.get(t.id);
+      if (!tv) continue;
+      for (const cid of new Set(arr(t.codeIds).map(resolveCode).filter(Boolean).map((c) => c.id))) {
+        const cv = vOfCode.get(cid);
+        if (cv) edges.push({ guid: uuidv5(`graph-edge:${t.id}:${cid}`), sourceVertex: tv, targetVertex: cv, direction: "Associative", lineStyle: "solid", color: safeColor(t.color, null) });
+      }
+      const pv = t.parentId ? vOfTheme.get(t.parentId) : null;
+      if (pv) edges.push({ guid: uuidv5(`graph-branch:${t.parentId}:${t.id}`), sourceVertex: pv, targetVertex: tv, direction: "OneWay", lineStyle: "solid", color: safeColor(byId2.get(t.parentId)?.color, null) });
+    }
+    const minX = Math.min(...vertices.map((v) => v.firstX)), minY = Math.min(...vertices.map((v) => v.firstY));
+    const dx = 20 - minX, dy = 20 - minY;
+    for (const v of vertices) {
+      v.firstX = Math.round(v.firstX + dx);
+      v.secondX = Math.round(v.secondX + dx);
+      v.firstY = Math.round(v.firstY + dy);
+      v.secondY = Math.round(v.secondY + dy);
+    }
+    return [{ guid: uuidv5(`graph:${projectId}`), name: "Thematic map", vertices, edges }];
   }
   function createsCycle(code, byId2) {
     const seen = /* @__PURE__ */ new Set([code.id]);
@@ -3538,6 +4053,7 @@
     }
     const themes = [];
     const themeIds = idRegistry("theme");
+    const themeIdBySet = /* @__PURE__ */ new Map();
     for (const s of arr2(model.sets)) {
       if (!isObj(s)) continue;
       const memberCodes = [...new Set(arr2(s.memberCodes).map((g) => codeIdByGuid.get(g)).filter(Boolean))];
@@ -3548,8 +4064,10 @@
       const wantsTheme = memberCodes.length || !memberSources.length && ex?.kind !== "group";
       const wantsGroup = memberSources.length || !memberCodes.length && ex?.kind === "group";
       if (wantsTheme) {
+        const id = themeIds.claim(s.guid);
+        if (s.guid) themeIdBySet.set(s.guid, id);
         themes.push({
-          id: themeIds.claim(s.guid),
+          id,
           name,
           description: typeof s.description === "string" ? s.description : "",
           color: safeColor(ex?.color, null) || nextThemeColor(themes),
@@ -3564,6 +4082,24 @@
       }
       if (wantsGroup) groups.push({ id: groupIds.claim(wantsTheme ? uuidv5(`refi-import-group:${s.guid}`) : s.guid), name, sourceIds: memberSources });
     }
+    for (const t2 of themes) {
+      const guid = [...themeIdBySet].find(([, id]) => id === t2.id)?.[0];
+      const parentGuid = guid ? extraFor("sets", guid)?.parent : null;
+      const parentId = typeof parentGuid === "string" ? themeIdBySet.get(parentGuid) : null;
+      if (parentId && parentId !== t2.id) t2.parentId = parentId;
+    }
+    const themeById = new Map(themes.map((t2) => [t2.id, t2]));
+    for (const t2 of themes) {
+      const seen = /* @__PURE__ */ new Set([t2.id]);
+      for (let p = t2.parentId; p; p = themeById.get(p)?.parentId) {
+        if (seen.has(p)) {
+          delete t2.parentId;
+          break;
+        }
+        seen.add(p);
+      }
+    }
+    attachMapPositions({ themes, codes, themeIdBySet, codeIdByGuid, extraFor, mapCodes: isObj(extras?.map) && isObj(extras.map.codes) ? extras.map.codes : {} });
     const queries = arr2(extras?.queries).filter((q3) => isObj(q3) && typeof q3.id === "string" && typeof q3.name === "string");
     const exProject = isObj(extras?.project) ? extras.project : {};
     const members = arr2(exProject.members).filter((m) => isObj(m) && typeof m.userId === "string" && typeof m.role === "string");
@@ -3604,7 +4140,8 @@
     if (t.caseGroupAttrs) missing(`Attributes of ${plural2(t.caseGroupAttrs, "case", "cases")} made of several documents (now document ${t.caseGroupAttrs === 1 ? "group" : "groups"})`);
     if (t.caseRefs) missing(`Links from ${plural2(t.caseRefs, "case", "cases")} to codes or passages`);
     if (t.unknownVariables) missing(`${plural2(t.unknownVariables, "attribute value", "attribute values")} for variables the file doesn’t define`);
-    if (Number(model.graphCount) > 0) missing(`${plural2(model.graphCount, "diagram", "diagrams")}`);
+    const otherGraphs = Number(model.graphCount || 0) - (isObj(extras?.map) && typeof extras.map.graph === "string" ? 1 : 0);
+    if (otherGraphs > 0) missing(`${plural2(otherGraphs, "diagram", "diagrams")}`);
     if (t.caseByName.length) check(`${plural2(t.caseByName.length, "case", "cases")} with no linked document ${wasWere(t.caseByName.length)} matched to the document of the same name${names(t.caseByName)}`);
     if (t.splitWords.length) check(`Many coded passages start or end mid-word in${names(t.splitWords)}. The other tool may have counted positions differently there.`);
     if (t.crlfGuessed.length) check(`Too few coded passages for Koali to be sure how line breaks were counted in${names(t.crlfGuessed)}`);
@@ -3632,6 +4169,35 @@
         notices
       }
     };
+  }
+  function attachMapPositions({ themes, codes, themeIdBySet, codeIdByGuid, extraFor, mapCodes }) {
+    const abs = (p) => isObj(p) && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6 ? { x: Math.round(p.x), y: Math.round(p.y) } : null;
+    const themePos = /* @__PURE__ */ new Map();
+    for (const [guid, id] of themeIdBySet) {
+      const p = abs(extraFor("sets", guid)?.pos);
+      if (p) themePos.set(id, p);
+    }
+    const parentOf = new Map(themes.map((t) => [t.id, t.parentId || null]));
+    const themesOf = /* @__PURE__ */ new Map();
+    for (const t of themes) for (const c of t.codeIds) {
+      if (!themesOf.has(c)) themesOf.set(c, []);
+      themesOf.get(c).push(t.id);
+    }
+    const ctx = { themePos, parentOf, themesOf };
+    for (const t of themes) {
+      const p = themePos.get(t.id);
+      if (!p || t.parentId && !themePos.has(t.parentId)) continue;
+      t.pos = storedPos("theme", t.id, p, ctx);
+    }
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    for (const [guid, raw] of Object.entries(mapCodes)) {
+      const c = codeById.get(codeIdByGuid.get(guid));
+      const p = abs(raw);
+      if (!c || !p) continue;
+      const ts = themesOf.get(c.id) || [];
+      if (ts.some((id) => !themePos.has(id))) continue;
+      c.pos = storedPos("code", c.id, p, ctx);
+    }
   }
   function mergeImportedCodebook({ codes = [], themes = [] }, book, { userId = null, now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
     const notices = [];
@@ -4037,6 +4603,180 @@
     return { segments: placed, unplaced, counts };
   }
 
+  // app/js/models/coding.js
+  function countSegmentsByCode(allCodings) {
+    const counts = {};
+    for (const coding of Object.values(allCodings)) {
+      for (const seg of coding.segments || []) {
+        counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  // app/js/themagic/model.js
+  var isPos = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+  function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
+    const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {} };
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
+    const liveThemeIds = new Set(themes.map((t) => t.id));
+    const parentOf = /* @__PURE__ */ new Map();
+    for (const t of themes) if (t.parentId && t.parentId !== t.id && liveThemeIds.has(t.parentId)) parentOf.set(t.id, t.parentId);
+    for (const t of themes) {
+      const seen2 = /* @__PURE__ */ new Set([t.id]);
+      for (let p = parentOf.get(t.id); p; p = parentOf.get(p)) {
+        if (seen2.has(p)) {
+          parentOf.delete(t.id);
+          break;
+        }
+        seen2.add(p);
+      }
+    }
+    const depthOf = (id) => {
+      let d = 0;
+      for (let p = parentOf.get(id); p && d < 50; p = parentOf.get(p)) d++;
+      return d;
+    };
+    const childIds = new Map(themes.map((t) => [t.id, []]));
+    for (const t of themes) if (parentOf.has(t.id)) childIds.get(parentOf.get(t.id)).push(t.id);
+    const direct = new Map(themes.map((t) => [t.id, (t.codeIds || []).filter((c) => codeById.has(c))]));
+    const allCodes = /* @__PURE__ */ new Map();
+    const collect = (id, seen2 = /* @__PURE__ */ new Set()) => {
+      if (allCodes.has(id)) return allCodes.get(id);
+      if (seen2.has(id)) return /* @__PURE__ */ new Set();
+      seen2.add(id);
+      const s = new Set(direct.get(id));
+      for (const ch of childIds.get(id) || []) for (const c of collect(ch, seen2)) s.add(c);
+      allCodes.set(id, s);
+      return s;
+    };
+    const themeList = themes.map((t, created) => {
+      const parentId = parentOf.get(t.id) || null;
+      const depth = depthOf(t.id);
+      const s = stored.themes[t.id];
+      const frame = themeFrame(parentId);
+      const valid = isPos(s) && (s.f || "") === frame;
+      return {
+        id: t.id,
+        name: t.name || "Theme",
+        description: t.description || "",
+        color: t.color || "#8B5CF6",
+        parentId,
+        depth,
+        childIds: childIds.get(t.id),
+        codeIds: direct.get(t.id),
+        allCodeIds: [...collect(t.id)],
+        created,
+        // position in creation order (themes.themes is sorted by creation)
+        r: bubbleRadius(t.name, direct.get(t.id).length, depth),
+        stored: valid ? { x: s.x, y: s.y } : null,
+        frame
+      };
+    });
+    const themeById = new Map(themeList.map((t) => [t.id, t]));
+    const themesOfCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.codeIds) {
+      if (!themesOfCode.has(c)) themesOfCode.set(c, []);
+      themesOfCode.get(c).push(t.id);
+    }
+    const counts = countSegmentsByCode(codings || {});
+    const codeList = [];
+    for (const c of codes) {
+      const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
+      const s = stored.codes[c.id];
+      const frame = codeFrame(themeIds);
+      let onMap = themeIds.length > 0, valid = false, loose = false;
+      if (themeIds.length) valid = isPos(s) && s.f === frame;
+      else if (isPos(s) && !s.f) {
+        onMap = true;
+        valid = true;
+        loose = true;
+      }
+      codeList.push({
+        id: c.id,
+        name: c.name || "Unnamed code",
+        color: c.color || "#999999",
+        description: c.description || "",
+        parentId: c.parentId || null,
+        order: codeOrder.get(c.id),
+        w: chipWidth(c.name),
+        h: CHIP_H,
+        themeIds,
+        frame,
+        loose,
+        onMap,
+        stored: valid ? { x: s.x, y: s.y } : null,
+        count: counts[c.id] || 0
+      });
+    }
+    const codeMap = new Map(codeList.map((c) => [c.id, c]));
+    const strings = [];
+    for (const c of codeList) for (const t of c.themeIds) strings.push({ id: `${t}|${c.id}`, codeId: c.id, themeId: t });
+    const branches = themeList.filter((t) => t.parentId).map((t) => ({ id: `${t.parentId}>${t.id}`, parentId: t.parentId, childId: t.id }));
+    const themesByCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.allCodeIds) {
+      if (!themesByCode.has(c)) themesByCode.set(c, []);
+      themesByCode.get(c).push(t.id);
+    }
+    const passages = new Map(themeList.map((t) => [t.id, 0]));
+    for (const coding of Object.values(codings || {})) {
+      for (const seg of coding?.segments || []) for (const t of themesByCode.get(seg.codeId) || []) passages.set(t, passages.get(t) + 1);
+    }
+    for (const t of themeList) t.passages = passages.get(t.id) || 0;
+    const kids2 = /* @__PURE__ */ new Map();
+    const roots = [];
+    for (const c of codes) {
+      if (c.parentId && codeById.has(c.parentId)) {
+        if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
+        kids2.get(c.parentId).push(c.id);
+      } else roots.push(c.id);
+    }
+    const dock = [];
+    const walk = (id, depth, seen2) => {
+      if (seen2.has(id)) return;
+      seen2.add(id);
+      dock.push({ id, depth });
+      for (const k of kids2.get(id) || []) walk(k, depth + 1, seen2);
+    };
+    const seen = /* @__PURE__ */ new Set();
+    for (const r of roots) walk(r, 0, seen);
+    for (const c of codes) if (!seen.has(c.id)) walk(c.id, 0, seen);
+    return {
+      themes: themeList,
+      themeById,
+      codes: codeList,
+      codeById: codeMap,
+      strings,
+      branches,
+      dock,
+      /** Themes in the order placement handles them: parents before children. */
+      themesByDepth: themeList.slice().sort((a, b) => a.depth - b.depth || a.created - b.created || (a.id < b.id ? -1 : 1))
+    };
+  }
+  function familyOf(model, themeId) {
+    const out = [];
+    const stack = [themeId];
+    const seen = /* @__PURE__ */ new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id) || !model.themeById.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      stack.push(...model.themeById.get(id).childIds);
+    }
+    return out;
+  }
+  function pathName(model, themeId) {
+    const parts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) {
+      seen.add(t.id);
+      parts.unshift(t.name);
+    }
+    return parts.join(" › ");
+  }
+
   // app/js/refi/xml-writer.js
   function el(name, attrs = {}, children = []) {
     return { name, attrs, children: children.filter(Boolean) };
@@ -4115,6 +4855,8 @@ ${serializeElement(root)}
   var GUID_RE = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})$/;
   var RGB_RE = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
   var DIRECTIONS = /* @__PURE__ */ new Set(["Associative", "OneWay", "Bidirectional"]);
+  var SHAPES = /* @__PURE__ */ new Set(["Person", "Oval", "Rectangle", "RoundedRectangle", "Star", "LeftTriangle", "RightTriangle", "UpTriangle", "DownTriangle", "Note"]);
+  var LINE_STYLES = /* @__PURE__ */ new Set(["dotted", "dashed", "solid"]);
   var VALUE_ELEMENT = {
     Text: "TextValue",
     Boolean: "BooleanValue",
@@ -4258,6 +5000,29 @@ ${serializeElement(root)}
         ...(s.memberSources || []).map((g) => el("MemberSource", { targetGUID: g })),
         ...(s.memberNotes || []).map((g) => el("MemberNote", { targetGUID: g }))
       ]))),
+      nonEmpty("Graphs", (model.graphs || []).map((g) => el("Graph", { guid: g.guid, name: g.name }, [
+        ...(g.vertices || []).map((v) => el("Vertex", {
+          guid: v.guid,
+          representedGUID: v.representedGUID || void 0,
+          name: v.name,
+          firstX: String(Math.round(v.firstX)),
+          firstY: String(Math.round(v.firstY)),
+          secondX: v.secondX == null ? void 0 : String(Math.round(v.secondX)),
+          secondY: v.secondY == null ? void 0 : String(Math.round(v.secondY)),
+          shape: SHAPES.has(v.shape) ? v.shape : void 0,
+          color: color(v.color)
+        })),
+        ...(g.edges || []).map((e) => el("Edge", {
+          guid: e.guid,
+          representedGUID: e.representedGUID || void 0,
+          name: e.name,
+          sourceVertex: e.sourceVertex,
+          targetVertex: e.targetVertex,
+          color: color(e.color),
+          direction: DIRECTIONS.has(e.direction) ? e.direction : void 0,
+          lineStyle: LINE_STYLES.has(e.lineStyle) ? e.lineStyle : void 0
+        }))
+      ]))),
       textEl("Description", model.description),
       ...noteRefs2(model.projectNoteGuids)
     ]);
@@ -4367,6 +5132,21 @@ ${serializeElement(root)}
       for (const g of s.memberCodes || []) if (!has(codes, g)) problems.push(`set "${s.name}" refers to a code that doesn't exist (${g})`);
       for (const g of s.memberSources || []) if (!has(sources, g)) problems.push(`set "${s.name}" refers to a document that doesn't exist (${g})`);
       for (const g of s.memberNotes || []) if (!has(notes, g)) problems.push(`set "${s.name}" refers to a note that doesn't exist (${g})`);
+    }
+    const everything = new Set(seen);
+    for (const g of model.graphs || []) {
+      checkGuid(g.guid, `graph "${g.name}"`, problems, seen);
+      const vs = /* @__PURE__ */ new Set();
+      for (const v of g.vertices || []) {
+        checkGuid(v.guid, `a shape in graph "${g.name}"`, problems, seen);
+        vs.add(guidKey(v.guid));
+        if (v.representedGUID && !everything.has(guidKey(v.representedGUID))) problems.push(`a shape in graph "${g.name}" stands for something that doesn't exist (${v.representedGUID})`);
+        if (![v.firstX, v.firstY].every(Number.isFinite)) problems.push(`a shape in graph "${g.name}" has no position`);
+      }
+      for (const e of g.edges || []) {
+        checkGuid(e.guid, `a line in graph "${g.name}"`, problems, seen);
+        for (const end of [e.sourceVertex, e.targetVertex]) if (!vs.has(guidKey(end))) problems.push(`a line in graph "${g.name}" joins a shape that doesn't exist (${end})`);
+      }
     }
     checkNotes(model.projectNoteGuids, "the project");
     return problems;
@@ -4691,19 +5471,24 @@ ${serializeElement(root)}
         segCounts[cid] = (segCounts[cid] || 0) + 1;
       }
     }
-    const header = "Theme ID,Name,Description,Color,Code Count,Segment Count,Codes,Created By,Created,Modified By,Modified";
+    const header = "Theme ID,Name,Parent Theme,Description,Color,Code Count,Segment Count,Codes,Codes incl. Subthemes,Created By,Created,Modified By,Modified";
     const active2 = (themes || []).filter((t) => !t.deleted);
+    const byId2 = new Map(active2.map((t) => [t.id, t]));
     const rows = active2.map((t) => {
       const codeNames = (t.codeIds || []).map((id) => codeMap[id]?.name || "").filter(Boolean);
-      const segCount = (t.codeIds || []).reduce((sum, id) => sum + (segCounts[id] || 0), 0);
+      const all = t.allCodeIds || t.codeIds || [];
+      const allNames = all.map((id) => codeMap[id]?.name || "").filter(Boolean);
+      const segCount = all.reduce((sum, id) => sum + (segCounts[id] || 0), 0);
       return [
         t.id,
         csvEscape(t.name || ""),
+        csvEscape(byId2.get(t.parentId)?.name || ""),
         csvEscape(t.description || ""),
         t.color || "",
         (t.codeIds || []).length,
         segCount,
         csvEscape(codeNames.join("; ")),
+        csvEscape(allNames.join("; ")),
         csvEscape(nameOf(t.createdBy) || ""),
         t.created || "",
         csvEscape(nameOf(t.modifiedBy) || ""),
@@ -5044,7 +5829,8 @@ ${serializeElement(root)}
         notes,
         themes: state2.get("themes.themes") || [],
         groups: state2.get("sources.groups") || [],
-        queries: state2.get("queries.saved") || []
+        queries: state2.get("queries.saved") || [],
+        map: themagicPositions(state2)
       },
       totals,
       rows,
@@ -5054,6 +5840,17 @@ ${serializeElement(root)}
         return missingDocs.map((d) => documentProblemMessage(d.title, d.problem, d.segmentIds.length));
       }
     };
+  }
+  function themagicPositions(state2) {
+    try {
+      const model = buildModel({ codes: state2.get("codebook.codes") || [], themes: state2.get("themes.themes") || [], themeMap: state2.get("themeMap"), codings: {} });
+      if (!model.themes.length && !model.codes.some((c) => c.onMap)) return null;
+      const lay = layout(model);
+      return { themes: Object.fromEntries(lay.themes), codes: Object.fromEntries(lay.codes) };
+    } catch (e) {
+      console.warn("The map couldn’t be included in the export:", e);
+      return null;
+    }
   }
   function safeName(s, fallback = "koali-project") {
     let n = String(s ?? "").replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
@@ -5581,6 +6378,7 @@ ${serializeElement(root)}
   // app/js/sync/baseline.js
   var arr3 = (v) => Array.isArray(v) ? v : [];
   var B = (value) => [value === void 0 ? null : value, BASELINE_HLC, null];
+  var mapPos = (p) => p && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6 ? { x: Math.round(p.x), y: Math.round(p.y), ...typeof p.f === "string" && p.f ? { f: p.f.slice(0, 64) } : {} } : null;
   var S = (v, dflt2) => v == null || v === "" ? dflt2 : typeof v === "string" ? v : String(v);
   var Sn = (v) => v == null || v === "" ? null : String(v);
   var O = (v, dflt2) => v && typeof v === "object" && !Array.isArray(v) ? v : dflt2;
@@ -5634,7 +6432,8 @@ ${serializeElement(root)}
         parentId: B(parentId),
         order: B(typeof c.order === "number" && Number.isFinite(c.order) ? c.order : index + 1),
         deleted: B(!!c.deleted),
-        ...c.mergedInto ? { mergedInto: B(String(c.mergedInto)) } : {}
+        ...c.mergedInto ? { mergedInto: B(String(c.mergedInto)) } : {},
+        ...mapPos(c.pos) ? { pos: B(mapPos(c.pos)) } : {}
       });
     });
     for (const s of dedupe(shape.sources, report)) {
@@ -5719,7 +6518,10 @@ ${serializeElement(root)}
       for (const l of new Set(arr3(n.linkedNotes))) if (typeof l === "string" && l !== n.id) fields[`l.${l}`] = B(true);
       put("note", n.id, fields);
     }
-    for (const t of dedupe(shape.themes, report)) {
+    const themeList = dedupe(shape.themes, report);
+    const themeIds = new Set(themeList.filter((t) => !t.deleted).map((t) => String(t.id)));
+    for (const t of themeList) {
+      const parent = Sn(t.parentId);
       const fields = {
         _i: { created: t.created || null, createdBy: t.createdBy || null, modified: t.modified || null, modifiedBy: t.modifiedBy || null },
         _ic: BASELINE_HLC,
@@ -5727,7 +6529,9 @@ ${serializeElement(root)}
         description: B(S(t.description, "")),
         color: B(S(t.color, "#8B5CF6")),
         noteId: B(Sn(t.noteId)),
-        deleted: B(!!t.deleted)
+        deleted: B(!!t.deleted),
+        ...parent && parent !== String(t.id) && themeIds.has(parent) ? { parentId: B(parent) } : {},
+        ...mapPos(t.pos) ? { pos: B(mapPos(t.pos)) } : {}
       };
       for (const c of new Set(arr3(t.codeIds).filter((x3) => x3 != null).map(String))) fields[`m.${c}`] = B(true);
       put("theme", t.id, fields);
@@ -6662,7 +7466,7 @@ ${serializeElement(root)}
     for (const [name, r] of e.fields) if (name !== "pos" && (!best || r.h > best.h)) best = r;
     return best;
   };
-  var isPos = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+  var isPos2 = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
   var val = (e, name, dflt2 = void 0) => {
     const r = e.fields.get(name);
     return r === void 0 || r.v === null || r.v === void 0 ? dflt2 : r.v;
@@ -6997,11 +7801,11 @@ ${serializeElement(root)}
       const mapThemes = {}, mapCodes = {};
       for (const t of themes) {
         const p = val(liveThemes.get(t.id), "pos", null);
-        if (isPos(p)) mapThemes[t.id] = p;
+        if (isPos2(p)) mapThemes[t.id] = p;
       }
       for (const c of codes) {
         const p = val(rawCodes.get(c.id), "pos", null);
-        if (isPos(p)) mapCodes[c.id] = p;
+        if (isPos2(p)) mapCodes[c.id] = p;
       }
       const saved = [];
       for (const key of store.keys("query")) {
@@ -7223,15 +8027,17 @@ ${serializeElement(root)}
         return write([f("note", id, "deleted", false)], "Restore note");
       },
       // ── Themes ──
-      createTheme({ name, description = "", color: color2, codeIds = [] } = {}) {
+      createTheme({ name, description = "", color: color2, codeIds = [], parentId = null } = {}) {
         const id = uuid();
         color2 = color2 || nextThemeColor(view().themes.themes);
         const valid = codeIds.filter((c) => codeById(c));
+        const parent = parentId && view().themes.themes.some((t) => t.id === parentId) ? parentId : null;
         const rec = write([
           { key: keyOf("theme", id), create: { created: nowIso(), createdBy: me() } },
           f("theme", id, "name", name || "New Theme"),
           f("theme", id, "description", description),
           f("theme", id, "color", color2),
+          ...parent ? [f("theme", id, "parentId", parent)] : [],
           ...[...new Set(valid)].map((c) => f("theme", id, `m.${c}`, true))
         ], `Create theme “${name}”`);
         return rec ? id : null;
@@ -7241,6 +8047,13 @@ ${serializeElement(root)}
         if (!cur) return null;
         const out = [];
         for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("theme", id, k, changes[k]));
+        if ("parentId" in changes && (changes.parentId || null) !== (cur.parentId || null)) {
+          const themes = view().themes.themes;
+          const p = changes.parentId || null;
+          let ok = !p || themes.some((t) => t.id === p);
+          for (let x3 = p, n = 0; ok && x3 && n < 1e3; x3 = themes.find((t) => t.id === x3)?.parentId, n++) if (x3 === id) ok = false;
+          if (ok) out.push(f("theme", id, "parentId", p));
+        }
         if ("codeIds" in changes) {
           const next = new Set(changes.codeIds.filter((c) => codeById(c)));
           for (const c of next) if (!cur.codeIds.includes(c)) out.push(f("theme", id, `m.${c}`, true));
@@ -7499,6 +8312,8 @@ ${serializeElement(root)}
           const cur = curThemes.get(t.id);
           if (!cur) {
             changes.push({ key: keyOf("theme", t.id), create: { created: nowIso(), createdBy: me() } }, f("theme", t.id, "name", t.name), f("theme", t.id, "description", t.description || ""), f("theme", t.id, "color", t.color));
+            const parentKnown = t.parentId && t.parentId !== t.id && (curThemes.has(t.parentId) || merged.themes.some((x3) => x3.id === t.parentId && !x3.deleted));
+            if (parentKnown) changes.push(f("theme", t.id, "parentId", t.parentId));
             for (const c of t.codeIds) changes.push(f("theme", t.id, `m.${c}`, true));
           } else {
             for (const c of t.codeIds) if (!cur.codeIds.includes(c)) changes.push(f("theme", t.id, `m.${c}`, true));
@@ -9915,15 +10730,22 @@ Put your changes back?`),
     return `rgba(${r},${g},${b},${alpha})`;
   }
 
-  // app/js/models/coding.js
-  function countSegmentsByCode(allCodings) {
-    const counts = {};
-    for (const coding of Object.values(allCodings)) {
-      for (const seg of coding.segments || []) {
-        counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
+  // app/js/utils/visible.js
+  function renderWhenShown(state2, tab, render) {
+    let stale = false;
+    const shown = () => document.getElementById(`tab-${tab}`)?.classList.contains("active");
+    state2.subscribe("ui.activeTab", (t) => {
+      if (t === tab && stale) {
+        stale = false;
+        render();
       }
-    }
-    return counts;
+    });
+    return () => {
+      if (shown()) {
+        stale = false;
+        render();
+      } else stale = true;
+    };
   }
 
   // app/js/components/code-panel.js
@@ -10305,9 +11127,10 @@ Put your changes back?`),
       }
     }
     searchEl.addEventListener("input", renderTree);
-    state2.subscribe("codebook.codes", renderTree);
-    state2.subscribe("codings", renderTree);
-    state2.subscribe("themes", renderTree);
+    const renderTreeSoon = renderWhenShown(state2, "workspace", renderTree);
+    state2.subscribe("codebook.codes", renderTreeSoon);
+    state2.subscribe("codings", renderTreeSoon);
+    state2.subscribe("themes", renderTreeSoon);
     treeEl.addEventListener("dragover", (e) => e.preventDefault());
     treeEl.addEventListener("drop", (e) => {
       e.preventDefault();
@@ -10611,8 +11434,8 @@ Put your changes back?`),
           <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Quick: Select by Theme</label>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${themes.map((t) => `
-              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}">
-                ${escapeHtml(t.name)} (${t.codeIds.length})
+              <button class="btn btn-small theme-select-btn" data-theme-id="${escapeAttr(t.id)}" style="border-left:3px solid ${safeColor(t.color)}" title="${(t.childIds || []).length ? "Includes its subthemes’ codes" : ""}">
+                ${escapeHtml(themePath(t, themes))} (${(t.allCodeIds || t.codeIds).length})
               </button>
             `).join("")}
           </div>
@@ -10681,7 +11504,7 @@ Put your changes back?`),
           const theme = themes.find((t) => t.id === btn.dataset.themeId);
           if (!theme) return;
           const codesEl = document.getElementById("query-codes");
-          const codeIdSet = new Set(theme.codeIds);
+          const codeIdSet = new Set(theme.allCodeIds || theme.codeIds);
           Array.from(codesEl.options).forEach((o) => o.selected = codeIdSet.has(o.value));
         });
       });
@@ -10805,7 +11628,8 @@ Put your changes back?`),
       const codings = state2.get("codings") || {};
       const sources = state2.get("sources.manifest") || [];
       const counts = countSegmentsByCode(codings);
-      const themes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      const allThemes = (state2.get("themes.themes") || []).filter((t) => !t.deleted);
+      const themes = themesInTreeOrder(allThemes).map(({ theme: t }) => ({ ...t, name: themePath(t, allThemes), codeIds: t.allCodeIds || t.codeIds }));
       container.innerHTML = `
       <h2 style="margin-bottom:16px;">Visualizations</h2>
       <div class="viz-tabs">
@@ -11919,7 +12743,7 @@ Put your changes back?`),
       const header = document.createElement("div");
       header.style.cssText = "width:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px;";
       header.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${safeColor(theme.color, "#999")};flex-shrink:0;"></span>
-      <strong style="font-size:13px;">${escapeHtml(theme.name)}</strong>`;
+      <strong style="font-size:13px;">${escapeHtml(themePath(theme, state2.get("themes.themes") || []))}</strong>`;
       zone.appendChild(header);
       for (const codeId of theme.codeIds || []) {
         const code = codeMap[codeId];
@@ -12008,7 +12832,39 @@ Put your changes back?`),
     renderCodeList();
   }
 
+  // app/js/utils/navigate.js
+  function openPassage(state2, { sourceId, codeId = null, segmentId = null }) {
+    document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
+    state2.set("sources.activeSourceId", sourceId, { trackDirty: false });
+    if (codeId) state2.set("ui.activeCodeId", codeId, { trackDirty: false });
+    if (!segmentId) return;
+    let tries = 0;
+    const find = () => {
+      const mark = document.querySelector(`#document-viewer .code-highlight[data-segment-id="${escapeAttr(segmentId)}"]`);
+      if (mark) {
+        mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        mark.classList.add("flash-highlight");
+        setTimeout(() => mark.classList.remove("flash-highlight"), 1600);
+        return;
+      }
+      if (++tries < 30) setTimeout(find, 50);
+    };
+    setTimeout(find, 0);
+  }
+
   // app/js/components/theme-panel.js
+  function familyIds(themes, id) {
+    const out = /* @__PURE__ */ new Set([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const t of themes) if (t.parentId && out.has(t.parentId) && !out.has(t.id)) {
+        out.add(t.id);
+        grew = true;
+      }
+    }
+    return out;
+  }
   function initThemePanel(state2, storage2) {
     const container = document.getElementById("themes-panel");
     if (!container) return;
@@ -12023,15 +12879,17 @@ Put your changes back?`),
       container.innerHTML = `
       <div class="themes-toolbar">
         <button id="btn-new-theme" class="btn btn-small btn-primary">+ New Theme</button>
+        <button id="btn-open-themagic" class="btn btn-small btn-secondary" title="Build themes on a map">Open in Themagic ✦</button>
       </div>
       <div class="themes-list">
         ${themes.length === 0 ? '<div class="empty-state" style="height:80px;font-size:13px;">No themes yet. Create a theme to group codes into higher-order patterns.</div>' : ""}
-        ${themes.map((theme) => {
-        const segments = getThemeSegments(theme, codings);
+        ${themesInTreeOrder(themes).map(({ theme, depth }) => {
+        const hasSubs = (theme.childIds || []).length > 0;
+        const segments = getThemeSegments({ ...theme, codeIds: theme.allCodeIds || theme.codeIds }, codings);
         const themeCodes = codes.filter((c) => theme.codeIds.includes(c.id));
         const isExpanded = expandedThemes.has(theme.id);
         const codeMap = {};
-        for (const c of themeCodes) codeMap[c.id] = c;
+        for (const c of codes) if ((theme.allCodeIds || theme.codeIds).includes(c.id)) codeMap[c.id] = c;
         let segmentsHTML = "";
         if (isExpanded && segments.length > 0) {
           const groupedByCode = {};
@@ -12052,7 +12910,7 @@ Put your changes back?`),
               const src = sourceMap[seg.sourceId];
               const text = (seg.text || "").slice(0, 150) + ((seg.text || "").length > 150 ? "..." : "");
               return `
-                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}">
+                      <div class="theme-segment-item" data-source-id="${escapeAttr(seg.sourceId)}" data-code-id="${escapeAttr(seg.codeId)}" data-segment-id="${escapeAttr(seg.id)}">
                         <div class="theme-segment-text">&ldquo;${escapeHtml(text)}&rdquo;</div>
                         <div class="theme-segment-meta">
                           ${seg.speaker ? `<span class="theme-segment-speaker">${escapeHtml(seg.speaker)}</span> &middot; ` : ""}
@@ -12066,11 +12924,11 @@ Put your changes back?`),
           }).join("");
         }
         return `
-            <div class="theme-card${isExpanded ? " expanded" : ""}" data-theme-id="${escapeAttr(theme.id)}">
+            <div class="theme-card${isExpanded ? " expanded" : ""}${depth ? " theme-card-sub" : ""}" data-theme-id="${escapeAttr(theme.id)}" style="--depth:${depth}">
               <div class="theme-card-header">
                 <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
-                <span class="theme-name">${escapeHtml(theme.name)}</span>
-                <span class="theme-stats">${themeCodes.length} codes &middot; ${segments.length} segments</span>
+                <span class="theme-name">${depth ? '<span class="theme-sub-mark" aria-hidden="true">↳</span> ' : ""}${escapeHtml(theme.name)}</span>
+                <span class="theme-stats">${themeCodes.length} codes${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? "" : "s"}` : ""} &middot; ${segments.length} segments${hasSubs ? " (incl. subthemes)" : ""}</span>
                 ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? "Collapse" : "Explore segments"}">${isExpanded ? "&#9650;" : "&#9660;"}</button>` : ""}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ""}
@@ -12091,6 +12949,7 @@ Put your changes back?`),
       </div>
     `;
       container.querySelector("#btn-new-theme")?.addEventListener("click", () => showThemeDialog());
+      container.querySelector("#btn-open-themagic")?.addEventListener("click", () => document.querySelector('.tab-btn[data-tab="themagic"]')?.click());
       container.querySelectorAll(".theme-card").forEach((card) => {
         card.addEventListener("contextmenu", (e) => {
           e.preventDefault();
@@ -12132,13 +12991,7 @@ Put your changes back?`),
         });
       });
       container.querySelectorAll(".theme-segment-item").forEach((item) => {
-        item.addEventListener("click", () => {
-          const sourceId = item.dataset.sourceId;
-          const codeId = item.dataset.codeId;
-          document.querySelector('[data-tab="coding"]')?.click();
-          state2.set("sources.activeSourceId", sourceId, { trackDirty: false });
-          state2.set("ui.activeCodeId", codeId, { trackDirty: false });
-        });
+        item.addEventListener("click", () => openPassage(state2, { sourceId: item.dataset.sourceId, codeId: item.dataset.codeId, segmentId: item.dataset.segmentId }));
       });
     }
     function showThemeDialog(existingTheme = null) {
@@ -12161,6 +13014,13 @@ Put your changes back?`),
         <div class="form-group">
           <label>Description</label>
           <textarea id="theme-desc-input" rows="3" placeholder="Describe the pattern this theme represents...">${escapeHtml(existingTheme?.description || "")}</textarea>
+        </div>
+        <div class="form-group">
+          <label for="theme-parent-input">Part of theme</label>
+          <select id="theme-parent-input">
+            <option value="">— none (a top-level theme) —</option>
+            ${themesInTreeOrder((state2.get("themes.themes") || []).filter((t) => !existingTheme || !familyIds(state2.get("themes.themes") || [], existingTheme.id).has(t.id))).map(({ theme: t }) => `<option value="${escapeAttr(t.id)}"${t.id === existingTheme?.parentId ? " selected" : ""}>${escapeHtml(themePath(t, state2.get("themes.themes") || []))}</option>`).join("")}
+          </select>
         </div>
         <div class="form-group">
           <label>Color</label>
@@ -12213,8 +13073,9 @@ Put your changes back?`),
         if (readOnlyStop()) return;
         const description = modal.querySelector("#theme-desc-input").value.trim();
         const checkedCodes = [...modal.querySelectorAll("#theme-code-selector input:checked")].map((cb) => cb.value);
-        if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes });
-        else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes });
+        const parentId = modal.querySelector("#theme-parent-input").value || null;
+        if (isEdit) ops().updateTheme(existingTheme.id, { name, description, color: selectedColor, codeIds: checkedCodes, parentId });
+        else ops().createTheme({ name, description, color: selectedColor, codeIds: checkedCodes, parentId });
         state2.set("ui.modal", null, { trackDirty: false });
       });
     }
@@ -12256,14 +13117,19 @@ Put your changes back?`),
             showThemeDialog(theme);
           } else if (item.dataset.action === "delete") {
             if (!confirm(`Delete theme "${theme.name}"? This will not delete the associated codes.`)) return;
-            ops().deleteTheme(themeId);
+            const subs = (theme.childIds || []).length;
+            const withSubthemes = subs > 0 && confirm(`"${theme.name}" has ${subs === 1 ? "a subtheme" : `${subs} subthemes`}. Delete ${subs === 1 ? "it" : "them"} too?
+
+OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: keep ${subs === 1 ? "it as a theme" : "them as themes"} of ${subs === 1 ? "its" : "their"} own.`);
+            ops().deleteTheme(themeId, { withSubthemes });
           }
         }, { once: true });
       });
     }
-    state2.subscribe("themes", render);
-    state2.subscribe("codebook.codes", render);
-    state2.subscribe("codings", render);
+    const renderSoon = renderWhenShown(state2, "themes", render);
+    state2.subscribe("themes", renderSoon);
+    state2.subscribe("codebook.codes", renderSoon);
+    state2.subscribe("codings", renderSoon);
     render();
   }
 
@@ -12371,586 +13237,6 @@ Put your changes back?`),
     renderPresence();
     renderFilter();
     renderBadge();
-  }
-
-  // app/js/themagic/geometry.js
-  var CHIP_H = 30;
-  var CHIP_MIN_W = 74;
-  var CHIP_MAX_W = 248;
-  var chars = (s) => [...String(s ?? "")].length;
-  function chipWidth(name) {
-    return Math.round(Math.max(CHIP_MIN_W, Math.min(CHIP_MAX_W, 54 + 7.2 * Math.min(chars(name), 26))));
-  }
-  var DEPTH_SCALE = [1, 0.8, 0.68];
-  function bubbleRadius(name, codeCount, depth = 0) {
-    const base = 50 + 0.9 * Math.min(chars(name), 48) + 6 * Math.sqrt(Math.max(0, codeCount));
-    const r = Math.max(58, Math.min(124, base));
-    return Math.round(r * DEPTH_SCALE[Math.min(depth, DEPTH_SCALE.length - 1)]);
-  }
-  var TAU = 6.283185307179586;
-  var HALF_PI = 1.5707963267948966;
-  var PI = 3.141592653589793;
-  function dsin(x3) {
-    x3 -= TAU * Math.floor(x3 / TAU);
-    if (x3 > PI) x3 -= TAU;
-    if (x3 > HALF_PI) x3 = PI - x3;
-    else if (x3 < -HALF_PI) x3 = -PI - x3;
-    const x22 = x3 * x3;
-    return x3 * (1 - x22 / 6 * (1 - x22 / 20 * (1 - x22 / 42 * (1 - x22 / 72 * (1 - x22 / 110 * (1 - x22 / 156 * (1 - x22 / 210 * (1 - x22 / 272))))))));
-  }
-  var dcos = (x3) => dsin(x3 + HALF_PI);
-  function hashIds(ids2) {
-    let h = 2166136261;
-    const s = ids2.join(",");
-    for (let i2 = 0; i2 < s.length; i2++) {
-      h ^= s.charCodeAt(i2);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return h.toString(16).padStart(8, "0");
-  }
-  var codeFrame = (themeIds) => themeIds.length ? `c:${hashIds([...themeIds].sort())}` : "";
-  var themeFrame = (parentId) => parentId ? `t:${parentId}` : "";
-  function rectPush(a, aw, ah, b, bw, bh, gap = 0) {
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const ox = (aw + bw) / 2 + gap - Math.abs(dx);
-    const oy = (ah + bh) / 2 + gap - Math.abs(dy);
-    if (ox <= 0 || oy <= 0) return null;
-    if (ox < oy) return { x: (dx === 0 ? 1 : Math.sign(dx)) * ox, y: 0 };
-    return { x: 0, y: (dy === 0 ? 1 : Math.sign(dy)) * oy };
-  }
-  function circleRectPush(c, r, b, bw, bh, gap = 0) {
-    const hx = bw / 2, hy = bh / 2;
-    const qx = Math.max(b.x - hx, Math.min(c.x, b.x + hx));
-    const qy = Math.max(b.y - hy, Math.min(c.y, b.y + hy));
-    let dx = qx - c.x, dy = qy - c.y;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    const need = r + gap;
-    if (d >= need) return null;
-    if (d < 1e-9) {
-      const ex = b.x - c.x, ey = b.y - c.y;
-      if (Math.abs(ex) >= Math.abs(ey)) return { x: (ex === 0 ? 1 : Math.sign(ex)) * (need + hx - Math.abs(ex)), y: 0 };
-      return { x: 0, y: (ey === 0 ? 1 : Math.sign(ey)) * (need + hy - Math.abs(ey)) };
-    }
-    const k = (need - d) / d;
-    return { x: dx * k, y: dy * k };
-  }
-  function circlePush(a, ra, b, rb, gap = 0) {
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    const need = ra + rb + gap;
-    if (d >= need) return null;
-    if (d < 1e-9) return { x: need, y: 0 };
-    const k = (need - d) / d;
-    return { x: dx * k, y: dy * k };
-  }
-  var dist = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
-  function rectEdgeToward(b, w, h, toward) {
-    const dx = toward.x - b.x, dy = toward.y - b.y;
-    if (dx === 0 && dy === 0) return { x: b.x, y: b.y };
-    const sx = dx === 0 ? Infinity : w / 2 / Math.abs(dx);
-    const sy = dy === 0 ? Infinity : h / 2 / Math.abs(dy);
-    const s = Math.min(sx, sy, 1);
-    return { x: b.x + dx * s, y: b.y + dy * s };
-  }
-  function createGrid(cell = 96) {
-    const cells = /* @__PURE__ */ new Map();
-    const items = /* @__PURE__ */ new Map();
-    const keyOf2 = (i2, j) => `${i2},${j}`;
-    const range = (p, w, h) => [Math.floor((p.x - w / 2) / cell), Math.floor((p.x + w / 2) / cell), Math.floor((p.y - h / 2) / cell), Math.floor((p.y + h / 2) / cell)];
-    return {
-      add(id, p, w, h) {
-        items.set(id, { p, w, h });
-        const [i0, i1, j0, j1] = range(p, w, h);
-        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
-          const k = keyOf2(i2, j);
-          if (!cells.has(k)) cells.set(k, []);
-          cells.get(k).push(id);
-        }
-      },
-      /** Ids of boxes overlapping a box (with a gap), in insertion order, no repeats. */
-      hits(p, w, h, gap = 0) {
-        const out = [];
-        const seen = /* @__PURE__ */ new Set();
-        const [i0, i1, j0, j1] = range(p, w + 2 * gap, h + 2 * gap);
-        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
-          for (const id of cells.get(keyOf2(i2, j)) || []) {
-            if (seen.has(id)) continue;
-            seen.add(id);
-            const o = items.get(id);
-            if (rectPush(o.p, o.w, o.h, p, w, h, gap)) out.push(id);
-          }
-        }
-        return out;
-      }
-    };
-  }
-
-  // app/js/themagic/model.js
-  var isPos2 = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
-  function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
-    const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {} };
-    const codeById = new Map(codes.map((c) => [c.id, c]));
-    const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
-    const liveThemeIds = new Set(themes.map((t) => t.id));
-    const parentOf = /* @__PURE__ */ new Map();
-    for (const t of themes) if (t.parentId && t.parentId !== t.id && liveThemeIds.has(t.parentId)) parentOf.set(t.id, t.parentId);
-    for (const t of themes) {
-      const seen2 = /* @__PURE__ */ new Set([t.id]);
-      for (let p = parentOf.get(t.id); p; p = parentOf.get(p)) {
-        if (seen2.has(p)) {
-          parentOf.delete(t.id);
-          break;
-        }
-        seen2.add(p);
-      }
-    }
-    const depthOf = (id) => {
-      let d = 0;
-      for (let p = parentOf.get(id); p && d < 50; p = parentOf.get(p)) d++;
-      return d;
-    };
-    const childIds = new Map(themes.map((t) => [t.id, []]));
-    for (const t of themes) if (parentOf.has(t.id)) childIds.get(parentOf.get(t.id)).push(t.id);
-    const direct = new Map(themes.map((t) => [t.id, (t.codeIds || []).filter((c) => codeById.has(c))]));
-    const allCodes = /* @__PURE__ */ new Map();
-    const collect = (id, seen2 = /* @__PURE__ */ new Set()) => {
-      if (allCodes.has(id)) return allCodes.get(id);
-      if (seen2.has(id)) return /* @__PURE__ */ new Set();
-      seen2.add(id);
-      const s = new Set(direct.get(id));
-      for (const ch of childIds.get(id) || []) for (const c of collect(ch, seen2)) s.add(c);
-      allCodes.set(id, s);
-      return s;
-    };
-    const themeList = themes.map((t, created) => {
-      const parentId = parentOf.get(t.id) || null;
-      const depth = depthOf(t.id);
-      const s = stored.themes[t.id];
-      const frame = themeFrame(parentId);
-      const valid = isPos2(s) && (s.f || "") === frame;
-      return {
-        id: t.id,
-        name: t.name || "Theme",
-        description: t.description || "",
-        color: t.color || "#8B5CF6",
-        parentId,
-        depth,
-        childIds: childIds.get(t.id),
-        codeIds: direct.get(t.id),
-        allCodeIds: [...collect(t.id)],
-        created,
-        // position in creation order (themes.themes is sorted by creation)
-        r: bubbleRadius(t.name, direct.get(t.id).length, depth),
-        stored: valid ? { x: s.x, y: s.y } : null,
-        frame
-      };
-    });
-    const themeById = new Map(themeList.map((t) => [t.id, t]));
-    const themesOfCode = /* @__PURE__ */ new Map();
-    for (const t of themeList) for (const c of t.codeIds) {
-      if (!themesOfCode.has(c)) themesOfCode.set(c, []);
-      themesOfCode.get(c).push(t.id);
-    }
-    const counts = countSegmentsByCode(codings || {});
-    const codeList = [];
-    for (const c of codes) {
-      const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
-      const s = stored.codes[c.id];
-      const frame = codeFrame(themeIds);
-      let onMap = themeIds.length > 0, valid = false, loose = false;
-      if (themeIds.length) valid = isPos2(s) && s.f === frame;
-      else if (isPos2(s) && !s.f) {
-        onMap = true;
-        valid = true;
-        loose = true;
-      }
-      codeList.push({
-        id: c.id,
-        name: c.name || "Unnamed code",
-        color: c.color || "#999999",
-        description: c.description || "",
-        parentId: c.parentId || null,
-        order: codeOrder.get(c.id),
-        w: chipWidth(c.name),
-        h: CHIP_H,
-        themeIds,
-        frame,
-        loose,
-        onMap,
-        stored: valid ? { x: s.x, y: s.y } : null,
-        count: counts[c.id] || 0
-      });
-    }
-    const codeMap = new Map(codeList.map((c) => [c.id, c]));
-    const strings = [];
-    for (const c of codeList) for (const t of c.themeIds) strings.push({ id: `${t}|${c.id}`, codeId: c.id, themeId: t });
-    const branches = themeList.filter((t) => t.parentId).map((t) => ({ id: `${t.parentId}>${t.id}`, parentId: t.parentId, childId: t.id }));
-    const themesByCode = /* @__PURE__ */ new Map();
-    for (const t of themeList) for (const c of t.allCodeIds) {
-      if (!themesByCode.has(c)) themesByCode.set(c, []);
-      themesByCode.get(c).push(t.id);
-    }
-    const passages = new Map(themeList.map((t) => [t.id, 0]));
-    for (const coding of Object.values(codings || {})) {
-      for (const seg of coding?.segments || []) for (const t of themesByCode.get(seg.codeId) || []) passages.set(t, passages.get(t) + 1);
-    }
-    for (const t of themeList) t.passages = passages.get(t.id) || 0;
-    const kids2 = /* @__PURE__ */ new Map();
-    const roots = [];
-    for (const c of codes) {
-      if (c.parentId && codeById.has(c.parentId)) {
-        if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
-        kids2.get(c.parentId).push(c.id);
-      } else roots.push(c.id);
-    }
-    const dock = [];
-    const walk = (id, depth, seen2) => {
-      if (seen2.has(id)) return;
-      seen2.add(id);
-      dock.push({ id, depth });
-      for (const k of kids2.get(id) || []) walk(k, depth + 1, seen2);
-    };
-    const seen = /* @__PURE__ */ new Set();
-    for (const r of roots) walk(r, 0, seen);
-    for (const c of codes) if (!seen.has(c.id)) walk(c.id, 0, seen);
-    return {
-      themes: themeList,
-      themeById,
-      codes: codeList,
-      codeById: codeMap,
-      strings,
-      branches,
-      dock,
-      /** Themes in the order placement handles them: parents before children. */
-      themesByDepth: themeList.slice().sort((a, b) => a.depth - b.depth || a.created - b.created || (a.id < b.id ? -1 : 1))
-    };
-  }
-  function familyOf(model, themeId) {
-    const out = [];
-    const stack = [themeId];
-    const seen = /* @__PURE__ */ new Set();
-    while (stack.length) {
-      const id = stack.pop();
-      if (seen.has(id) || !model.themeById.has(id)) continue;
-      seen.add(id);
-      out.push(id);
-      stack.push(...model.themeById.get(id).childIds);
-    }
-    return out;
-  }
-  function pathName(model, themeId) {
-    const parts = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) {
-      seen.add(t.id);
-      parts.unshift(t.name);
-    }
-    return parts.join(" › ");
-  }
-
-  // app/js/themagic/placement.js
-  var GOLDEN = 2.399963229728653;
-  var SPIRAL = 92;
-  var RING_GAP = 42;
-  var RING_STEP = 42;
-  var CHIP_GAP = 8;
-  var BUBBLE_GAP = 12;
-  var DROP_GAP = 30;
-  var ids = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  var r0 = (n) => Math.round(n) + 0;
-  var round = (p) => ({ x: r0(p.x), y: r0(p.y) });
-  function reach(model, t, memo = /* @__PURE__ */ new Map()) {
-    if (memo.has(t.id)) return memo.get(t.id);
-    memo.set(t.id, t.r);
-    const n = t.codeIds.length;
-    let out = t.r + (n ? RING_GAP + 60 + RING_STEP * Math.ceil(n / Math.max(6, t.r / 9)) : 24);
-    for (const ch of t.childIds) {
-      const c = model.themeById.get(ch);
-      if (c) out = Math.max(out, t.r + c.r + 150 + reach(model, c, memo));
-    }
-    memo.set(t.id, out);
-    return out;
-  }
-  var centroid = (pts) => {
-    let x3 = 0, y = 0;
-    for (const p of pts) {
-      x3 += p.x;
-      y += p.y;
-    }
-    return { x: x3 / pts.length, y: y / pts.length };
-  };
-  function layout(model, { held = true } = {}) {
-    const themes = /* @__PURE__ */ new Map();
-    const codes = /* @__PURE__ */ new Map();
-    const auto = { themes: /* @__PURE__ */ new Set(), codes: /* @__PURE__ */ new Set() };
-    const memo = /* @__PURE__ */ new Map();
-    const tops = model.themesByDepth.filter((t) => !t.parentId);
-    const fixedTops = held ? tops.filter((t) => t.stored) : [];
-    for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
-    const placedTops = [...fixedTops];
-    const todo = tops.filter((t) => !themes.has(t.id));
-    const shared = (a, b) => {
-      const s = new Set(a.allCodeIds);
-      let n = 0;
-      for (const c of b.allCodeIds) if (s.has(c)) n++;
-      return n;
-    };
-    const remaining = todo.slice();
-    const anchorAll = placedTops.length ? centroid(placedTops.map((t) => themes.get(t.id))) : { x: 0, y: 0 };
-    while (remaining.length) {
-      let best = 0, bestScore = -1, bestNear = null;
-      for (let i2 = 0; i2 < remaining.length; i2++) {
-        const t2 = remaining[i2];
-        let score = 0, near = null, nearScore = 0;
-        for (const p of placedTops) {
-          const s = shared(t2, p);
-          score += s;
-          if (s > nearScore) {
-            nearScore = s;
-            near = p;
-          }
-        }
-        const key = score * 1e4 + t2.allCodeIds.length;
-        if (key > bestScore) {
-          bestScore = key;
-          best = i2;
-          bestNear = near;
-        }
-      }
-      const t = remaining.splice(best, 1)[0];
-      const anchor = bestNear ? themes.get(bestNear.id) : anchorAll;
-      const rt = reach(model, t, memo);
-      let pos2 = null;
-      for (let k = placedTops.length ? 1 : 0; k < 6e3 && !pos2; k++) {
-        const a = k * GOLDEN, rad = SPIRAL * Math.sqrt(k);
-        const c = { x: anchor.x + rad * dcos(a), y: anchor.y + rad * dsin(a) };
-        let ok = true;
-        for (const p of placedTops) {
-          const q3 = themes.get(p.id);
-          const need = rt + reach(model, p, memo) + 30;
-          if ((q3.x - c.x) ** 2 + (q3.y - c.y) ** 2 < need * need) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) pos2 = c;
-      }
-      if (!pos2) pos2 = { x: anchor.x + 400 * placedTops.length, y: anchor.y };
-      themes.set(t.id, round(pos2));
-      auto.themes.add(t.id);
-      placedTops.push(t);
-    }
-    for (const t of model.themesByDepth) {
-      if (!t.parentId) continue;
-      const parent = themes.get(t.parentId);
-      if (!parent) continue;
-      if (held && t.stored) {
-        themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y });
-        continue;
-      }
-      const p = model.themeById.get(t.parentId);
-      const sibs = p.childIds.map((id) => model.themeById.get(id)).filter(Boolean).sort((a2, b) => a2.created - b.created || ids(a2.id, b.id));
-      const n = sibs.length, i2 = sibs.findIndex((s) => s.id === t.id);
-      const spread = Math.min(0.95, 2 * Math.PI / Math.max(n, 1));
-      const a = Math.PI / 2 + (i2 - (n - 1) / 2) * spread;
-      const d = p.r + t.r + 150 + 0.35 * reach(model, t, memo);
-      themes.set(t.id, round({ x: parent.x + d * dcos(a), y: parent.y + d * dsin(a) }));
-      auto.themes.add(t.id);
-    }
-    const grid = createGrid(96);
-    const bubbles = model.themes.map((t) => ({ id: t.id, r: t.r, p: themes.get(t.id) })).filter((b) => b.p);
-    const hitsBubble = (p, w, h) => {
-      for (const b of bubbles) {
-        const lim = b.r + BUBBLE_GAP + (w + h) / 2;
-        if (Math.abs(b.p.x - p.x) > lim || Math.abs(b.p.y - p.y) > lim) continue;
-        if (circleRectPush(b.p, b.r, p, w, h, BUBBLE_GAP)) return true;
-      }
-      return false;
-    };
-    const free = (p, c) => !hitsBubble(p, c.w, c.h) && grid.hits(p, c.w, c.h, CHIP_GAP).length === 0;
-    const frameCentre = (c) => centroid(c.themeIds.map((id) => themes.get(id)).filter(Boolean));
-    const onMap = model.codes.filter((c) => c.onMap);
-    for (const c of onMap) {
-      if (c.loose) {
-        codes.set(c.id, { x: c.stored.x, y: c.stored.y });
-        grid.add(c.id, codes.get(c.id), c.w, c.h);
-        continue;
-      }
-      if (held && c.stored && c.themeIds.length) {
-        const o = frameCentre(c);
-        codes.set(c.id, { x: o.x + c.stored.x, y: o.y + c.stored.y });
-        grid.add(c.id, codes.get(c.id), c.w, c.h);
-      }
-    }
-    const rest = onMap.filter((c) => !codes.has(c.id)).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id));
-    for (const c of rest) {
-      let pos2 = null;
-      if (c.themeIds.length === 1) {
-        const t = model.themeById.get(c.themeIds[0]);
-        const o = themes.get(t.id);
-        for (let j = 0; j < 40 && !pos2; j++) {
-          const tries = Math.ceil(2 * Math.PI * (t.r + RING_GAP + j * RING_STEP) / 30) + 8;
-          for (let k = 0; k < tries && !pos2; k++) {
-            const a = -0.6 + k * GOLDEN;
-            const ca = dcos(a), sa = dsin(a);
-            const R = t.r + RING_GAP + Math.abs(ca) * c.w / 2 + Math.abs(sa) * c.h / 2 + j * RING_STEP;
-            const p = { x: o.x + R * ca, y: o.y + R * sa };
-            if (free(p, c)) pos2 = p;
-          }
-        }
-        if (!pos2) pos2 = { x: o.x + t.r + 60, y: o.y };
-      } else {
-        const o = frameCentre(c);
-        if (free(o, c)) pos2 = o;
-        for (let j = 1; j < 40 && !pos2; j++) {
-          const R = j * 38;
-          for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos2; a += Math.max(0.08, c.w * 0.6 / R)) {
-            const p = { x: o.x + R * dcos(a), y: o.y + R * dsin(a) };
-            if (free(p, c)) pos2 = p;
-          }
-        }
-        if (!pos2) pos2 = o;
-      }
-      pos2 = round(pos2);
-      codes.set(c.id, pos2);
-      grid.add(c.id, pos2, c.w, c.h);
-      auto.codes.add(c.id);
-    }
-    return { themes, codes, auto };
-  }
-  function bounds(model, lay) {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const t of model.themes) {
-      const p = lay.themes.get(t.id);
-      if (!p) continue;
-      x0 = Math.min(x0, p.x - t.r);
-      y0 = Math.min(y0, p.y - t.r);
-      x1 = Math.max(x1, p.x + t.r);
-      y1 = Math.max(y1, p.y + t.r);
-    }
-    for (const c of model.codes) {
-      const p = lay.codes.get(c.id);
-      if (!p) continue;
-      x0 = Math.min(x0, p.x - c.w / 2);
-      y0 = Math.min(y0, p.y - c.h / 2);
-      x1 = Math.max(x1, p.x + c.w / 2);
-      y1 = Math.max(y1, p.y + c.h / 2);
-    }
-    return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
-  }
-  function restOutside(o, r, p, w, h) {
-    let dx = p.x - o.x, dy = p.y - o.y;
-    let d = Math.sqrt(dx * dx + dy * dy);
-    if (d < 1e-6) {
-      dx = 0;
-      dy = 1;
-      d = 1;
-    }
-    const ca = dx / d, sa = dy / d;
-    const R = r + DROP_GAP + Math.abs(ca) * w / 2 + Math.abs(sa) * h / 2;
-    return d >= R ? { x: p.x, y: p.y } : { x: o.x + R * ca, y: o.y + R * sa };
-  }
-  function settle(model, lay, { fixedCodes = /* @__PURE__ */ new Set(), movedThemes = /* @__PURE__ */ new Set(), near = 520, iterations = 48 } = {}) {
-    const codes = new Map(lay.codes);
-    const themes = new Map(lay.themes);
-    const outThemes = /* @__PURE__ */ new Map();
-    if (movedThemes.size) {
-      const fam = movedThemes;
-      for (let it = 0; it < 24; it++) {
-        let push = null;
-        for (const t of model.themes) {
-          if (!fam.has(t.id)) continue;
-          const p = themes.get(t.id);
-          for (const o of model.themes) {
-            if (fam.has(o.id)) continue;
-            const q3 = themes.get(o.id);
-            const v = q3 && p && circlePush(q3, o.r, p, t.r, 24);
-            if (v) {
-              push = v;
-              break;
-            }
-          }
-          if (push) break;
-        }
-        if (!push) break;
-        const m = Math.sqrt(push.x * push.x + push.y * push.y);
-        const k = m > 60 ? 60 / m : 1;
-        for (const id of fam) {
-          const p = themes.get(id);
-          if (p) themes.set(id, { x: p.x + push.x * k, y: p.y + push.y * k });
-        }
-        for (const c of model.codes) {
-          if (!c.themeIds.length || !c.themeIds.every((t) => fam.has(t))) continue;
-          const p = codes.get(c.id);
-          if (p) codes.set(c.id, { x: p.x + push.x * k, y: p.y + push.y * k });
-        }
-      }
-      for (const id of fam) if (themes.get(id) !== lay.themes.get(id)) outThemes.set(id, round(themes.get(id)));
-    }
-    const anchors = [];
-    for (const id of fixedCodes) {
-      const p = codes.get(id);
-      if (p) anchors.push(p);
-    }
-    for (const id of movedThemes) {
-      const p = themes.get(id);
-      if (p) anchors.push(p);
-    }
-    const isNear = (p) => anchors.some((a) => Math.abs(a.x - p.x) < near && Math.abs(a.y - p.y) < near);
-    const famCodes = new Set(model.codes.filter((c) => c.themeIds.length && c.themeIds.every((t) => movedThemes.has(t))).map((c) => c.id));
-    const movable = model.codes.filter((c) => codes.has(c.id) && !fixedCodes.has(c.id) && !famCodes.has(c.id) && isNear(codes.get(c.id))).sort((a, b) => ids(a.id, b.id));
-    const movableIds = new Set(movable.map((c) => c.id));
-    const chips = model.codes.filter((c) => codes.has(c.id) && isNear(codes.get(c.id)));
-    const bubbles = model.themes.map((t) => ({ t, p: themes.get(t.id) })).filter((b) => b.p && isNear(b.p));
-    const start = new Map(movable.map((c) => [c.id, codes.get(c.id)]));
-    for (let it = 0; it < iterations; it++) {
-      let any = false;
-      for (const c of movable) {
-        const p = codes.get(c.id);
-        let px = 0, py = 0;
-        for (const b of bubbles) {
-          const v = circleRectPush(b.p, b.t.r, p, c.w, c.h, BUBBLE_GAP);
-          if (v) {
-            px += v.x;
-            py += v.y;
-          }
-        }
-        for (const o of chips) {
-          if (o.id === c.id) continue;
-          const v = rectPush(codes.get(o.id), o.w, o.h, p, c.w, c.h, CHIP_GAP);
-          if (!v) continue;
-          const share = movableIds.has(o.id) ? 0.5 : 1;
-          px += v.x * share;
-          py += v.y * share;
-        }
-        if (px || py) {
-          const m = Math.sqrt(px * px + py * py);
-          const k = m > 28 ? 28 / m : 1;
-          codes.set(c.id, { x: p.x + px * k, y: p.y + py * k });
-          any = true;
-        }
-      }
-      if (!any) break;
-    }
-    const outCodes = /* @__PURE__ */ new Map();
-    for (const c of movable) {
-      const a = start.get(c.id), b = codes.get(c.id);
-      if (Math.abs(a.x - b.x) > 0.5 || Math.abs(a.y - b.y) > 0.5) outCodes.set(c.id, round(b));
-    }
-    return { codes: outCodes, themes: outThemes };
-  }
-  function storedPos(kind, id, p, ctx) {
-    const q3 = round(p);
-    if (kind === "theme") {
-      const parent = ctx.parentOf.get(id) || null;
-      if (!parent) return q3;
-      const o2 = ctx.themePos.get(parent);
-      return { x: r0(p.x - o2.x), y: r0(p.y - o2.y), f: themeFrame(parent) };
-    }
-    const themeIds = (ctx.themesOf.get(id) || []).slice().sort();
-    if (!themeIds.length) return q3;
-    const o = centroid(themeIds.map((t) => ctx.themePos.get(t)));
-    return { x: r0(p.x - o.x), y: r0(p.y - o.y), f: codeFrame(themeIds) };
   }
 
   // app/js/themagic/rules.js
@@ -14184,26 +14470,6 @@ Put your changes back?`),
         toast2?.(e.message || "The image couldn’t be saved.");
       }
     });
-  }
-
-  // app/js/utils/navigate.js
-  function openPassage(state2, { sourceId, codeId = null, segmentId = null }) {
-    document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
-    state2.set("sources.activeSourceId", sourceId, { trackDirty: false });
-    if (codeId) state2.set("ui.activeCodeId", codeId, { trackDirty: false });
-    if (!segmentId) return;
-    let tries = 0;
-    const find = () => {
-      const mark = document.querySelector(`#document-viewer .code-highlight[data-segment-id="${escapeAttr(segmentId)}"]`);
-      if (mark) {
-        mark.scrollIntoView({ behavior: "smooth", block: "center" });
-        mark.classList.add("flash-highlight");
-        setTimeout(() => mark.classList.remove("flash-highlight"), 1600);
-        return;
-      }
-      if (++tries < 30) setTimeout(find, 50);
-    };
-    setTimeout(find, 0);
   }
 
   // app/js/themagic/index.js

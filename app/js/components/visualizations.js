@@ -1,6 +1,6 @@
 import { countSegmentsByCode } from '../models/coding.js';
 import { codesToTree } from '../models/codebook.js';
-import { getThemeSegments } from '../models/theme.js';
+import { getThemeSegments, themePath, themesInTreeOrder } from '../models/theme.js';
 import { downloadDataURL } from '../utils/export.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
@@ -13,7 +13,9 @@ export function initVisualizations(state) {
     const codings = state.get('codings') || {};
     const sources = state.get('sources.manifest') || [];
     const counts = countSegmentsByCode(codings);
-    const themes = (state.get('themes.themes') || []).filter(t => !t.deleted);
+    // Subthemes show with their parents' names, and a theme counts its subthemes' codes too.
+    const allThemes = (state.get('themes.themes') || []).filter(t => !t.deleted);
+    const themes = themesInTreeOrder(allThemes).map(({ theme: t }) => ({ ...t, name: themePath(t, allThemes), codeIds: t.allCodeIds || t.codeIds }));
 
     container.innerHTML = `
       <h2 style="margin-bottom:16px;">Visualizations</h2>

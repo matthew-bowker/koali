@@ -17,6 +17,7 @@
  * project gives the same GUIDs back. Clashes get stable derived ids.
  */
 import { positionMapper, END_EXCLUSIVE } from '../text/positions.js';
+import { storedPos } from '../themagic/placement.js';
 import { replaceIllegalChars, htmlTextContent, detectTranscript } from '../text/canonical.js';
 import { uuidv5 } from '../utils/uuid.js';
 import { safeColor } from '../utils/html-safety.js';
@@ -618,6 +619,7 @@ export function refiToKoali(pkg, opts = {}) {
   // ── Sets: codes → themes, documents → groups (a mixed set becomes one of each) ──
   const themes = [];
   const themeIds = idRegistry('theme');
+  const themeIdBySet = new Map();
   for (const s of arr(model.sets)) {
     if (!isObj(s)) continue;
     const memberCodes = [...new Set(arr(s.memberCodes).map(g => codeIdByGuid.get(g)).filter(Boolean))];
@@ -628,14 +630,32 @@ export function refiToKoali(pkg, opts = {}) {
     const wantsTheme = memberCodes.length || (!memberSources.length && ex?.kind !== 'group');
     const wantsGroup = memberSources.length || (!memberCodes.length && ex?.kind === 'group');
     if (wantsTheme) {
+      const id = themeIds.claim(s.guid);
+      if (s.guid) themeIdBySet.set(s.guid, id);
       themes.push({
-        id: themeIds.claim(s.guid), name, description: typeof s.description === 'string' ? s.description : '',
+        id, name, description: typeof s.description === 'string' ? s.description : '',
         color: safeColor(ex?.color, null) || nextThemeColor(themes), codeIds: memberCodes,
         created: now, createdBy: userId, modified: now, modifiedBy: userId, noteId: null, deleted: false,
       });
     }
     if (wantsGroup) groups.push({ id: groupIds.claim(wantsTheme ? uuidv5(`refi-import-group:${s.guid}`) : s.guid), name, sourceIds: memberSources });
   }
+
+  // ── Subthemes and the Themagic map, from a Koali export ──
+  // Parents are linked once every theme exists (a subtheme can come before its parent).
+  for (const t of themes) {
+    const guid = [...themeIdBySet].find(([, id]) => id === t.id)?.[0];
+    const parentGuid = guid ? extraFor('sets', guid)?.parent : null;
+    const parentId = typeof parentGuid === 'string' ? themeIdBySet.get(parentGuid) : null;
+    if (parentId && parentId !== t.id) t.parentId = parentId;
+  }
+  // No loops (a hand-edited file): drop the parent of anything that would be inside itself.
+  const themeById = new Map(themes.map(t => [t.id, t]));
+  for (const t of themes) {
+    const seen = new Set([t.id]);
+    for (let p = t.parentId; p; p = themeById.get(p)?.parentId) { if (seen.has(p)) { delete t.parentId; break; } seen.add(p); }
+  }
+  attachMapPositions({ themes, codes, themeIdBySet, codeIdByGuid, extraFor, mapCodes: isObj(extras?.map) && isObj(extras.map.codes) ? extras.map.codes : {} });
 
   // ── Queries, settings and team from a Koali export ──
   const queries = arr(extras?.queries).filter(q => isObj(q) && typeof q.id === 'string' && typeof q.name === 'string');
@@ -685,7 +705,9 @@ export function refiToKoali(pkg, opts = {}) {
   if (t.caseGroupAttrs) missing(`Attributes of ${plural(t.caseGroupAttrs, 'case', 'cases')} made of several documents (now document ${t.caseGroupAttrs === 1 ? 'group' : 'groups'})`);
   if (t.caseRefs) missing(`Links from ${plural(t.caseRefs, 'case', 'cases')} to codes or passages`);
   if (t.unknownVariables) missing(`${plural(t.unknownVariables, 'attribute value', 'attribute values')} for variables the file doesn’t define`);
-  if (Number(model.graphCount) > 0) missing(`${plural(model.graphCount, 'diagram', 'diagrams')}`);
+  // Koali's own map comes back through its extras; other programs' diagrams don't.
+  const otherGraphs = Number(model.graphCount || 0) - (isObj(extras?.map) && typeof extras.map.graph === 'string' ? 1 : 0);
+  if (otherGraphs > 0) missing(`${plural(otherGraphs, 'diagram', 'diagrams')}`);
 
   // Check these
   if (t.caseByName.length) check(`${plural(t.caseByName.length, 'case', 'cases')} with no linked document ${wasWere(t.caseByName.length)} matched to the document of the same name${names(t.caseByName)}`);
@@ -718,6 +740,35 @@ export function refiToKoali(pkg, opts = {}) {
       notices,
     },
   };
+}
+
+/**
+ * Map positions from a Koali export are absolute; Koali keeps them relative
+ * to what carries them (a subtheme's parent, a code's themes), under the new
+ * ids. Anything whose frame isn't known is left to be placed automatically.
+ */
+function attachMapPositions({ themes, codes, themeIdBySet, codeIdByGuid, extraFor, mapCodes }) {
+  const abs = (p) => (isObj(p) && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 1e6 && Math.abs(p.y) <= 1e6 ? { x: Math.round(p.x), y: Math.round(p.y) } : null);
+  const themePos = new Map();
+  for (const [guid, id] of themeIdBySet) { const p = abs(extraFor('sets', guid)?.pos); if (p) themePos.set(id, p); }
+  const parentOf = new Map(themes.map(t => [t.id, t.parentId || null]));
+  const themesOf = new Map();
+  for (const t of themes) for (const c of t.codeIds) { if (!themesOf.has(c)) themesOf.set(c, []); themesOf.get(c).push(t.id); }
+  const ctx = { themePos, parentOf, themesOf };
+  for (const t of themes) {
+    const p = themePos.get(t.id);
+    if (!p || (t.parentId && !themePos.has(t.parentId))) continue;
+    t.pos = storedPos('theme', t.id, p, ctx);
+  }
+  const codeById = new Map(codes.map(c => [c.id, c]));
+  for (const [guid, raw] of Object.entries(mapCodes)) {
+    const c = codeById.get(codeIdByGuid.get(guid));
+    const p = abs(raw);
+    if (!c || !p) continue;
+    const ts = themesOf.get(c.id) || [];
+    if (ts.some(id => !themePos.has(id))) continue;
+    c.pos = storedPos('code', c.id, p, ctx);
+  }
 }
 
 // ── Codebook import into an open project ──

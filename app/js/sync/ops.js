@@ -127,15 +127,17 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     restoreNote(id) { return write([f('note', id, 'deleted', false)], 'Restore note'); },
 
     // ── Themes ──
-    createTheme({ name, description = '', color, codeIds = [] } = {}) {
+    createTheme({ name, description = '', color, codeIds = [], parentId = null } = {}) {
       const id = uuid();
       color = color || nextThemeColor(view().themes.themes);
       const valid = codeIds.filter(c => codeById(c));
+      const parent = parentId && view().themes.themes.some(t => t.id === parentId) ? parentId : null;
       const rec = write([
         { key: keyOf('theme', id), create: { created: nowIso(), createdBy: me() } },
         f('theme', id, 'name', name || 'New Theme'),
         f('theme', id, 'description', description),
         f('theme', id, 'color', color),
+        ...(parent ? [f('theme', id, 'parentId', parent)] : []),
         ...[...new Set(valid)].map(c => f('theme', id, `m.${c}`, true)),
       ], `Create theme \u201C${name}\u201D`);
       return rec ? id : null;
@@ -145,6 +147,14 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       if (!cur) return null;
       const out = [];
       for (const k of ['name', 'description', 'color']) if (k in changes) out.push(f('theme', id, k, changes[k]));
+      if ('parentId' in changes && (changes.parentId || null) !== (cur.parentId || null)) {
+        // Refuse a parent that's missing or inside this theme (a loop).
+        const themes = view().themes.themes;
+        const p = changes.parentId || null;
+        let ok = !p || themes.some(t => t.id === p);
+        for (let x = p, n = 0; ok && x && n < 1000; x = themes.find(t => t.id === x)?.parentId, n++) if (x === id) ok = false;
+        if (ok) out.push(f('theme', id, 'parentId', p));
+      }
       if ('codeIds' in changes) {
         const next = new Set(changes.codeIds.filter(c => codeById(c)));
         for (const c of next) if (!cur.codeIds.includes(c)) out.push(f('theme', id, `m.${c}`, true));
@@ -354,6 +364,8 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         const cur = curThemes.get(t.id);
         if (!cur) {
           changes.push({ key: keyOf('theme', t.id), create: { created: nowIso(), createdBy: me() } }, f('theme', t.id, 'name', t.name), f('theme', t.id, 'description', t.description || ''), f('theme', t.id, 'color', t.color));
+          const parentKnown = t.parentId && t.parentId !== t.id && (curThemes.has(t.parentId) || merged.themes.some(x => x.id === t.parentId && !x.deleted));
+          if (parentKnown) changes.push(f('theme', t.id, 'parentId', t.parentId));
           for (const c of t.codeIds) changes.push(f('theme', t.id, `m.${c}`, true));
         } else {
           for (const c of t.codeIds) if (!cur.codeIds.includes(c)) changes.push(f('theme', t.id, `m.${c}`, true));
