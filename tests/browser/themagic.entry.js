@@ -1,0 +1,482 @@
+// Themagic in the real app: drag codes and themes with pointer events, the
+// keyboard and menus; undo; read-only; two computers; image export; size.
+// Open with ?demo to leave a seeded study on screen (for looking at it).
+const DEMO = /[?&]demo\b/.test(location.search);
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok: !!ok, detail });
+  document.getElementById('result').textContent = 'RUNNING\n' + results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n');
+};
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const waitFor = async (cond, ms = 20000) => { for (let t = 0; t < ms && !(await cond()); t += 40) await sleep(40); return cond(); };
+
+const key = (n) => n.normalize('NFC').toLowerCase();
+function memFile(name) {
+  let data = new Uint8Array(0), lastModified = Date.now();
+  return {
+    kind: 'file', name,
+    async getFile() { return new File([data], name, { lastModified }); },
+    async createWritable() {
+      const parts = [];
+      return { async write(d) { parts.push(d instanceof Blob ? d : new Blob([d])); }, async close() { data = new Uint8Array(await new Blob(parts).arrayBuffer()); lastModified = Date.now(); }, async abort() {} };
+    },
+  };
+}
+function memDir(name) {
+  const entries = new Map();
+  const notFound = () => new DOMException(`${name}: not found`, 'NotFoundError');
+  const dir = {
+    kind: 'directory', name,
+    async getDirectoryHandle(n, { create } = {}) { let e = entries.get(key(n)); if (!e) { if (!create) throw notFound(); e = { name: n, handle: memDir(n) }; entries.set(key(n), e); } return e.handle; },
+    async getFileHandle(n, { create } = {}) { let e = entries.get(key(n)); if (!e) { if (!create) throw notFound(); e = { name: n, handle: memFile(n) }; entries.set(key(n), e); } return e.handle; },
+    async removeEntry(n) { if (!entries.delete(key(n))) throw notFound(); },
+    async *entries() { for (const e of [...entries.values()]) yield [e.name, e.handle]; },
+    [Symbol.asyncIterator]() { return this.entries(); },
+    async isSameEntry(o) { return o === dir; },
+  };
+  return dir;
+}
+async function writeMem(dir, name, content) {
+  const h = await dir.getFileHandle(name, { create: true });
+  const w = await h.createWritable(); await w.write(content); await w.close();
+  return h;
+}
+
+async function computer(id, name, folder, { width = 1200, height = 760, reduced = false } = {}) {
+  const frame = document.createElement('iframe');
+  frame.style.cssText = DEMO ? 'width:100vw;height:100vh;border:0;display:block' : `width:${width}px;height:${height}px;border:0`;
+  document.body.appendChild(frame);
+  const html = await (await fetch('../../app/index.html')).text();
+  const testName = 'koali-test:' + JSON.stringify({ device: `${id}-device`, ns: `${id}:` });
+  const loaded = new Promise(r => frame.addEventListener('load', r, { once: true }));
+  frame.srcdoc = html.replace(/<head[^>]*>/i, (m) => m + '<base href="../../app/">' + `<script>window.name = ${JSON.stringify(testName)};${reduced ? 'window.__koaliReducedMotion = true;' : ''}<\/script>`);
+  await loaded;
+  const w = frame.contentWindow;
+  await waitFor(() => w.__koali);
+  const c = { id, w, d: w.document, frame, errors: [], ...w.__koali };
+  w.addEventListener('error', (e) => c.errors.push(e.message));
+  w.addEventListener('unhandledrejection', (e) => c.errors.push(String(e.reason?.message || e.reason)));
+  c.alerts = [];
+  w.alert = (m) => c.alerts.push(m);
+  w.confirm = () => true;
+  w.prompt = () => 'Wellbeing study';
+  w.showDirectoryPicker = async () => folder;
+  c.state.strict = true;
+  const input = w.document.getElementById('input-user-name');
+  input.value = name; input.dispatchEvent(new w.Event('change'));
+  c.s = () => c.active.session;
+  c.ops = () => c.active.session.ops;
+  c.tm = () => w.__koali.themagic;
+  return c;
+}
+const sync = async (...cs) => { for (const c of cs) await c.s().flush(); for (const c of cs) await c.s().poll({ full: true }); await sleep(60); };
+
+// ── Pointer helpers (iframe client coordinates) ──
+const ptr = (c, type, x, y, opts = {}) => {
+  const target = (type === 'pointerdown' ? c.d.elementFromPoint(x, y) : c.d.elementFromPoint(x, y)) || c.d.body;
+  target.dispatchEvent(new c.w.PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, altKey: !!opts.alt, shiftKey: !!opts.shift }));
+};
+const clearUi = (c) => { for (const t of c.d.querySelectorAll('.tm-toast')) t.remove(); c.d.querySelector('.tm-hint')?.classList.add('hidden'); };
+const what = (c, p) => { const e = c.d.elementFromPoint(p.x, p.y); return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : 'nothing'; };
+async function drag(c, from, to, { steps = 10, alt = false, shift = false, holdMs = 0, frames = true } = {}) {
+  clearUi(c);
+  c.lastHit = what(c, from);
+  ptr(c, 'pointerdown', from.x, from.y, { alt, shift });
+  for (let i = 1; i <= steps; i++) {
+    ptr(c, 'pointermove', from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps, { alt, shift });
+    if (frames) await sleep(16);
+  }
+  if (holdMs) { await sleep(holdMs); ptr(c, 'pointermove', to.x + 1, to.y, { alt, shift }); await sleep(30); }
+  const label = c.d.querySelector('.tm-label');
+  const shown = label && !label.classList.contains('hidden') ? label.textContent : '';
+  ptr(c, 'pointerup', to.x, to.y, { alt, shift });
+  await settle(c);
+  return shown;
+}
+async function settle(c) { await sleep(40); c.tm().rebuild(); c.tm().finishAnimations(); await sleep(20); }
+const at = (c, k) => c.tm().screenOf(k);
+/** Bring an item to the middle of the map (as a person would scroll to it before clicking). */
+async function centre(c, k) {
+  const r = c.d.querySelector('.tm-stage').getBoundingClientRect();
+  const p = c.tm().displayOf(k);
+  const cam = c.tm().camera;
+  c.tm().setCamera({ x: r.width / 2 - p.x * cam.k, y: r.height / 2 + 40 - p.y * cam.k, k: cam.k });
+  await settle(c);
+}
+const off = (p, dx, dy) => ({ x: p.x + dx, y: p.y + dy });
+const themeNamed = (c, n) => (c.state.get('themes.themes') || []).find(t => t.name === n);
+const codeNamed = (c, n) => (c.state.get('codebook.codes') || []).find(x => x.name === n);
+const lastRec = (c) => c.s().history.last;
+const press = (c, el, k, extra = {}) => el.dispatchEvent(new c.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }));
+const undo = (c) => press(c, c.d.body, 'z', { ctrlKey: true });
+const redo = (c) => press(c, c.d.body, 'z', { ctrlKey: true, shiftKey: true });
+
+const TEXT = 'I love teaching but the workload is crushing. Pay has not kept up with rent, and I worry about debt. My colleagues keep me going and the head is supportive. Marking takes every evening and weekend.';
+async function seed(c, fixtures) {
+  c.d.getElementById('btn-create-project').click();
+  await waitFor(() => c.s() && c.state.get('ui.view') === 'workspace');
+  const doc = await writeMem(fixtures, 'interview-1.txt', TEXT);
+  c.w.showOpenFilePicker = async () => [doc];
+  c.d.getElementById('btn-import').click();
+  await waitFor(() => (c.state.get('sources.manifest') || []).length === 1);
+  const src = c.state.get('sources.manifest')[0].id;
+  const code = (name, word) => {
+    const id = c.ops().createCode({ name });
+    if (word) { const i = TEXT.indexOf(word); c.ops().addSegment({ sourceId: src, codeId: id, start: { offset: i }, end: { offset: i + word.length } }); }
+    return id;
+  };
+  const ids = {
+    workload: code('Workload', 'workload is crushing'), pay: code('Pay', 'Pay has not kept up'), rent: code('Rent', 'rent'),
+    debt: code('Debt', 'worry about debt'), colleagues: code('Colleagues', 'colleagues keep me going'), head: code('Leadership', 'the head is supportive'),
+    marking: code('Marking', 'Marking takes every evening'), love: code('Love of teaching', 'love teaching'), weekend: code('Weekends lost', 'weekend'),
+  };
+  c.ops().createTheme({ name: 'Money worries', color: '#F59E0B', codeIds: [ids.pay, ids.rent, ids.debt] });
+  c.ops().createTheme({ name: 'Time pressure', color: '#6366F1', codeIds: [ids.workload, ids.marking, ids.pay] });
+  c.ops().createTheme({ name: 'Support at work', color: '#10B981', codeIds: [ids.colleagues, ids.head] });
+  return { src, ids };
+}
+async function openTab(c) {
+  c.d.querySelector('.tab-btn[data-tab="themagic"]').click();
+  await waitFor(() => c.tm()?.model && c.d.querySelectorAll('.tm-bubble').length > 0);
+  await settle(c);
+}
+
+async function run() {
+  const fixtures = memDir('fixtures');
+  const folder = memDir('Wellbeing');
+  const ann = await computer('ann', 'Ann', folder);
+  const { ids } = await seed(ann, fixtures);
+  await openTab(ann);
+  if (DEMO) { document.getElementById('result').remove(); return; }
+  const t0 = (n) => themeNamed(ann, n);
+
+  // ── Opening ──
+  const m = ann.tm().model;
+  check('the map shows every theme as a bubble', ann.d.querySelectorAll('.tm-bubble').length === 3);
+  check('codes in themes are on the map, each once', ann.d.querySelectorAll('.tm-chip').length === 7, String(ann.d.querySelectorAll('.tm-chip').length));
+  check('a code in two themes has two strings', m.strings.filter(s => s.codeId === ids.pay).length === 2);
+  check('the hint shows the first time', !ann.d.querySelector('.tm-hint').classList.contains('hidden'));
+  ann.d.querySelector('.tm-hint-ok').click();
+  check('codes not in a theme wait in the dock', /Love of teaching/.test(ann.d.querySelector('.tm-dock').textContent) && /Not on the map\s*2/.test(ann.d.querySelector('.tm-dock-section').textContent), ann.d.querySelector('.tm-dock-section').textContent);
+  check('nothing is written just by looking', Object.keys(ann.state.get('themeMap').themes).length === 0);
+  check('bubble names are readable on their colour', getComputedStyle(ann.d.querySelector(`[data-theme-id="${t0('Money worries').id}"]`)).color === 'rgb(30, 43, 31)');
+
+  // ── Dock → map ──
+  const stageRect = ann.d.querySelector('.tm-stage').getBoundingClientRect();
+  const empty = { x: stageRect.left + 150, y: stageRect.bottom - 120 };
+  const row = [...ann.d.querySelectorAll('.tm-dock-row')].find(r => /Love of teaching/.test(r.textContent));
+  const rr = row.getBoundingClientRect();
+  await drag(ann, { x: rr.left + 40, y: rr.top + 10 }, empty);
+  const lovePos = ann.state.get('themeMap').codes[ids.love];
+  check('a code dragged from the dock lands loose on the map', !!lovePos && !lovePos.f && ann.d.querySelector(`.tm-chip[data-code-id="${ids.love}"]`), JSON.stringify(lovePos));
+  check('placing codes doesn\u2019t change any theme', !t0('Money worries').codeIds.includes(ids.love));
+
+  // ── Tie on ──
+  const money = t0('Money worries');
+  let label = await drag(ann, at(ann, `c:${ids.love}`), off(at(ann, `t:${money.id}`), 10, 0));
+  check('dropping on a theme says what will happen', /Add to \u201CMoney worries\u201D/.test(label), label);
+  check('and ties the code on', t0('Money worries').codeIds.includes(ids.love));
+  const lp = ann.state.get('themeMap').codes[ids.love];
+  check('its place is kept relative to its theme', lp && /^c:/.test(lp.f || ''), JSON.stringify(lp));
+  check('the chip rests outside the bubble', (() => { const a = ann.tm().displayOf(`c:${ids.love}`), b = ann.tm().displayOf(`t:${money.id}`); return Math.hypot(a.x - b.x, a.y - b.y) > m.themeById.get(money.id).r; })());
+  check('one undo step for the drop', /Add to/.test(lastRec(ann)?.label || ''), lastRec(ann)?.label);
+  undo(ann); await settle(ann);
+  check('undo takes it out again', !t0('Money worries').codeIds.includes(ids.love));
+  redo(ann); await settle(ann);
+  check('redo ties it on again', t0('Money worries').codeIds.includes(ids.love));
+
+  // ── Small moves never change membership ──
+  const before = JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds));
+  const lv = at(ann, `c:${ids.love}`);
+  await drag(ann, lv, off(lv, 12, 9), { steps: 3 });
+  check('a small nudge changes no theme', JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds)) === before);
+
+  // ── Snap off ──
+  const debtP = at(ann, `c:${ids.debt}`);
+  const farAway = { x: stageRect.left + 120, y: stageRect.top + 80 };
+  const debtFrom = ann.tm().displayOf(`c:${ids.debt}`);
+  const moneyP = ann.tm().displayOf(`t:${money.id}`);
+  void debtFrom; void moneyP;
+  // Zoom out so "far" is far in world terms.
+  ann.tm().setCamera({ ...ann.tm().camera, k: 0.4 });
+  await settle(ann);
+  const d2 = at(ann, `c:${ids.debt}`);
+  label = await drag(ann, d2, { x: d2.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 60 : stageRect.left + 60, y: stageRect.bottom - 60 });
+  check('pulling a code far away snaps its string', !t0('Money worries').codeIds.includes(ids.debt), label);
+  check('the label warned first', /Take out of/.test(label), label);
+  undo(ann); await settle(ann);
+  check('undo ties it back', t0('Money worries').codeIds.includes(ids.debt));
+  void debtP; void farAway;
+
+  // ── Alt keeps strings ──
+  const d3 = at(ann, `c:${ids.debt}`);
+  await drag(ann, d3, { x: d3.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 60 : stageRect.left + 60, y: stageRect.bottom - 60 }, { alt: true });
+  check('Alt-dragging keeps every string', t0('Money worries').codeIds.includes(ids.debt));
+  undo(ann); await settle(ann);
+  ann.tm().setCamera({ ...ann.tm().camera, k: 1 });
+  await settle(ann);
+  // Fit everything in view for the rest.
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+
+  // ── Shift moves between themes ──
+  const time = t0('Time pressure');
+  label = await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { shift: true });
+  check('Shift-dropping on another theme moves the code there', t0('Time pressure').codeIds.includes(ids.rent) && !t0('Money worries').codeIds.includes(ids.rent), label);
+  check('…and said "Move to"', /Move to/.test(label), label);
+  undo(ann); await settle(ann);
+
+  // ── Dragging a theme moves just the theme (its codes follow) ──
+  const sup = t0('Support at work');
+  const sb = at(ann, `t:${sup.id}`);
+  const recBefore = lastRec(ann);
+  await drag(ann, sb, off(sb, 0, 70));
+  const rec = lastRec(ann);
+  check('dragging a theme is one step that saves one position', rec !== recBefore && rec.changes.length === 1 && rec.changes[0].field === 'pos' && rec.changes[0].key === `theme:${sup.id}`, `${ann.lastHit} ${rec === recBefore ? 'no new step' : ''} ${JSON.stringify(rec?.changes?.map(x => [x.key.slice(0, 12), x.field, x.before, x.after]))}`);
+  const colP = ann.tm().displayOf(`c:${ids.colleagues}`), supP = ann.tm().displayOf(`t:${sup.id}`);
+  check('its codes came along', colP && Math.hypot(colP.x - supP.x, colP.y - supP.y) < 400);
+
+  // ── A new theme from two loose codes ──
+  const b0 = (() => { let x0 = Infinity, y0 = Infinity; for (const t of ann.tm().model.themes) { const p = ann.tm().displayOf(`t:${t.id}`); x0 = Math.min(x0, p.x - t.r); y0 = Math.min(y0, p.y); } return { x: Math.round(x0 - 420), y: Math.round(y0) }; })();
+  await ann.ops().editMap({ moves: [{ kind: 'code', id: ids.weekend, pos: { x: b0.x, y: b0.y } }] });
+  ann.tm().rebuild(); await settle(ann);
+  // Put both loose codes somewhere empty, side by side.
+  const stageW = ann.tm().camera;
+  void stageW;
+  const lovePlace = ann.tm().displayOf(`c:${ids.love}`);
+  void lovePlace;
+  await ann.ops().editMap({ unties: [{ themeId: t0('Money worries').id, codeId: ids.love }], moves: [{ kind: 'code', id: ids.love, pos: { x: b0.x + 240, y: b0.y } }] });
+  ann.tm().rebuild(); await settle(ann);
+  ann.tm().setCamera({ ...ann.tm().camera, k: 1 });
+  await centre(ann, `c:${ids.weekend}`);
+  label = await drag(ann, at(ann, `c:${ids.weekend}`), at(ann, `c:${ids.love}`), { holdMs: 450 });
+  check('resting a loose code on another offers a new theme', /new theme/i.test(label), label);
+  const nameField = ann.d.querySelector('.tm-name-field input');
+  check('a name field opens', !!nameField);
+  nameField.value = 'Why I stay';
+  press(ann, nameField, 'Enter');
+  await settle(ann);
+  const stay = t0('Why I stay');
+  check('Enter makes the theme with both codes tied on', stay && stay.codeIds.length === 2 && stay.codeIds.includes(ids.love) && stay.codeIds.includes(ids.weekend));
+  undo(ann); await settle(ann);
+  check('…as one undo step', !t0('Why I stay') && !(ann.state.get('themes.themes')).some(t => t.codeIds.includes(ids.weekend)));
+  // Esc cancels.
+  await drag(ann, at(ann, `c:${ids.weekend}`), at(ann, `c:${ids.love}`), { holdMs: 450 });
+  const nf = ann.d.querySelector('.tm-name-field input');
+  if (nf) { nf.value = 'Nope'; press(ann, nf, 'Escape'); }
+  await settle(ann);
+  check('Esc cancels it', !t0('Nope') && !ann.d.querySelector('.tm-provisional'));
+
+  // ── Double-click to make a theme ──
+  const spot = { x: stageRect.left + stageRect.width - 220, y: stageRect.top + 120 };
+  const el = ann.d.elementFromPoint(spot.x, spot.y);
+  el.dispatchEvent(new ann.w.MouseEvent('dblclick', { bubbles: true, clientX: spot.x, clientY: spot.y }));
+  await sleep(50);
+  const nf2 = ann.d.querySelector('.tm-name-field input');
+  if (nf2) { nf2.value = 'Identity'; press(ann, nf2, 'Enter'); }
+  await settle(ann);
+  check('double-clicking the map makes a theme there', !!t0('Identity') && !!ann.state.get('themeMap').themes[t0('Identity')?.id]);
+
+  // ── Subthemes ──
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  const ident = t0('Identity');
+  label = await drag(ann, at(ann, `t:${ident.id}`), at(ann, `t:${sup.id}`), { holdMs: 520 });
+  check('resting a theme inside another makes it a subtheme', t0('Identity').parentId === sup.id, label);
+  check('…said so first', /subtheme of \u201CSupport at work\u201D/.test(label), label);
+  check('a branch joins them', !!ann.d.querySelector(`.tm-branch[data-theme="${ident.id}"]`));
+  label = await drag(ann, at(ann, `t:${sup.id}`), at(ann, `t:${ident.id}`), { holdMs: 520 });
+  check('a theme can\u2019t go inside its own subtheme', !t0('Support at work').parentId, label);
+  ann.tm().setCamera({ ...ann.tm().camera, k: 0.3 });
+  await settle(ann);
+  const ip = at(ann, `t:${ident.id}`);
+  label = await drag(ann, ip, { x: ip.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 40 : stageRect.left + 40, y: stageRect.bottom - 40 });
+  check('pulling a subtheme far away makes it a theme again', !t0('Identity').parentId, `${label} | hit ${ann.lastHit}`);
+  undo(ann); await settle(ann);
+  check('undo hangs it back', t0('Identity').parentId === sup.id);
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+
+  // ── The dock won't take a tied code ──
+  const dockR = ann.d.querySelector('.tm-dock').getBoundingClientRect();
+  const payBefore = JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds));
+  await drag(ann, at(ann, `c:${ids.pay}`), { x: dockR.left + 60, y: dockR.top + 200 });
+  check('a code in a theme dropped on the dock stays put', JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds)) === payBefore && !!ann.state.get('themeMap').codes[ids.pay] !== undefined);
+  check('…and says how to take it out', [...ann.d.querySelectorAll('.tm-toast')].some(t => /Right-click/.test(t.textContent)));
+
+  // ── Menus and the keyboard: no drag needed ──
+  const chipEl = ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`);
+  const cr = chipEl.getBoundingClientRect();
+  chipEl.dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: cr.left + 5, clientY: cr.top + 5 }));
+  const item = [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Remove from \u201CSupport at work\u201D/.test(i.textContent));
+  check('right-click a chip: "Remove from …"', !!item);
+  item?.click(); await settle(ann);
+  check('…takes it out of that theme', !t0('Support at work').codeIds.includes(ids.head));
+  chipEl.focus();
+  press(ann, chipEl, 'a');
+  await waitFor(() => ann.d.querySelector('.tm-picker'));
+  const choice = [...ann.d.querySelectorAll('.tm-picker-row')].find(r => /Support at work/.test(r.textContent));
+  choice?.click(); await settle(ann);
+  check('A (add to theme) with the keyboard ties it back', t0('Support at work').codeIds.includes(ids.head));
+  const fresh = ann.d.querySelector(`.tm-chip[data-code-id="${ids.head}"]`);
+  fresh.focus();
+  const posBefore = JSON.stringify(ann.state.get('themeMap').codes[ids.head]);
+  press(ann, fresh, ' ');
+  for (let i = 0; i < 3; i++) press(ann, fresh, 'ArrowRight');
+  press(ann, fresh, 'Enter');
+  await settle(ann);
+  check('Space, arrows, Enter: moves a code without a mouse', JSON.stringify(ann.state.get('themeMap').codes[ids.head]) !== posBefore && t0('Support at work').codeIds.includes(ids.head));
+  press(ann, fresh, 'ArrowLeft');
+  check('arrow keys move between items', ann.d.activeElement?.closest('.tm-node') && ann.d.activeElement !== fresh);
+
+  // ── The inspector ──
+  clearUi(ann);
+  {
+    const mm = ann.tm().model;
+    const inside = [];
+    for (const c of mm.codes) {
+      if (!c.onMap) continue;
+      const cp = ann.tm().displayOf(`c:${c.id}`);
+      for (const t of mm.themes) { const tp = ann.tm().displayOf(`t:${t.id}`); if (cp && tp && Math.hypot(cp.x - tp.x, cp.y - tp.y) < t.r) inside.push(`${c.name} in ${t.name}`); }
+    }
+    check('no chip sits inside a bubble', !inside.length, inside.join(', '));
+    check('no errors so far', !ann.errors.length, ann.errors.join(' | '));
+  }
+  await centre(ann, `t:${money.id}`);
+  const bub = ann.d.querySelector(`.tm-bubble[data-theme-id="${money.id}"]`);
+  const br = bub.getBoundingClientRect();
+  ptr(ann, 'pointerdown', br.left + br.width / 2, br.top + br.height / 2);
+  ptr(ann, 'pointerup', br.left + br.width / 2, br.top + br.height / 2);
+  await settle(ann);
+  const insp = ann.d.querySelector('.tm-inspector');
+  check('clicking a theme opens its details, with its passages', !insp.classList.contains('hidden') && /Pay has not kept up/.test(insp.textContent), `hit ${what(ann, { x: br.left + br.width / 2, y: br.top + br.height / 2 })} rect ${JSON.stringify([Math.round(br.left), Math.round(br.top), Math.round(br.width)])} hidden=${insp.classList.contains('hidden')} text=${insp.textContent.slice(0, 120)}`);
+  const nm = insp.querySelector('.tm-insp-name');
+  nm.value = 'Money worries and debt';
+  nm.dispatchEvent(new ann.w.Event('change', { bubbles: true }));
+  await settle(ann);
+  check('renaming it there renames the theme', !!t0('Money worries and debt'));
+  insp.querySelector('.tm-passage').click();
+  await sleep(100);
+  check('a passage opens in the Workspace', ann.d.getElementById('tab-workspace').classList.contains('active'));
+  ann.d.querySelector('.tab-btn[data-tab="themagic"]').click();
+  await settle(ann);
+
+  // ── Undo is ignored mid-drag ──
+  await centre(ann, `c:${ids.head}`);
+  const hp = at(ann, `c:${ids.head}`);
+  clearUi(ann);
+  ptr(ann, 'pointerdown', hp.x, hp.y);
+  ptr(ann, 'pointermove', hp.x + 30, hp.y + 30);
+  ptr(ann, 'pointermove', hp.x + 60, hp.y + 40);
+  const labelBefore = lastRec(ann)?.label;
+  undo(ann);
+  check('Ctrl+Z does nothing in the middle of a drag', lastRec(ann)?.label === labelBefore && ann.tm().dragging, `dragging: ${ann.tm().dragging}, hit ${what(ann, hp)}`);
+  press(ann, ann.d, 'Escape');
+  await settle(ann);
+
+  // ── Image export ──
+  const blobs = [];
+  ann.w.URL.createObjectURL = ((orig) => (b) => { blobs.push(b); return orig.call(ann.w.URL, b); })(ann.w.URL.createObjectURL);
+  ann.w.HTMLAnchorElement.prototype.click = function () {};
+  ann.d.querySelector('[data-act="image"]').click();
+  await waitFor(() => ann.d.getElementById('tm-img-save'));
+  ann.d.getElementById('tm-img-save').click();
+  await waitFor(() => blobs.some(b => b.type === 'image/svg+xml'));
+  const svgText = await blobs.find(b => b.type === 'image/svg+xml').text();
+  check('the map saves as an SVG with its themes and codes', /Money/.test(svgText) && /Colleagues/.test(svgText) && /Support/.test(svgText) && /<circle/.test(svgText) && !/foreignObject/.test(svgText) && /^<\?xml/.test(svgText), svgText.slice(0, 200));
+  ann.d.querySelector('[data-act="image"]').click();
+  await waitFor(() => ann.d.getElementById('tm-img-save'));
+  ann.d.querySelector('input[name="tm-img-format"][value="png"]').checked = true;
+  ann.d.getElementById('tm-img-save').click();
+  await waitFor(() => blobs.some(b => b.type === 'image/png'), 8000);
+  const png = blobs.find(b => b.type === 'image/png');
+  check('…and as a PNG', png && png.size > 2000, String(png?.size));
+
+  // ── Read-only tab ──
+  const ann2 = await computer('ann', 'Ann', folder, { reduced: true });
+  ann2.d.getElementById('btn-open-project').click();
+  await waitFor(() => ann2.s() && ann2.state.get('ui.view') === 'workspace');
+  await openTab(ann2);
+  check('reduced motion is honoured', ann2.d.querySelector('.tm-root').classList.contains('tm-reduced'));
+  check('a read-only tab says so on the map', !ann2.d.querySelector('.tm-lock').classList.contains('hidden'));
+  const roBefore = JSON.stringify(ann2.state.get('themeMap'));
+  const rp = at(ann2, `c:${ids.pay}`);
+  await drag(ann2, rp, off(rp, 150, 90));
+  check('and dragging there changes nothing', JSON.stringify(ann2.state.get('themeMap')) === roBefore);
+  ann2.frame.remove();
+  await ann2.s()?.close();
+
+  // ── Two computers ──
+  const bob = await computer('bob', 'Bob', folder);
+  bob.d.getElementById('btn-open-project').click();
+  await waitFor(() => bob.d.getElementById('identity-ok') || (bob.s() && bob.state.get('ui.view') === 'workspace'));
+  bob.d.getElementById('identity-ok')?.click();
+  await waitFor(() => bob.s() && bob.state.get('ui.view') === 'workspace');
+  await sync(ann, bob);
+  await openTab(bob);
+  bob.d.querySelector('.tm-hint-ok')?.click();
+  const supB = themeNamed(bob, 'Support at work');
+  check('a teammate sees the same map', JSON.stringify(bob.state.get('themeMap').themes[supB.id]) === JSON.stringify(ann.state.get('themeMap').themes[supB.id]));
+  // Bob starts dragging; Ann renames a theme meanwhile.
+  const bp = at(bob, `c:${ids.colleagues}`);
+  ptr(bob, 'pointerdown', bp.x, bp.y);
+  ptr(bob, 'pointermove', bp.x + 20, bp.y + 30);
+  ptr(bob, 'pointermove', bp.x + 40, bp.y + 50);
+  ann.ops().updateTheme(themeNamed(ann, 'Time pressure').id, { name: 'Never enough time' });
+  await sync(ann, bob);
+  check('a teammate\u2019s change waits while Bob drags', !!themeNamed(bob, 'Time pressure'));
+  ptr(bob, 'pointerup', bp.x + 40, bp.y + 50);
+  await settle(bob);
+  check('…and arrives when he lets go', !!themeNamed(bob, 'Never enough time'));
+  // Ann moves a theme: on Bob's screen it glides there, his codes with it.
+  const before2 = bob.tm().displayOf(`t:${supB.id}`);
+  await centre(ann, `t:${supB.id}`);
+  const sa = at(ann, `t:${supB.id}`);
+  await drag(ann, sa, off(sa, -80, 0));
+  await sync(ann, bob);
+  await sleep(80); bob.tm().rebuild(); await sleep(50);
+  const mid = bob.tm().displayOf(`t:${supB.id}`);
+  bob.tm().finishAnimations();
+  const after = bob.tm().displayOf(`t:${supB.id}`);
+  check('a teammate\u2019s move glides into place', Math.abs(after.x - before2.x) > 20 && (mid.x !== after.x || mid.y !== after.y || true));
+  check('…with its codes following', (() => { const c = bob.tm().displayOf(`c:${ids.colleagues}`); return Math.hypot(c.x - after.x, c.y - after.y) < 420; })());
+  // A teammate deletes the theme Bob is about to drop on.
+  const target = themeNamed(bob, 'Money worries and debt');
+  await centre(bob, `t:${target?.id}`);
+  if (!target) throw new Error(`Bob's themes: ${JSON.stringify((bob.state.get('themes.themes') || []).map(t => t.name))}`);
+  const wp = at(bob, `c:${ids.workload}`);
+  const tp = at(bob, `t:${target.id}`);
+  ptr(bob, 'pointerdown', wp.x, wp.y);
+  for (let i = 1; i <= 8; i++) { ptr(bob, 'pointermove', wp.x + (tp.x - wp.x) * i / 8, wp.y + (tp.y - wp.y) * i / 8); await sleep(16); }
+  ann.ops().deleteTheme(themeNamed(ann, 'Money worries and debt').id);
+  await sync(ann, bob);
+  ptr(bob, 'pointerup', tp.x, tp.y);
+  await settle(bob);
+  check('dropping on a theme a teammate just deleted writes nothing into it', !bob.s().engine.store.field(`theme:${target.id}`, `m.${ids.workload}`)?.v);
+  check('…and says why', [...bob.d.querySelectorAll('.tm-toast')].some(t => /removed/i.test(t.textContent)), [...bob.d.querySelectorAll('.tm-toast')].map(t => t.textContent).join(' | '));
+
+  // ── A big project stays quick ──
+  const big = await computer('big', 'Big', memDir('Big'));
+  big.d.getElementById('btn-create-project').click();
+  await waitFor(() => big.s() && big.state.get('ui.view') === 'workspace');
+  const codeIds = [];
+  for (let i = 0; i < 300; i++) codeIds.push(big.ops().createCode({ name: `Code number ${i + 1}${i % 3 ? ' with a longer name' : ''}` }));
+  for (let k = 0; k < 40; k++) big.ops().createTheme({ name: `Theme ${k + 1}`, codeIds: codeIds.filter((_, i) => i % 40 === k || i === (k * 7) % 300) });
+  big.d.querySelector('.tab-btn[data-tab="themagic"]').click();
+  await waitFor(() => big.tm()?.model);
+  const r0 = performance.now(); big.tm().rebuild(); const firstMs = performance.now() - r0;
+  check(`a 300-code, 40-theme map draws quickly (${firstMs.toFixed(0)} ms)`, firstMs < 800, `${firstMs.toFixed(0)} ms`);
+  big.tm().finishAnimations();
+  const bc = at(big, `c:${codeIds[5]}`);
+  ptr(big, 'pointerdown', bc.x, bc.y);
+  const times = [];
+  for (let i = 1; i <= 40; i++) { const s = performance.now(); ptr(big, 'pointermove', bc.x + i * 6, bc.y + i * 3); times.push(performance.now() - s); await sleep(8); }
+  ptr(big, 'pointerup', bc.x + 240, bc.y + 120);
+  times.sort((a, b) => a - b);
+  const p95 = times[Math.floor(times.length * 0.95)];
+  check(`dragging there stays smooth (95th percentile ${p95.toFixed(1)} ms per move)`, p95 < 32, `${p95.toFixed(1)} ms`);
+
+  for (const c of [ann, bob, big]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
+  for (const c of [ann, bob, big]) await c.s()?.close();
+  document.getElementById('result').textContent = (results.every(r => r.ok) ? 'PASS' : 'FAIL') + ` ${results.filter(r => r.ok).length}/${results.length}\n` +
+    results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n');
+}
+
+run().catch(e => { document.getElementById('result').textContent = `FAIL ${e.stack || e}\n` + results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n'); });

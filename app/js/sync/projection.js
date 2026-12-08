@@ -1,7 +1,7 @@
 /**
  * Merged entities → the state shapes Koali's components read:
  *   project, codebook.codes, sources.{manifest,groups}, codings[sourceId].segments,
- *   notes.{manifest,items}, themes.themes, queries.saved
+ *   notes.{manifest,items}, themes.themes (with subthemes), themeMap, queries.saved
  * plus review lists (passages to check / that couldn't be placed) and coders.
  *
  * Rules (see the plan for why):
@@ -20,7 +20,9 @@ import { splitKey } from './schema.js';
 import { parseHlc } from './hlc.js';
 
 const hlcIso = (h) => { const p = parseHlc(h); return p && p.ms > 0 ? new Date(p.ms).toISOString() : null; };
-const latest = (e) => { let best = null; for (const r of e.fields.values()) if (!best || r.h > best.h) best = r; return best; };
+// The newest change to an entity (its "modified"). Moving it on the map doesn't count.
+const latest = (e) => { let best = null; for (const [name, r] of e.fields) if (name !== 'pos' && (!best || r.h > best.h)) best = r; return best; };
+const isPos = (p) => p != null && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y);
 const val = (e, name, dflt = undefined) => { const r = e.fields.get(name); return r === undefined || r.v === null || r.v === undefined ? dflt : r.v; };
 const fieldH = (e, name) => e.fields.get(name)?.h || '';
 const byId = (k) => splitKey(k).id;
@@ -288,22 +290,52 @@ export function createProjector() {
     const items = {};
     for (const { note } of notesShown) items[note.id] = note;
 
-    // ── Themes and queries ──
+    // ── Themes (with subthemes) and queries ──
     const themes = [];
+    const liveThemes = new Map();
     for (const key of store.keys('theme')) {
       const e = store.get(key);
       if (val(e, 'deleted', false) || !e.fields.has('name')) continue;
-      const codeIds = [...new Set(store.prefixed(key, 'm.').filter(([, r]) => r.v === true).map(([cid]) => resolveCode(cid)).filter(Boolean))]
+      liveThemes.set(byId(key), e);
+    }
+    // A subtheme's parent must be a live theme (a deleted or missing parent
+    // means top level, as older Koali shows it); loops lose their newest edge.
+    const themeParent = new Map();
+    for (const [id, e] of liveThemes) {
+      const p = val(e, 'parentId', null);
+      if (p && p !== id && liveThemes.has(p)) themeParent.set(id, { to: p, h: fieldH(e, 'parentId') });
+    }
+    breakCycles(themeParent);
+    for (const [id, e] of liveThemes) {
+      const codeIds = [...new Set(store.prefixed(`theme:${id}`, 'm.').filter(([, r]) => r.v === true).map(([cid]) => resolveCode(cid)).filter(Boolean))]
         .sort((x, y) => codeOrder.get(x) - codeOrder.get(y));
       const last = latest(e);
       themes.push({
-        id: byId(key), name: val(e, 'name', 'Theme'), description: val(e, 'description', ''), color: val(e, 'color', '#8B5CF6'),
+        id, name: val(e, 'name', 'Theme'), description: val(e, 'description', ''), color: val(e, 'color', '#8B5CF6'),
         codeIds, noteId: val(e, 'noteId', null),
+        parentId: themeParent.get(id)?.to || null, childIds: [], depth: 0, allCodeIds: codeIds,
         created: e.i?.created || hlcIso(e.fields.get('name')?.h), createdBy: canon(e.i?.createdBy) || canon(e.fields.get('name')?.u) || null,
         modified: hlcIso(last?.h) || e.i?.modified || null, modifiedBy: canon(last?.u) || canon(e.i?.modifiedBy) || null, deleted: false,
       });
     }
     themes.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+    const themeIndex = new Map(themes.map(t => [t.id, t]));
+    for (const t of themes) if (t.parentId) themeIndex.get(t.parentId).childIds.push(t.id);
+    for (const t of themes) { let d = 0; for (let p = t.parentId; p && d < 100; p = themeIndex.get(p)?.parentId) d++; t.depth = d; }
+    // A theme's codes including its subthemes' (for counts, charts and queries).
+    const rollup = (t, seen = new Set()) => {
+      if (seen.has(t.id)) return [];
+      seen.add(t.id);
+      const out = new Set(t.codeIds);
+      for (const ch of t.childIds) for (const c of rollup(themeIndex.get(ch), seen)) out.add(c);
+      return [...out];
+    };
+    for (const t of themes) if (t.childIds.length) t.allCodeIds = rollup(t).sort((x, y) => codeOrder.get(x) - codeOrder.get(y));
+
+    // ── Where things are on the Themagic map (stored positions of live items) ──
+    const mapThemes = {}, mapCodes = {};
+    for (const t of themes) { const p = val(liveThemes.get(t.id), 'pos', null); if (isPos(p)) mapThemes[t.id] = p; }
+    for (const c of codes) { const p = val(rawCodes.get(c.id), 'pos', null); if (isPos(p)) mapCodes[c.id] = p; }
     const saved = [];
     for (const key of store.keys('query')) {
       const e = store.get(key);
@@ -330,6 +362,7 @@ export function createProjector() {
       notesManifest: notesShown.map(n => ({ id: n.id })), items,
       themes, saved,
       review, coders,
+      themeMap: { themes: mapThemes, codes: mapCodes },
     };
     // Reuse identical parts so callers can compare by identity.
     for (const k of Object.keys(parts)) {
@@ -349,6 +382,7 @@ export function createProjector() {
       codingsAll: Object.fromEntries([...allBySource].map(([sid, segs]) => [sid, { sourceId: sid, segments: segs }])),
       notes: { manifest: parts.notesManifest, items: parts.items },
       themes: { version: 1, themes: parts.themes },
+      themeMap: parts.themeMap,
       queries: { saved: parts.saved },
       review: parts.review,
       coders: parts.coders,

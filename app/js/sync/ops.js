@@ -168,8 +168,102 @@ export function createOps(engine, { view, onRecord = () => {} }) {
       for (const c of members) if (gone.has(v.resolveCode ? v.resolveCode(c) : c)) out.add(c);
       return write([...out].map(c => f('theme', id, `m.${c}`, false)), 'Remove code from theme');
     },
-    deleteTheme(id) { return write([f('theme', id, 'deleted', true)], 'Delete theme'); },
+    /**
+     * Delete a theme. Its subthemes are deleted too (withSubthemes) or move up
+     * to the top level; either way it's written out, so every version of Koali
+     * agrees and undo brings it all back.
+     */
+    deleteTheme(id, { withSubthemes = false, moves = [] } = {}) {
+      const themes = view().themes.themes;
+      const t = themes.find(x => x.id === id);
+      if (!t) return write([f('theme', id, 'deleted', true)], 'Delete theme'); // already gone here: still record it
+      const family = [];
+      const stack = [id];
+      while (stack.length) { const cur = stack.pop(); if (family.includes(cur)) continue; family.push(cur); stack.push(...(themes.find(x => x.id === cur)?.childIds || [])); }
+      const r = ops.editMap({
+        deletes: withSubthemes ? family : [id],
+        parents: withSubthemes ? [] : (t.childIds || []).map(c => ({ themeId: c, parentId: null })),
+        moves,
+        label: `Delete theme \u201C${t.name}\u201D${withSubthemes && family.length > 1 ? ` and its subthemes` : ''}`,
+      });
+      return r?.rec || null;
+    },
     restoreTheme(id) { return write([f('theme', id, 'deleted', false)], 'Restore theme'); },
+    /** Make a theme a subtheme of another (null: top level). Refused if it would go inside itself. */
+    setThemeParent(id, parentId) {
+      const r = ops.editMap({ parents: [{ themeId: id, parentId: parentId || null }], label: parentId ? 'Make subtheme' : 'Move theme to top level' });
+      return r && !r.dropped.length ? r.rec : null;
+    },
+
+    /**
+     * Every change made on the Themagic map, as one undo step: positions
+     * (moves), codes tied to or untied from themes, subtheme parents, new
+     * themes, deleted themes. Checked against what's here now (a teammate may
+     * have deleted something a moment ago): parts that can't apply are left out
+     * and reported in `dropped`, never written.
+     * @returns { rec, dropped: [{ kind, id, reason }] } or null when read-only
+     */
+    editMap({ moves = [], ties = [], unties = [], parents = [], creates = [], deletes = [], label = 'Arrange the map', noUndo = false } = {}) {
+      const v = view();
+      const dropped = [];
+      const changes = [];
+      const themeList = v.themes.themes;
+      const deleting = new Set(deletes.filter(id => themeList.some(t => t.id === id)));
+      const created = new Set();
+      for (const c of creates) {
+        if (!c?.id || themeList.some(t => t.id === c.id)) { dropped.push({ kind: 'theme', id: c?.id, reason: 'exists' }); continue; }
+        created.add(c.id);
+        changes.push(
+          { key: keyOf('theme', c.id), create: { created: nowIso(), createdBy: me() } },
+          f('theme', c.id, 'name', String(c.name || 'New Theme')),
+          f('theme', c.id, 'description', c.description || ''),
+          f('theme', c.id, 'color', c.color || nextThemeColor(themeList)),
+        );
+      }
+      const liveTheme = (id) => created.has(id) || (themeList.some(t => t.id === id) && !deleting.has(id));
+      // Parents: start from what's here, apply each change in turn, refuse loops.
+      const parentOf = new Map(themeList.map(t => [t.id, t.parentId || null]));
+      for (const c of creates) if (created.has(c.id)) parentOf.set(c.id, null);
+      const wantParents = [...parents, ...creates.filter(c => created.has(c.id) && c.parentId).map(c => ({ themeId: c.id, parentId: c.parentId }))];
+      for (const pc of wantParents) {
+        const p = pc.parentId || null;
+        if (!liveTheme(pc.themeId) || (p && !liveTheme(p))) { dropped.push({ kind: 'parent', id: pc.themeId, reason: 'gone' }); continue; }
+        let loop = false;
+        for (let cur = p, n = 0; cur && n < 1000; cur = parentOf.get(cur), n++) if (cur === pc.themeId) { loop = true; break; }
+        if (loop) { dropped.push({ kind: 'parent', id: pc.themeId, reason: 'loop' }); continue; }
+        parentOf.set(pc.themeId, p);
+        changes.push(f('theme', pc.themeId, 'parentId', p));
+      }
+      for (const t of ties) {
+        if (!liveTheme(t.themeId) || !codeById(t.codeId)) { dropped.push({ kind: 'tie', id: t.codeId, themeId: t.themeId, reason: 'gone' }); continue; }
+        changes.push(f('theme', t.themeId, `m.${t.codeId}`, true));
+      }
+      for (const u of unties) {
+        if (!themeList.some(t => t.id === u.themeId)) continue; // gone already: nothing to untie
+        const key = keyOf('theme', u.themeId);
+        const raw = engine.store.prefixed(key, 'm.').filter(([, r]) => r.v === true).map(([c]) => c);
+        const out = new Set([u.codeId]);
+        for (const c of raw) if ((v.resolveCode ? v.resolveCode(c) : c) === u.codeId) out.add(c);
+        for (const c of out) changes.push(f('theme', u.themeId, `m.${c}`, false));
+      }
+      for (const m of moves) {
+        const live = m.kind === 'theme' ? liveTheme(m.id) : m.kind === 'code' ? !!codeById(m.id) : false;
+        if (!live) { dropped.push({ kind: m.kind, id: m.id, reason: 'gone' }); continue; }
+        let pos = null;
+        if (m.pos) {
+          const x = Number(m.pos.x), y = Number(m.pos.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) { dropped.push({ kind: m.kind, id: m.id, reason: 'bad' }); continue; }
+          const clamp = (n) => Math.max(-1e6, Math.min(1e6, Math.round(n)));
+          pos = { x: clamp(x), y: clamp(y) };
+          if (typeof m.pos.f === 'string' && m.pos.f) pos.f = m.pos.f.slice(0, 64);
+        }
+        changes.push(f(m.kind, m.id, 'pos', pos));
+      }
+      for (const id of deleting) changes.push(f('theme', id, 'deleted', true));
+      if (!changes.length) return { rec: null, dropped };
+      const rec = write(changes, label, { noUndo });
+      return rec ? { rec, dropped } : null;
+    },
 
     // ── Documents and groups ──
     /** `info`: what's fixed at import (type, files, sha, sizes…); the text file must already be written. */

@@ -1,0 +1,102 @@
+/**
+ * Pointer handling for the map: press, then (past 4px) drag a chip, drag a
+ * bubble, or pan; a press that doesn't move is a click. Wheel pans, and
+ * Ctrl/⌘ or a trackpad pinch zooms.
+ *
+ * Move and release listen on the document (not pointer capture), so a drag
+ * carries on outside the map, onto the dock, and works with synthetic events
+ * in tests.
+ */
+const THRESHOLD = 4;
+
+export function attachGestures(stage, h) {
+  let press = null; // { hit, sx, sy, started, pointerId, last }
+
+  const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY }; };
+
+  function onDown(e) {
+    if (press) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest('.tm-ui')) return; // toolbar, toasts, name fields
+    const hit = h.hit(e.target);
+    const p = local(e);
+    press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, t: performance.now(), vx: 0, vy: 0 };
+    document.addEventListener('pointermove', onMove, true);
+    document.addEventListener('pointerup', onUp, true);
+    document.addEventListener('pointercancel', onCancel, true);
+    document.addEventListener('keydown', onKey, true);
+    if (hit.kind !== 'empty') e.preventDefault(); // no text selection while dragging
+  }
+
+  function onMove(e) {
+    if (!press || (press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId)) return;
+    const p = local(e);
+    if (!press.started) {
+      if (Math.hypot(p.x - press.sx, p.y - press.sy) < THRESHOLD) return;
+      press.started = true;
+      const wantsDrag = press.hit.kind === 'chip' || press.hit.kind === 'bubble';
+      press.mode =wantsDrag && h.dragStart(press.hit, { x: press.sx, y: press.sy }, e) ? 'drag' : 'pan';
+      if (press.mode === 'pan') stage.classList.add('tm-panning');
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - press.t);
+    press.vx = 0.7 * press.vx + 0.3 * ((p.x - press.last.x) / dt);
+    press.vy = 0.7 * press.vy + 0.3 * ((p.y - press.last.y) / dt);
+    press.t = now;
+    if (press.mode === 'drag') h.dragMove(p, e);
+    else h.pan(p.x - press.last.x, p.y - press.last.y);
+    press.last = p;
+  }
+
+  function finish() {
+    document.removeEventListener('pointermove', onMove, true);
+    document.removeEventListener('pointerup', onUp, true);
+    document.removeEventListener('pointercancel', onCancel, true);
+    document.removeEventListener('keydown', onKey, true);
+    stage.classList.remove('tm-panning');
+    press = null;
+  }
+
+  function onUp(e) {
+    if (!press) return;
+    const p = local(e);
+    const pr = press;
+    finish();
+    if (!pr.started) { h.click(pr.hit, e); return; }
+    if (pr.mode === 'drag') h.dragEnd(p, e, false);
+    else h.panEnd(pr.vx * 16, pr.vy * 16);
+  }
+
+  function onCancel() {
+    if (!press) return;
+    const pr = press;
+    finish();
+    if (pr.started && pr.mode === 'drag') h.dragEnd(pr.last, null, true);
+  }
+
+  function onKey(e) {
+    if (e.key === 'Escape' && press) { e.preventDefault(); e.stopPropagation(); onCancel(); }
+    else if (press?.mode === 'drag' && (e.key === 'Alt' || e.key === 'Shift')) h.dragModifiers?.(e);
+  }
+
+  function onWheel(e) {
+    if (e.target.closest('.tm-ui')) return;
+    e.preventDefault();
+    const p = local(e);
+    h.wheel(e, p.x, p.y);
+  }
+
+  stage.addEventListener('pointerdown', onDown);
+  stage.addEventListener('wheel', onWheel, { passive: false });
+  stage.addEventListener('dblclick', (e) => { if (!e.target.closest('.tm-ui')) h.dblclick(h.hit(e.target), local(e), e); });
+  stage.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.tm-ui')) return;
+    e.preventDefault();
+    h.context(h.hit(e.target), e);
+  });
+
+  return {
+    get active() { return !!press?.started; },
+    cancel: onCancel,
+  };
+}

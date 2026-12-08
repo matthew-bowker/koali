@@ -1,6 +1,6 @@
 (() => {
   // app/js/state.js
-  var PROJECT_ROOTS = /* @__PURE__ */ new Set(["project", "codebook", "sources", "codings", "notes", "themes", "queries"]);
+  var PROJECT_ROOTS = /* @__PURE__ */ new Set(["project", "codebook", "sources", "codings", "notes", "themes", "themeMap", "queries"]);
   var UI_PATHS = /* @__PURE__ */ new Set(["sources.activeSourceId"]);
   var KoaliState = class {
     constructor() {
@@ -12,6 +12,7 @@
         codings: {},
         notes: { manifest: [], items: {} },
         themes: { version: 1, themes: [] },
+        themeMap: { themes: {}, codes: {} },
         queries: { saved: [] },
         review: { unplaced: [], toCheck: [] },
         coders: [],
@@ -104,6 +105,7 @@
         this.set("codings", {});
         this.set("notes", { manifest: [], items: {} });
         this.set("themes", { version: 1, themes: [] });
+        this.set("themeMap", { themes: {}, codes: {} });
         this.set("queries", { saved: [] });
       });
     }
@@ -384,8 +386,8 @@
         w[i2] = msg[off + i2 * 4] << 24 | msg[off + i2 * 4 + 1] << 16 | msg[off + i2 * 4 + 2] << 8 | msg[off + i2 * 4 + 3];
       }
       for (let i2 = 16; i2 < 80; i2++) {
-        const x2 = w[i2 - 3] ^ w[i2 - 8] ^ w[i2 - 14] ^ w[i2 - 16];
-        w[i2] = x2 << 1 | x2 >>> 31;
+        const x3 = w[i2 - 3] ^ w[i2 - 8] ^ w[i2 - 14] ^ w[i2 - 16];
+        w[i2] = x3 << 1 | x3 >>> 31;
       }
       let a = h0, b = h1, c = h2, d = h3, e = h4;
       for (let i2 = 0; i2 < 80; i2++) {
@@ -2527,6 +2529,18 @@
   function getThemesForCode(themes, codeId) {
     return themes.filter((t) => !t.deleted && t.codeIds.includes(codeId));
   }
+  function readableText(color2) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(color2 || "").trim());
+    if (!m) return "#1E2B1F";
+    const n = parseInt(m[1], 16);
+    const lin = (v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const L = 0.2126 * lin(n >> 16 & 255) + 0.7152 * lin(n >> 8 & 255) + 0.0722 * lin(n & 255);
+    const white = 1.05 / (L + 0.05), dark = (L + 0.05) / (0.0128 + 0.05);
+    return white >= dark ? "#FFFFFF" : "#1E2B1F";
+  }
 
   // app/js/refi/koali-mapping.js
   var EXTRAS_PATH = "koali/extras.json";
@@ -2613,7 +2627,7 @@
         }
         cur = cur.parentId != null ? codeById.get(cur.parentId) : null;
       }
-      for (const x2 of chain) liveCache.set(x2, live);
+      for (const x3 of chain) liveCache.set(x3, live);
       return live;
     }
     const resolveCode = (id) => {
@@ -2905,10 +2919,10 @@
   var cleanName = (s, fallback) => String(s ?? "").replace(/[\r\n\t]+/g, " ").trim() || fallback;
   var squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
   function nameList(names, max2 = 3) {
-    const q = names.slice(0, max2).map(quote2);
-    const rest = names.length - q.length;
-    if (rest > 0) return `${q.join(", ")} and ${plural2(rest, "other", "others")}`;
-    return q.length > 1 ? `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}` : q[0] || "";
+    const q3 = names.slice(0, max2).map(quote2);
+    const rest = names.length - q3.length;
+    if (rest > 0) return `${q3.join(", ")} and ${plural2(rest, "other", "others")}`;
+    return q3.length > 1 ? `${q3.slice(0, -1).join(", ")} and ${q3[q3.length - 1]}` : q3[0] || "";
   }
   function importDate(s) {
     if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(s.trim())) return null;
@@ -3283,7 +3297,7 @@
         const made = makeSegments(sel, r.s, r.e, sel.codings, unused);
         segments.push(...made.map((m) => m.seg));
         const segs = made.map((m) => m.seg);
-        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg, ...segs.filter((x2) => x2 !== seg)]);
+        for (const { seg, coding } of made) for (const g of arr2(coding.noteGuids)) attachNoteToPassage(g, [seg, ...segs.filter((x3) => x3 !== seg)]);
         for (const c of unused) for (const g of arr2(c?.noteGuids)) attachNoteToPassage(g, segs);
         for (const g of arr2(sel.noteGuids)) attachNoteToPassage(g, segs);
         memoFor(sel, i2, segs);
@@ -3550,7 +3564,7 @@
       }
       if (wantsGroup) groups.push({ id: groupIds.claim(wantsTheme ? uuidv5(`refi-import-group:${s.guid}`) : s.guid), name, sourceIds: memberSources });
     }
-    const queries = arr2(extras?.queries).filter((q) => isObj(q) && typeof q.id === "string" && typeof q.name === "string");
+    const queries = arr2(extras?.queries).filter((q3) => isObj(q3) && typeof q3.id === "string" && typeof q3.name === "string");
     const exProject = isObj(extras?.project) ? extras.project : {};
     const members = arr2(exProject.members).filter((m) => isObj(m) && typeof m.userId === "string" && typeof m.role === "string");
     const project = {
@@ -3973,7 +3987,7 @@
             status = cands[0].a === 0 && cands[0].e === oE ? "exact" : "shifted";
           } else {
             const want = expectedBadges(seg);
-            const pick = cands.reduce((x2, y) => Math.abs(y.a - want) < Math.abs(x2.a - want) ? y : x2);
+            const pick = cands.reduce((x3, y) => Math.abs(y.a - want) < Math.abs(x3.a - want) ? y : x3);
             found = [pick.s, pick.e];
             status = "ambiguous";
           }
@@ -5110,10 +5124,10 @@ ${serializeElement(root)}
           <button class="btn btn-primary" id="refi-ready-save">Save…</button>
         </div>`;
         state2.set("ui.modal", "refi-ready", { trackDirty: false });
-        let done = false;
+        let done2 = false;
         const finish = (result) => {
-          if (done) return;
-          done = true;
+          if (done2) return;
+          done2 = true;
           resolve(result);
         };
         const cancel = () => {
@@ -5381,7 +5395,10 @@ ${serializeElement(root)}
     order: num,
     settings: isObj2,
     def: isObj2,
-    linkedTo: (v) => isObj2(v) && str2(v.type) && (v.id == null || str2(v.id))
+    linkedTo: (v) => isObj2(v) && str2(v.type) && (v.id == null || str2(v.id)),
+    // A place on the Themagic map: whole numbers, relative to the frame `f` names
+    // (a subtheme's parent, or a code's themes); absolute when there's no `f`.
+    pos: (v) => isObj2(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || str2(v.f) && v.f.length <= 64)
   };
   var PREFIX_TYPES = { "m.": bool, "t.": bool, "l.": bool, "a.": (v) => str2(v) || num(v) || bool(v) };
   var pos = (p) => p == null || isObj2(p) && num(p.offset);
@@ -5396,7 +5413,9 @@ ${serializeElement(root)}
   }
   function validField(name, value) {
     if (value == null) return true;
-    const check = FIELD_TYPES[name] || PREFIX_TYPES[name.slice(0, 2)];
+    if (typeof name !== "string") return false;
+    const prefix = name.slice(0, 2);
+    const check = Object.hasOwn(FIELD_TYPES, name) ? FIELD_TYPES[name] : Object.hasOwn(PREFIX_TYPES, prefix) ? PREFIX_TYPES[prefix] : null;
     return !check || check(value);
   }
   function cleanEntities(entities) {
@@ -5504,7 +5523,7 @@ ${serializeElement(root)}
       projectId: f.projectId,
       created: f.created || null,
       baseline: isObj2(f.baseline) ? f.baseline : null,
-      files: Array.isArray(f.files) ? f.files.filter((x2) => isObj2(x2) && typeof x2.path === "string") : [],
+      files: Array.isArray(f.files) ? f.files.filter((x3) => isObj2(x3) && typeof x3.path === "string") : [],
       newer: typeof f.version === "number" && f.version > FOLDER_VERSION
     };
   }
@@ -5569,13 +5588,13 @@ ${serializeElement(root)}
   function dedupe(items, report) {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
-    for (const x2 of arr3(items)) {
-      if (!x2 || x2.id == null || x2.id === "" || seen.has(String(x2.id))) {
+    for (const x3 of arr3(items)) {
+      if (!x3 || x3.id == null || x3.id === "" || seen.has(String(x3.id))) {
         report.duplicates++;
         continue;
       }
-      seen.add(String(x2.id));
-      out.push(typeof x2.id === "string" ? x2 : { ...x2, id: String(x2.id) });
+      seen.add(String(x3.id));
+      out.push(typeof x3.id === "string" ? x3 : { ...x3, id: String(x3.id) });
     }
     return out;
   }
@@ -5710,16 +5729,16 @@ ${serializeElement(root)}
         noteId: B(Sn(t.noteId)),
         deleted: B(!!t.deleted)
       };
-      for (const c of new Set(arr3(t.codeIds).filter((x2) => x2 != null).map(String))) fields[`m.${c}`] = B(true);
+      for (const c of new Set(arr3(t.codeIds).filter((x3) => x3 != null).map(String))) fields[`m.${c}`] = B(true);
       put("theme", t.id, fields);
     }
     for (const g of dedupe(shape.groups, report)) {
       const fields = { _i: { created: g.created || null }, _ic: BASELINE_HLC, name: B(S(g.name, "Group")), deleted: B(!!g.deleted) };
-      for (const s of new Set(arr3(g.sourceIds).filter((x2) => x2 != null).map(String))) fields[`m.${s}`] = B(true);
+      for (const s of new Set(arr3(g.sourceIds).filter((x3) => x3 != null).map(String))) fields[`m.${s}`] = B(true);
       put("group", g.id, fields);
     }
-    for (const q of dedupe(shape.queries, report)) {
-      put("query", q.id, { _i: { created: q.created || null }, _ic: BASELINE_HLC, name: B(S(q.name, "Query")), def: B(O(q.query, null) || O(q.def, {})), deleted: B(!!q.deleted) });
+    for (const q3 of dedupe(shape.queries, report)) {
+      put("query", q3.id, { _i: { created: q3.created || null }, _ic: BASELINE_HLC, name: B(S(q3.name, "Query")), def: B(O(q3.query, null) || O(q3.def, {})), deleted: B(!!q3.deleted) });
     }
     return { entities, report };
   }
@@ -5861,12 +5880,12 @@ ${serializeElement(root)}
       input.type = "file";
       input.accept = Object.values(accept).flat().join(",");
       input.style.display = "none";
-      const done = (file) => {
+      const done2 = (file) => {
         input.remove();
         resolve(file);
       };
-      input.addEventListener("change", () => done(input.files?.[0] || null));
-      input.addEventListener("cancel", () => done(null));
+      input.addEventListener("change", () => done2(input.files?.[0] || null));
+      input.addEventListener("cancel", () => done2(null));
       document.body.appendChild(input);
       input.click();
     });
@@ -6146,7 +6165,7 @@ ${serializeElement(root)}
     }
     function dedupe2(alts) {
       const seen = /* @__PURE__ */ new Set();
-      return alts.filter((a) => !seen.has(a.h) && seen.add(a.h)).sort((x2, y) => x2.h < y.h ? 1 : -1).slice(0, MAX_ALTS).map(({ alts: _drop, ...a }) => a);
+      return alts.filter((a) => !seen.has(a.h) && seen.add(a.h)).sort((x3, y) => x3.h < y.h ? 1 : -1).slice(0, MAX_ALTS).map(({ alts: _drop, ...a }) => a);
     }
     function mergeCreation(key, i2, ic) {
       const e = entity(key, true);
@@ -6640,9 +6659,10 @@ ${serializeElement(root)}
   };
   var latest = (e) => {
     let best = null;
-    for (const r of e.fields.values()) if (!best || r.h > best.h) best = r;
+    for (const [name, r] of e.fields) if (name !== "pos" && (!best || r.h > best.h)) best = r;
     return best;
   };
+  var isPos = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
   var val = (e, name, dflt2 = void 0) => {
     const r = e.fields.get(name);
     return r === void 0 || r.v === null || r.v === void 0 ? dflt2 : r.v;
@@ -6770,7 +6790,7 @@ ${serializeElement(root)}
         try {
           const id = byId(key);
           const attributes = {};
-          for (const [name, rec] of store.prefixed(key, "a.").sort(([x2], [y]) => x2 < y ? -1 : x2 > y ? 1 : 0)) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
+          for (const [name, rec] of store.prefixed(key, "a.").sort(([x3], [y]) => x3 < y ? -1 : x3 > y ? 1 : 0)) if (rec.v != null) Object.defineProperty(attributes, name, { value: String(rec.v), enumerable: true, writable: true, configurable: true });
           manifest.push({
             id,
             ...e.i,
@@ -6794,7 +6814,7 @@ ${serializeElement(root)}
       for (const key of store.keys("group")) {
         const e = store.get(key);
         if (val(e, "deleted", false) || !e.fields.has("name")) continue;
-        const sourceIds = store.prefixed(key, "m.").filter(([sid, r]) => r.v === true && liveSources.has(sid)).map(([sid]) => sid).sort((x2, y) => sourceOrder.get(x2) - sourceOrder.get(y));
+        const sourceIds = store.prefixed(key, "m.").filter(([sid, r]) => r.v === true && liveSources.has(sid)).map(([sid]) => sid).sort((x3, y) => sourceOrder.get(x3) - sourceOrder.get(y));
         groups.push({ id: byId(key), name: val(e, "name", "Group"), sourceIds, created: e.i?.created || hlcIso(e.fields.get("name")?.h) });
       }
       groups.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
@@ -6925,18 +6945,32 @@ ${serializeElement(root)}
       const items = {};
       for (const { note } of notesShown) items[note.id] = note;
       const themes = [];
+      const liveThemes = /* @__PURE__ */ new Map();
       for (const key of store.keys("theme")) {
         const e = store.get(key);
         if (val(e, "deleted", false) || !e.fields.has("name")) continue;
-        const codeIds = [...new Set(store.prefixed(key, "m.").filter(([, r]) => r.v === true).map(([cid]) => resolveCode(cid)).filter(Boolean))].sort((x2, y) => codeOrder.get(x2) - codeOrder.get(y));
+        liveThemes.set(byId(key), e);
+      }
+      const themeParent = /* @__PURE__ */ new Map();
+      for (const [id, e] of liveThemes) {
+        const p = val(e, "parentId", null);
+        if (p && p !== id && liveThemes.has(p)) themeParent.set(id, { to: p, h: fieldH(e, "parentId") });
+      }
+      breakCycles(themeParent);
+      for (const [id, e] of liveThemes) {
+        const codeIds = [...new Set(store.prefixed(`theme:${id}`, "m.").filter(([, r]) => r.v === true).map(([cid]) => resolveCode(cid)).filter(Boolean))].sort((x3, y) => codeOrder.get(x3) - codeOrder.get(y));
         const last = latest(e);
         themes.push({
-          id: byId(key),
+          id,
           name: val(e, "name", "Theme"),
           description: val(e, "description", ""),
           color: val(e, "color", "#8B5CF6"),
           codeIds,
           noteId: val(e, "noteId", null),
+          parentId: themeParent.get(id)?.to || null,
+          childIds: [],
+          depth: 0,
+          allCodeIds: codeIds,
           created: e.i?.created || hlcIso(e.fields.get("name")?.h),
           createdBy: canon(e.i?.createdBy) || canon(e.fields.get("name")?.u) || null,
           modified: hlcIso(last?.h) || e.i?.modified || null,
@@ -6945,6 +6979,30 @@ ${serializeElement(root)}
         });
       }
       themes.sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
+      const themeIndex = new Map(themes.map((t) => [t.id, t]));
+      for (const t of themes) if (t.parentId) themeIndex.get(t.parentId).childIds.push(t.id);
+      for (const t of themes) {
+        let d = 0;
+        for (let p = t.parentId; p && d < 100; p = themeIndex.get(p)?.parentId) d++;
+        t.depth = d;
+      }
+      const rollup = (t, seen = /* @__PURE__ */ new Set()) => {
+        if (seen.has(t.id)) return [];
+        seen.add(t.id);
+        const out = new Set(t.codeIds);
+        for (const ch of t.childIds) for (const c of rollup(themeIndex.get(ch), seen)) out.add(c);
+        return [...out];
+      };
+      for (const t of themes) if (t.childIds.length) t.allCodeIds = rollup(t).sort((x3, y) => codeOrder.get(x3) - codeOrder.get(y));
+      const mapThemes = {}, mapCodes = {};
+      for (const t of themes) {
+        const p = val(liveThemes.get(t.id), "pos", null);
+        if (isPos(p)) mapThemes[t.id] = p;
+      }
+      for (const c of codes) {
+        const p = val(rawCodes.get(c.id), "pos", null);
+        if (isPos(p)) mapCodes[c.id] = p;
+      }
       const saved = [];
       for (const key of store.keys("query")) {
         const e = store.get(key);
@@ -6980,7 +7038,8 @@ ${serializeElement(root)}
         themes,
         saved,
         review,
-        coders
+        coders,
+        themeMap: { themes: mapThemes, codes: mapCodes }
       };
       for (const k of Object.keys(parts)) {
         const old = prev.parts[k];
@@ -6997,6 +7056,7 @@ ${serializeElement(root)}
         codingsAll: Object.fromEntries([...allBySource].map(([sid, segs]) => [sid, { sourceId: sid, segments: segs }])),
         notes: { manifest: parts.notesManifest, items: parts.items },
         themes: { version: 1, themes: parts.themes },
+        themeMap: parts.themeMap,
         queries: { saved: parts.saved },
         review: parts.review,
         coders: parts.coders,
@@ -7206,11 +7266,127 @@ ${serializeElement(root)}
         for (const c of members) if (gone.has(v.resolveCode ? v.resolveCode(c) : c)) out.add(c);
         return write([...out].map((c) => f("theme", id, `m.${c}`, false)), "Remove code from theme");
       },
-      deleteTheme(id) {
-        return write([f("theme", id, "deleted", true)], "Delete theme");
+      /**
+       * Delete a theme. Its subthemes are deleted too (withSubthemes) or move up
+       * to the top level; either way it's written out, so every version of Koali
+       * agrees and undo brings it all back.
+       */
+      deleteTheme(id, { withSubthemes = false, moves = [] } = {}) {
+        const themes = view().themes.themes;
+        const t = themes.find((x3) => x3.id === id);
+        if (!t) return write([f("theme", id, "deleted", true)], "Delete theme");
+        const family = [];
+        const stack = [id];
+        while (stack.length) {
+          const cur = stack.pop();
+          if (family.includes(cur)) continue;
+          family.push(cur);
+          stack.push(...themes.find((x3) => x3.id === cur)?.childIds || []);
+        }
+        const r = ops2.editMap({
+          deletes: withSubthemes ? family : [id],
+          parents: withSubthemes ? [] : (t.childIds || []).map((c) => ({ themeId: c, parentId: null })),
+          moves,
+          label: `Delete theme “${t.name}”${withSubthemes && family.length > 1 ? ` and its subthemes` : ""}`
+        });
+        return r?.rec || null;
       },
       restoreTheme(id) {
         return write([f("theme", id, "deleted", false)], "Restore theme");
+      },
+      /** Make a theme a subtheme of another (null: top level). Refused if it would go inside itself. */
+      setThemeParent(id, parentId) {
+        const r = ops2.editMap({ parents: [{ themeId: id, parentId: parentId || null }], label: parentId ? "Make subtheme" : "Move theme to top level" });
+        return r && !r.dropped.length ? r.rec : null;
+      },
+      /**
+       * Every change made on the Themagic map, as one undo step: positions
+       * (moves), codes tied to or untied from themes, subtheme parents, new
+       * themes, deleted themes. Checked against what's here now (a teammate may
+       * have deleted something a moment ago): parts that can't apply are left out
+       * and reported in `dropped`, never written.
+       * @returns { rec, dropped: [{ kind, id, reason }] } or null when read-only
+       */
+      editMap({ moves = [], ties = [], unties = [], parents = [], creates = [], deletes = [], label = "Arrange the map", noUndo = false } = {}) {
+        const v = view();
+        const dropped = [];
+        const changes = [];
+        const themeList = v.themes.themes;
+        const deleting = new Set(deletes.filter((id) => themeList.some((t) => t.id === id)));
+        const created = /* @__PURE__ */ new Set();
+        for (const c of creates) {
+          if (!c?.id || themeList.some((t) => t.id === c.id)) {
+            dropped.push({ kind: "theme", id: c?.id, reason: "exists" });
+            continue;
+          }
+          created.add(c.id);
+          changes.push(
+            { key: keyOf("theme", c.id), create: { created: nowIso(), createdBy: me() } },
+            f("theme", c.id, "name", String(c.name || "New Theme")),
+            f("theme", c.id, "description", c.description || ""),
+            f("theme", c.id, "color", c.color || nextThemeColor(themeList))
+          );
+        }
+        const liveTheme = (id) => created.has(id) || themeList.some((t) => t.id === id) && !deleting.has(id);
+        const parentOf = new Map(themeList.map((t) => [t.id, t.parentId || null]));
+        for (const c of creates) if (created.has(c.id)) parentOf.set(c.id, null);
+        const wantParents = [...parents, ...creates.filter((c) => created.has(c.id) && c.parentId).map((c) => ({ themeId: c.id, parentId: c.parentId }))];
+        for (const pc of wantParents) {
+          const p = pc.parentId || null;
+          if (!liveTheme(pc.themeId) || p && !liveTheme(p)) {
+            dropped.push({ kind: "parent", id: pc.themeId, reason: "gone" });
+            continue;
+          }
+          let loop = false;
+          for (let cur = p, n = 0; cur && n < 1e3; cur = parentOf.get(cur), n++) if (cur === pc.themeId) {
+            loop = true;
+            break;
+          }
+          if (loop) {
+            dropped.push({ kind: "parent", id: pc.themeId, reason: "loop" });
+            continue;
+          }
+          parentOf.set(pc.themeId, p);
+          changes.push(f("theme", pc.themeId, "parentId", p));
+        }
+        for (const t of ties) {
+          if (!liveTheme(t.themeId) || !codeById(t.codeId)) {
+            dropped.push({ kind: "tie", id: t.codeId, themeId: t.themeId, reason: "gone" });
+            continue;
+          }
+          changes.push(f("theme", t.themeId, `m.${t.codeId}`, true));
+        }
+        for (const u of unties) {
+          if (!themeList.some((t) => t.id === u.themeId)) continue;
+          const key = keyOf("theme", u.themeId);
+          const raw = engine.store.prefixed(key, "m.").filter(([, r]) => r.v === true).map(([c]) => c);
+          const out = /* @__PURE__ */ new Set([u.codeId]);
+          for (const c of raw) if ((v.resolveCode ? v.resolveCode(c) : c) === u.codeId) out.add(c);
+          for (const c of out) changes.push(f("theme", u.themeId, `m.${c}`, false));
+        }
+        for (const m of moves) {
+          const live = m.kind === "theme" ? liveTheme(m.id) : m.kind === "code" ? !!codeById(m.id) : false;
+          if (!live) {
+            dropped.push({ kind: m.kind, id: m.id, reason: "gone" });
+            continue;
+          }
+          let pos2 = null;
+          if (m.pos) {
+            const x3 = Number(m.pos.x), y = Number(m.pos.y);
+            if (!Number.isFinite(x3) || !Number.isFinite(y)) {
+              dropped.push({ kind: m.kind, id: m.id, reason: "bad" });
+              continue;
+            }
+            const clamp2 = (n) => Math.max(-1e6, Math.min(1e6, Math.round(n)));
+            pos2 = { x: clamp2(x3), y: clamp2(y) };
+            if (typeof m.pos.f === "string" && m.pos.f) pos2.f = m.pos.f.slice(0, 64);
+          }
+          changes.push(f(m.kind, m.id, "pos", pos2));
+        }
+        for (const id of deleting) changes.push(f("theme", id, "deleted", true));
+        if (!changes.length) return { rec: null, dropped };
+        const rec = write(changes, label, { noUndo });
+        return rec ? { rec, dropped } : null;
       },
       // ── Documents and groups ──
       /** `info`: what's fixed at import (type, files, sha, sizes…); the text file must already be written. */
@@ -7382,7 +7558,7 @@ ${serializeElement(root)}
         const v = JSON.stringify(w.after);
         for (let i2 = stack.length - 1; i2 >= 0; i2--) {
           const rec = stack[i2];
-          const c = rec.changes.find((x2) => x2.key === w.key && x2.field === w.field);
+          const c = rec.changes.find((x3) => x3.key === w.key && x3.field === w.field);
           if (!c) continue;
           if (which === "undo" && JSON.stringify(c.after) === v) c.h = w.h;
           const k = `${w.key}\0${w.field}`;
@@ -7399,6 +7575,10 @@ ${serializeElement(root)}
       },
       get canUndo() {
         return undoStack.length > 0;
+      },
+      /** The step Ctrl+Z would undo now (so an Undo button can check it's still the latest). */
+      get last() {
+        return undoStack[undoStack.length - 1] || null;
       },
       get canRedo() {
         return redoStack.length > 0;
@@ -7575,11 +7755,16 @@ ${serializeElement(root)}
       const segs = Object.values(v.codingsAll).flatMap((c) => c.segments);
       if (kind === "code") return segs.some((s) => s.codeId === id && s.createdBy !== me) || v.codebook.codes.some((c) => c.parentId === id && c.createdBy !== me);
       if (kind === "source") return (v.codingsAll[id]?.segments || []).some((s) => s.createdBy !== me);
+      if (kind === "theme") {
+        const byOther = (r) => r && r.v != null && r.v !== false && v.canon(r.u) !== me;
+        if (engine.store.prefixed(key, "m.").some(([, r]) => r.v === true && byOther(r))) return true;
+        for (const k of engine.store.keys("theme")) if (engine.store.get(k)?.fields.get("parentId")?.v === id && byOther(engine.store.get(k).fields.get("parentId"))) return true;
+      }
       return false;
     };
     const history = createHistory(engine, { usedByOthers });
     const ops2 = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => {
-      if (!meta.history) history.push(rec);
+      if (!meta.history && !meta.noUndo) history.push(rec);
     } });
     let last = {};
     function applyToState() {
@@ -7592,13 +7777,14 @@ ${serializeElement(root)}
           state2.set("sources", { ...v.sources, activeSourceId: state2.get("sources.activeSourceId") ?? null });
         }
         if (v.notes.manifest !== last.notesManifest || v.notes.items !== last.notesItems) state2.set("notes", v.notes);
-        const ids = Object.keys(v.codings);
+        const ids2 = Object.keys(v.codings);
         const prevIds = last.codings ? Object.keys(last.codings) : null;
-        const changed = prevIds ? ids.filter((id) => v.codings[id] !== last.codings[id]) : ids;
-        const documentsChanged = !prevIds || ids.length !== prevIds.length || ids.some((id) => !last.codings[id]);
+        const changed = prevIds ? ids2.filter((id) => v.codings[id] !== last.codings[id]) : ids2;
+        const documentsChanged = !prevIds || ids2.length !== prevIds.length || ids2.some((id) => !last.codings[id]);
         if (documentsChanged || changed.length > 1) state2.set("codings", v.codings);
         else if (changed.length === 1) state2.set(`codings.${changed[0]}`, v.codings[changed[0]]);
         if (v.themes.themes !== last.themes) state2.set("themes", v.themes);
+        if (v.themeMap !== last.themeMap) state2.set("themeMap", v.themeMap);
         if (v.queries.saved !== last.queries) state2.set("queries", v.queries);
         if (v.review !== last.review) state2.set("review", v.review);
         if (v.coders !== last.coders) state2.set("coders", v.coders);
@@ -7614,7 +7800,8 @@ ${serializeElement(root)}
         themes: v.themes.themes,
         queries: v.queries.saved,
         review: v.review,
-        coders: v.coders
+        coders: v.coders,
+        themeMap: v.themeMap
       };
     }
     const canSee = (v) => (kind, e) => {
@@ -7626,7 +7813,9 @@ ${serializeElement(root)}
     };
     let pendingRemote = false;
     let dragging = false;
+    let holds = 0;
     const busy = () => {
+      if (holds > 0) return true;
       if (typeof document === "undefined") return false;
       if (dragging) return true;
       if (!document.getElementById("modal-overlay")?.classList.contains("hidden")) return true;
@@ -7682,6 +7871,10 @@ ${serializeElement(root)}
       return Promise.all(todo.map(loadText)).then(() => {
         clearTimeout(textsTimer);
         textsTimer = setTimeout(() => {
+          if (busy()) {
+            pendingRemote = true;
+            return;
+          }
           project();
           applyToState();
         }, 0);
@@ -7820,6 +8013,7 @@ ${serializeElement(root)}
       document.addEventListener("dragend", onDragEnd, true);
       document.addEventListener("drop", onDragEnd, true);
       document.addEventListener("mouseup", onFree, true);
+      document.addEventListener("pointerup", onFree, true);
       document.addEventListener("keyup", onFree, true);
     }
     schedulePoll();
@@ -7932,6 +8126,39 @@ ${serializeElement(root)}
         project();
         applyToState();
       },
+      /**
+       * Hold teammates' changes back (a drag on the map, a name being typed).
+       * Returns a release function; holds also end by themselves after `ms`.
+       */
+      hold(ms = 15e3) {
+        holds++;
+        let done2 = false;
+        const release = () => {
+          if (done2) return;
+          done2 = true;
+          clearTimeout(timer);
+          holds--;
+          setTimeout(applyRemoteWhenFree, 0);
+        };
+        const timer = setTimeout(release, ms);
+        return release;
+      },
+      get held() {
+        return holds > 0;
+      },
+      /** Bring in teammates' changes that were waiting, now (before acting on what's on screen). Returns the view. */
+      refreshNow() {
+        if (pendingRemote) {
+          pendingRemote = false;
+          project();
+          applyToState();
+          loadMissingTexts();
+        }
+        return view || project();
+      },
+      get waiting() {
+        return pendingRemote;
+      },
       flush,
       poll,
       async close() {
@@ -7948,6 +8175,7 @@ ${serializeElement(root)}
           document.removeEventListener("dragend", onDragEnd, true);
           document.removeEventListener("drop", onDragEnd, true);
           document.removeEventListener("mouseup", onFree, true);
+          document.removeEventListener("pointerup", onFree, true);
           document.removeEventListener("keyup", onFree, true);
         }
         await flush();
@@ -8081,7 +8309,7 @@ ${serializeElement(root)}
   // app/js/project/convert.js
   var CLAIM_FRESH_MS = 10 * 60 * 1e3;
   var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  var same2 = (a, b) => a && b && a.length === b.length && a.every((x2, i2) => x2 === b[i2]);
+  var same2 = (a, b) => a && b && a.length === b.length && a.every((x3, i2) => x3 === b[i2]);
   var ConversionStopped = class extends Error {
     constructor(reason, message) {
       super(message);
@@ -8202,11 +8430,11 @@ ${serializeElement(root)}
     await writePath(root, `koali/converting/${device}.json`, JSON.stringify({ device, user: user?.id || null, name: user?.displayName || null, at: now }));
     await wait();
     const claims = await readClaims(root);
-    const done = claims.find((c) => c.done);
+    const done2 = claims.find((c) => c.done);
     const first = claims.filter((c) => c.fresh && !c.done)[0];
-    if (done || first && first.device !== device) {
+    if (done2 || first && first.device !== device) {
       await removePath(root, `koali/converting/${device}.json`);
-      if (done) throw new ConversionStopped("done", ALREADY);
+      if (done2) throw new ConversionStopped("done", ALREADY);
       throw new ConversionStopped("claimed", `${first.name || "Someone else"} is updating this project right now. Wait for them to finish, then open it again.`);
     }
   }
@@ -8438,7 +8666,7 @@ ${serializeElement(root)}
           m2.querySelector("#cv-notnow").disabled = true;
           lockWhileSaving(state2, true);
           try {
-            const done = await commitConversion(root, prepared, {
+            const done2 = await commitConversion(root, prepared, {
               device: deviceId(),
               user,
               onProgress: (t) => {
@@ -8448,7 +8676,7 @@ ${serializeElement(root)}
             });
             lockWhileSaving(state2, false);
             close(state2);
-            resolve({ updated: true, summary: s, backup: done.backup, late: done.late || 0 });
+            resolve({ updated: true, summary: s, backup: done2.backup, late: done2.late || 0 });
           } catch (e) {
             lockWhileSaving(state2, false);
             close(state2);
@@ -8585,15 +8813,15 @@ ${serializeElement(root)}
       <div class="modal-footer">${cancellable ? '<button class="btn" id="identity-cancel">Cancel</button>' : ""}<button class="btn btn-primary" id="identity-ok">Continue</button></div>`;
       state2.set("ui.modalLocked", true, { trackDirty: false });
       state2.set("ui.modal", "identity", { trackDirty: false });
-      const done = (value) => {
+      const done2 = (value) => {
         state2.set("ui.modalLocked", false, { trackDirty: false });
         state2.set("ui.modal", null, { trackDirty: false });
         resolve(value);
       };
-      modal.querySelector("#identity-cancel")?.addEventListener("click", () => done(void 0));
+      modal.querySelector("#identity-cancel")?.addEventListener("click", () => done2(void 0));
       modal.querySelector("#identity-ok").addEventListener("click", () => {
         const v = modal.querySelector('input[name="identity"]:checked')?.value;
-        done(v && v !== "new" ? coders[Number(v)].id : null);
+        done2(v && v !== "new" ? coders[Number(v)].id : null);
       });
     });
   }
@@ -8636,10 +8864,10 @@ ${serializeElement(root)}
         return false;
       }
       if (found.kind === "legacy") {
-        const done = await convertFlow(state2, root);
-        if (!done) return false;
+        const done2 = await convertFlow(state2, root);
+        if (!done2) return false;
         const opened = await openFolder(root);
-        if (opened) showConversionReport(state2, done);
+        if (opened) showConversionReport(state2, done2);
         return opened;
       }
       if (found.kind !== "v2") throw new Error("This folder doesn’t contain a Koali project.");
@@ -10464,7 +10692,7 @@ Put your changes back?`),
       });
       container.querySelectorAll(".saved-query-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const sq = savedQueries.find((q) => q.id === btn.dataset.queryId);
+          const sq = savedQueries.find((q3) => q3.id === btn.dataset.queryId);
           if (sq) {
             applyQuery(sq.query);
             runQuery();
@@ -10473,7 +10701,7 @@ Put your changes back?`),
       });
       container.querySelectorAll(".saved-query-rename").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const sq = savedQueries.find((q) => q.id === btn.dataset.queryId);
+          const sq = savedQueries.find((q3) => q3.id === btn.dataset.queryId);
           if (!sq) return;
           const name = prompt("Rename query:", sq.name);
           if (name && name !== sq.name) ops().renameQuery(sq.id, name);
@@ -11209,7 +11437,7 @@ Put your changes back?`),
         totalLength += Math.ceil(len / UNIT) * UNIT;
       }
       const where = (offset) => {
-        const sp = spans.find((x2) => offset >= x2.start && offset < x2.end) || spans[spans.length - 1];
+        const sp = spans.find((x3) => offset >= x3.start && offset < x3.end) || spans[spans.length - 1];
         return sp ? { title: sp.title, local: offset - sp.start } : { title: "", local: offset };
       };
       if (seg1.length === 0 && seg2.length === 0) {
@@ -12089,7 +12317,7 @@ Put your changes back?`),
       const s = active.session;
       if (!s) return 0;
       const me = s.view.canon(s.engine.user);
-      return s.otherVersions().filter((o) => o.current.u === me || o.others.some((x2) => x2.u === me)).length;
+      return s.otherVersions().filter((o) => o.current.u === me || o.others.some((x3) => x3.u === me)).length;
     }
     function renderBadge() {
       const n = counts();
@@ -12116,7 +12344,7 @@ Put your changes back?`),
             <div class="rc-item">
               <div><strong>${escapeHtml(o.label)}</strong> (${escapeHtml(o.field)})</div>
               <div class="rc-version"><span class="rc-who">Now, by ${name(o.current.u)}:</span> ${show2(o.current.v)}</div>
-              ${o.others.map((x2, j) => `<div class="rc-version"><span class="rc-who">${name(x2.u)}’s version:</span> ${show2(x2.v)} <button class="btn btn-small rc-use" data-i="${i2}" data-j="${j}">Use this version</button></div>`).join("")}
+              ${o.others.map((x3, j) => `<div class="rc-version"><span class="rc-who">${name(x3.u)}’s version:</span> ${show2(x3.v)} <button class="btn btn-small rc-use" data-i="${i2}" data-j="${j}">Use this version</button></div>`).join("")}
             </div>`).join("")}` : ""}
         ${deleted.length ? `<h4>Deleted in the last 30 days</h4>
           ${deleted.map((d, i2) => `<div class="rc-item">${escapeHtml(d.label)} <span class="rc-who">deleted by ${name(d.by)}, ${escapeHtml(new Date(d.at).toLocaleString())}</span> <button class="btn btn-small rc-restore" data-i="${i2}">Restore</button></div>`).join("")}` : ""}
@@ -12143,6 +12371,3464 @@ Put your changes back?`),
     renderPresence();
     renderFilter();
     renderBadge();
+  }
+
+  // app/js/themagic/geometry.js
+  var CHIP_H = 30;
+  var CHIP_MIN_W = 74;
+  var CHIP_MAX_W = 248;
+  var chars = (s) => [...String(s ?? "")].length;
+  function chipWidth(name) {
+    return Math.round(Math.max(CHIP_MIN_W, Math.min(CHIP_MAX_W, 54 + 7.2 * Math.min(chars(name), 26))));
+  }
+  var DEPTH_SCALE = [1, 0.8, 0.68];
+  function bubbleRadius(name, codeCount, depth = 0) {
+    const base = 50 + 0.9 * Math.min(chars(name), 48) + 6 * Math.sqrt(Math.max(0, codeCount));
+    const r = Math.max(58, Math.min(124, base));
+    return Math.round(r * DEPTH_SCALE[Math.min(depth, DEPTH_SCALE.length - 1)]);
+  }
+  var TAU = 6.283185307179586;
+  var HALF_PI = 1.5707963267948966;
+  var PI = 3.141592653589793;
+  function dsin(x3) {
+    x3 -= TAU * Math.floor(x3 / TAU);
+    if (x3 > PI) x3 -= TAU;
+    if (x3 > HALF_PI) x3 = PI - x3;
+    else if (x3 < -HALF_PI) x3 = -PI - x3;
+    const x22 = x3 * x3;
+    return x3 * (1 - x22 / 6 * (1 - x22 / 20 * (1 - x22 / 42 * (1 - x22 / 72 * (1 - x22 / 110 * (1 - x22 / 156 * (1 - x22 / 210 * (1 - x22 / 272))))))));
+  }
+  var dcos = (x3) => dsin(x3 + HALF_PI);
+  function hashIds(ids2) {
+    let h = 2166136261;
+    const s = ids2.join(",");
+    for (let i2 = 0; i2 < s.length; i2++) {
+      h ^= s.charCodeAt(i2);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  }
+  var codeFrame = (themeIds) => themeIds.length ? `c:${hashIds([...themeIds].sort())}` : "";
+  var themeFrame = (parentId) => parentId ? `t:${parentId}` : "";
+  function rectPush(a, aw, ah, b, bw, bh, gap = 0) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const ox = (aw + bw) / 2 + gap - Math.abs(dx);
+    const oy = (ah + bh) / 2 + gap - Math.abs(dy);
+    if (ox <= 0 || oy <= 0) return null;
+    if (ox < oy) return { x: (dx === 0 ? 1 : Math.sign(dx)) * ox, y: 0 };
+    return { x: 0, y: (dy === 0 ? 1 : Math.sign(dy)) * oy };
+  }
+  function circleRectPush(c, r, b, bw, bh, gap = 0) {
+    const hx = bw / 2, hy = bh / 2;
+    const qx = Math.max(b.x - hx, Math.min(c.x, b.x + hx));
+    const qy = Math.max(b.y - hy, Math.min(c.y, b.y + hy));
+    let dx = qx - c.x, dy = qy - c.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const need = r + gap;
+    if (d >= need) return null;
+    if (d < 1e-9) {
+      const ex = b.x - c.x, ey = b.y - c.y;
+      if (Math.abs(ex) >= Math.abs(ey)) return { x: (ex === 0 ? 1 : Math.sign(ex)) * (need + hx - Math.abs(ex)), y: 0 };
+      return { x: 0, y: (ey === 0 ? 1 : Math.sign(ey)) * (need + hy - Math.abs(ey)) };
+    }
+    const k = (need - d) / d;
+    return { x: dx * k, y: dy * k };
+  }
+  function circlePush(a, ra, b, rb, gap = 0) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const need = ra + rb + gap;
+    if (d >= need) return null;
+    if (d < 1e-9) return { x: need, y: 0 };
+    const k = (need - d) / d;
+    return { x: dx * k, y: dy * k };
+  }
+  var dist = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+  function rectEdgeToward(b, w, h, toward) {
+    const dx = toward.x - b.x, dy = toward.y - b.y;
+    if (dx === 0 && dy === 0) return { x: b.x, y: b.y };
+    const sx = dx === 0 ? Infinity : w / 2 / Math.abs(dx);
+    const sy = dy === 0 ? Infinity : h / 2 / Math.abs(dy);
+    const s = Math.min(sx, sy, 1);
+    return { x: b.x + dx * s, y: b.y + dy * s };
+  }
+  function createGrid(cell = 96) {
+    const cells = /* @__PURE__ */ new Map();
+    const items = /* @__PURE__ */ new Map();
+    const keyOf2 = (i2, j) => `${i2},${j}`;
+    const range = (p, w, h) => [Math.floor((p.x - w / 2) / cell), Math.floor((p.x + w / 2) / cell), Math.floor((p.y - h / 2) / cell), Math.floor((p.y + h / 2) / cell)];
+    return {
+      add(id, p, w, h) {
+        items.set(id, { p, w, h });
+        const [i0, i1, j0, j1] = range(p, w, h);
+        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
+          const k = keyOf2(i2, j);
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push(id);
+        }
+      },
+      /** Ids of boxes overlapping a box (with a gap), in insertion order, no repeats. */
+      hits(p, w, h, gap = 0) {
+        const out = [];
+        const seen = /* @__PURE__ */ new Set();
+        const [i0, i1, j0, j1] = range(p, w + 2 * gap, h + 2 * gap);
+        for (let i2 = i0; i2 <= i1; i2++) for (let j = j0; j <= j1; j++) {
+          for (const id of cells.get(keyOf2(i2, j)) || []) {
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const o = items.get(id);
+            if (rectPush(o.p, o.w, o.h, p, w, h, gap)) out.push(id);
+          }
+        }
+        return out;
+      }
+    };
+  }
+
+  // app/js/themagic/model.js
+  var isPos2 = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+  function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
+    const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {} };
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
+    const liveThemeIds = new Set(themes.map((t) => t.id));
+    const parentOf = /* @__PURE__ */ new Map();
+    for (const t of themes) if (t.parentId && t.parentId !== t.id && liveThemeIds.has(t.parentId)) parentOf.set(t.id, t.parentId);
+    for (const t of themes) {
+      const seen2 = /* @__PURE__ */ new Set([t.id]);
+      for (let p = parentOf.get(t.id); p; p = parentOf.get(p)) {
+        if (seen2.has(p)) {
+          parentOf.delete(t.id);
+          break;
+        }
+        seen2.add(p);
+      }
+    }
+    const depthOf = (id) => {
+      let d = 0;
+      for (let p = parentOf.get(id); p && d < 50; p = parentOf.get(p)) d++;
+      return d;
+    };
+    const childIds = new Map(themes.map((t) => [t.id, []]));
+    for (const t of themes) if (parentOf.has(t.id)) childIds.get(parentOf.get(t.id)).push(t.id);
+    const direct = new Map(themes.map((t) => [t.id, (t.codeIds || []).filter((c) => codeById.has(c))]));
+    const allCodes = /* @__PURE__ */ new Map();
+    const collect = (id, seen2 = /* @__PURE__ */ new Set()) => {
+      if (allCodes.has(id)) return allCodes.get(id);
+      if (seen2.has(id)) return /* @__PURE__ */ new Set();
+      seen2.add(id);
+      const s = new Set(direct.get(id));
+      for (const ch of childIds.get(id) || []) for (const c of collect(ch, seen2)) s.add(c);
+      allCodes.set(id, s);
+      return s;
+    };
+    const themeList = themes.map((t, created) => {
+      const parentId = parentOf.get(t.id) || null;
+      const depth = depthOf(t.id);
+      const s = stored.themes[t.id];
+      const frame = themeFrame(parentId);
+      const valid = isPos2(s) && (s.f || "") === frame;
+      return {
+        id: t.id,
+        name: t.name || "Theme",
+        description: t.description || "",
+        color: t.color || "#8B5CF6",
+        parentId,
+        depth,
+        childIds: childIds.get(t.id),
+        codeIds: direct.get(t.id),
+        allCodeIds: [...collect(t.id)],
+        created,
+        // position in creation order (themes.themes is sorted by creation)
+        r: bubbleRadius(t.name, direct.get(t.id).length, depth),
+        stored: valid ? { x: s.x, y: s.y } : null,
+        frame
+      };
+    });
+    const themeById = new Map(themeList.map((t) => [t.id, t]));
+    const themesOfCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.codeIds) {
+      if (!themesOfCode.has(c)) themesOfCode.set(c, []);
+      themesOfCode.get(c).push(t.id);
+    }
+    const counts = countSegmentsByCode(codings || {});
+    const codeList = [];
+    for (const c of codes) {
+      const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
+      const s = stored.codes[c.id];
+      const frame = codeFrame(themeIds);
+      let onMap = themeIds.length > 0, valid = false, loose = false;
+      if (themeIds.length) valid = isPos2(s) && s.f === frame;
+      else if (isPos2(s) && !s.f) {
+        onMap = true;
+        valid = true;
+        loose = true;
+      }
+      codeList.push({
+        id: c.id,
+        name: c.name || "Unnamed code",
+        color: c.color || "#999999",
+        description: c.description || "",
+        parentId: c.parentId || null,
+        order: codeOrder.get(c.id),
+        w: chipWidth(c.name),
+        h: CHIP_H,
+        themeIds,
+        frame,
+        loose,
+        onMap,
+        stored: valid ? { x: s.x, y: s.y } : null,
+        count: counts[c.id] || 0
+      });
+    }
+    const codeMap = new Map(codeList.map((c) => [c.id, c]));
+    const strings = [];
+    for (const c of codeList) for (const t of c.themeIds) strings.push({ id: `${t}|${c.id}`, codeId: c.id, themeId: t });
+    const branches = themeList.filter((t) => t.parentId).map((t) => ({ id: `${t.parentId}>${t.id}`, parentId: t.parentId, childId: t.id }));
+    const themesByCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.allCodeIds) {
+      if (!themesByCode.has(c)) themesByCode.set(c, []);
+      themesByCode.get(c).push(t.id);
+    }
+    const passages = new Map(themeList.map((t) => [t.id, 0]));
+    for (const coding of Object.values(codings || {})) {
+      for (const seg of coding?.segments || []) for (const t of themesByCode.get(seg.codeId) || []) passages.set(t, passages.get(t) + 1);
+    }
+    for (const t of themeList) t.passages = passages.get(t.id) || 0;
+    const kids2 = /* @__PURE__ */ new Map();
+    const roots = [];
+    for (const c of codes) {
+      if (c.parentId && codeById.has(c.parentId)) {
+        if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
+        kids2.get(c.parentId).push(c.id);
+      } else roots.push(c.id);
+    }
+    const dock = [];
+    const walk = (id, depth, seen2) => {
+      if (seen2.has(id)) return;
+      seen2.add(id);
+      dock.push({ id, depth });
+      for (const k of kids2.get(id) || []) walk(k, depth + 1, seen2);
+    };
+    const seen = /* @__PURE__ */ new Set();
+    for (const r of roots) walk(r, 0, seen);
+    for (const c of codes) if (!seen.has(c.id)) walk(c.id, 0, seen);
+    return {
+      themes: themeList,
+      themeById,
+      codes: codeList,
+      codeById: codeMap,
+      strings,
+      branches,
+      dock,
+      /** Themes in the order placement handles them: parents before children. */
+      themesByDepth: themeList.slice().sort((a, b) => a.depth - b.depth || a.created - b.created || (a.id < b.id ? -1 : 1))
+    };
+  }
+  function familyOf(model, themeId) {
+    const out = [];
+    const stack = [themeId];
+    const seen = /* @__PURE__ */ new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id) || !model.themeById.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      stack.push(...model.themeById.get(id).childIds);
+    }
+    return out;
+  }
+  function pathName(model, themeId) {
+    const parts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) {
+      seen.add(t.id);
+      parts.unshift(t.name);
+    }
+    return parts.join(" › ");
+  }
+
+  // app/js/themagic/placement.js
+  var GOLDEN = 2.399963229728653;
+  var SPIRAL = 92;
+  var RING_GAP = 42;
+  var RING_STEP = 42;
+  var CHIP_GAP = 8;
+  var BUBBLE_GAP = 12;
+  var DROP_GAP = 30;
+  var ids = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  var r0 = (n) => Math.round(n) + 0;
+  var round = (p) => ({ x: r0(p.x), y: r0(p.y) });
+  function reach(model, t, memo = /* @__PURE__ */ new Map()) {
+    if (memo.has(t.id)) return memo.get(t.id);
+    memo.set(t.id, t.r);
+    const n = t.codeIds.length;
+    let out = t.r + (n ? RING_GAP + 60 + RING_STEP * Math.ceil(n / Math.max(6, t.r / 9)) : 24);
+    for (const ch of t.childIds) {
+      const c = model.themeById.get(ch);
+      if (c) out = Math.max(out, t.r + c.r + 150 + reach(model, c, memo));
+    }
+    memo.set(t.id, out);
+    return out;
+  }
+  var centroid = (pts) => {
+    let x3 = 0, y = 0;
+    for (const p of pts) {
+      x3 += p.x;
+      y += p.y;
+    }
+    return { x: x3 / pts.length, y: y / pts.length };
+  };
+  function layout(model, { held = true } = {}) {
+    const themes = /* @__PURE__ */ new Map();
+    const codes = /* @__PURE__ */ new Map();
+    const auto = { themes: /* @__PURE__ */ new Set(), codes: /* @__PURE__ */ new Set() };
+    const memo = /* @__PURE__ */ new Map();
+    const tops = model.themesByDepth.filter((t) => !t.parentId);
+    const fixedTops = held ? tops.filter((t) => t.stored) : [];
+    for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
+    const placedTops = [...fixedTops];
+    const todo = tops.filter((t) => !themes.has(t.id));
+    const shared = (a, b) => {
+      const s = new Set(a.allCodeIds);
+      let n = 0;
+      for (const c of b.allCodeIds) if (s.has(c)) n++;
+      return n;
+    };
+    const remaining = todo.slice();
+    const anchorAll = placedTops.length ? centroid(placedTops.map((t) => themes.get(t.id))) : { x: 0, y: 0 };
+    while (remaining.length) {
+      let best = 0, bestScore = -1, bestNear = null;
+      for (let i2 = 0; i2 < remaining.length; i2++) {
+        const t2 = remaining[i2];
+        let score = 0, near = null, nearScore = 0;
+        for (const p of placedTops) {
+          const s = shared(t2, p);
+          score += s;
+          if (s > nearScore) {
+            nearScore = s;
+            near = p;
+          }
+        }
+        const key = score * 1e4 + t2.allCodeIds.length;
+        if (key > bestScore) {
+          bestScore = key;
+          best = i2;
+          bestNear = near;
+        }
+      }
+      const t = remaining.splice(best, 1)[0];
+      const anchor = bestNear ? themes.get(bestNear.id) : anchorAll;
+      const rt = reach(model, t, memo);
+      let pos2 = null;
+      for (let k = placedTops.length ? 1 : 0; k < 6e3 && !pos2; k++) {
+        const a = k * GOLDEN, rad = SPIRAL * Math.sqrt(k);
+        const c = { x: anchor.x + rad * dcos(a), y: anchor.y + rad * dsin(a) };
+        let ok = true;
+        for (const p of placedTops) {
+          const q3 = themes.get(p.id);
+          const need = rt + reach(model, p, memo) + 30;
+          if ((q3.x - c.x) ** 2 + (q3.y - c.y) ** 2 < need * need) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) pos2 = c;
+      }
+      if (!pos2) pos2 = { x: anchor.x + 400 * placedTops.length, y: anchor.y };
+      themes.set(t.id, round(pos2));
+      auto.themes.add(t.id);
+      placedTops.push(t);
+    }
+    for (const t of model.themesByDepth) {
+      if (!t.parentId) continue;
+      const parent = themes.get(t.parentId);
+      if (!parent) continue;
+      if (held && t.stored) {
+        themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y });
+        continue;
+      }
+      const p = model.themeById.get(t.parentId);
+      const sibs = p.childIds.map((id) => model.themeById.get(id)).filter(Boolean).sort((a2, b) => a2.created - b.created || ids(a2.id, b.id));
+      const n = sibs.length, i2 = sibs.findIndex((s) => s.id === t.id);
+      const spread = Math.min(0.95, 2 * Math.PI / Math.max(n, 1));
+      const a = Math.PI / 2 + (i2 - (n - 1) / 2) * spread;
+      const d = p.r + t.r + 150 + 0.35 * reach(model, t, memo);
+      themes.set(t.id, round({ x: parent.x + d * dcos(a), y: parent.y + d * dsin(a) }));
+      auto.themes.add(t.id);
+    }
+    const grid = createGrid(96);
+    const bubbles = model.themes.map((t) => ({ id: t.id, r: t.r, p: themes.get(t.id) })).filter((b) => b.p);
+    const hitsBubble = (p, w, h) => {
+      for (const b of bubbles) {
+        const lim = b.r + BUBBLE_GAP + (w + h) / 2;
+        if (Math.abs(b.p.x - p.x) > lim || Math.abs(b.p.y - p.y) > lim) continue;
+        if (circleRectPush(b.p, b.r, p, w, h, BUBBLE_GAP)) return true;
+      }
+      return false;
+    };
+    const free = (p, c) => !hitsBubble(p, c.w, c.h) && grid.hits(p, c.w, c.h, CHIP_GAP).length === 0;
+    const frameCentre = (c) => centroid(c.themeIds.map((id) => themes.get(id)).filter(Boolean));
+    const onMap = model.codes.filter((c) => c.onMap);
+    for (const c of onMap) {
+      if (c.loose) {
+        codes.set(c.id, { x: c.stored.x, y: c.stored.y });
+        grid.add(c.id, codes.get(c.id), c.w, c.h);
+        continue;
+      }
+      if (held && c.stored && c.themeIds.length) {
+        const o = frameCentre(c);
+        codes.set(c.id, { x: o.x + c.stored.x, y: o.y + c.stored.y });
+        grid.add(c.id, codes.get(c.id), c.w, c.h);
+      }
+    }
+    const rest = onMap.filter((c) => !codes.has(c.id)).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id));
+    for (const c of rest) {
+      let pos2 = null;
+      if (c.themeIds.length === 1) {
+        const t = model.themeById.get(c.themeIds[0]);
+        const o = themes.get(t.id);
+        for (let j = 0; j < 40 && !pos2; j++) {
+          const tries = Math.ceil(2 * Math.PI * (t.r + RING_GAP + j * RING_STEP) / 30) + 8;
+          for (let k = 0; k < tries && !pos2; k++) {
+            const a = -0.6 + k * GOLDEN;
+            const ca = dcos(a), sa = dsin(a);
+            const R = t.r + RING_GAP + Math.abs(ca) * c.w / 2 + Math.abs(sa) * c.h / 2 + j * RING_STEP;
+            const p = { x: o.x + R * ca, y: o.y + R * sa };
+            if (free(p, c)) pos2 = p;
+          }
+        }
+        if (!pos2) pos2 = { x: o.x + t.r + 60, y: o.y };
+      } else {
+        const o = frameCentre(c);
+        if (free(o, c)) pos2 = o;
+        for (let j = 1; j < 40 && !pos2; j++) {
+          const R = j * 38;
+          for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos2; a += Math.max(0.08, c.w * 0.6 / R)) {
+            const p = { x: o.x + R * dcos(a), y: o.y + R * dsin(a) };
+            if (free(p, c)) pos2 = p;
+          }
+        }
+        if (!pos2) pos2 = o;
+      }
+      pos2 = round(pos2);
+      codes.set(c.id, pos2);
+      grid.add(c.id, pos2, c.w, c.h);
+      auto.codes.add(c.id);
+    }
+    return { themes, codes, auto };
+  }
+  function bounds(model, lay) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const t of model.themes) {
+      const p = lay.themes.get(t.id);
+      if (!p) continue;
+      x0 = Math.min(x0, p.x - t.r);
+      y0 = Math.min(y0, p.y - t.r);
+      x1 = Math.max(x1, p.x + t.r);
+      y1 = Math.max(y1, p.y + t.r);
+    }
+    for (const c of model.codes) {
+      const p = lay.codes.get(c.id);
+      if (!p) continue;
+      x0 = Math.min(x0, p.x - c.w / 2);
+      y0 = Math.min(y0, p.y - c.h / 2);
+      x1 = Math.max(x1, p.x + c.w / 2);
+      y1 = Math.max(y1, p.y + c.h / 2);
+    }
+    return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+  }
+  function restOutside(o, r, p, w, h) {
+    let dx = p.x - o.x, dy = p.y - o.y;
+    let d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 1e-6) {
+      dx = 0;
+      dy = 1;
+      d = 1;
+    }
+    const ca = dx / d, sa = dy / d;
+    const R = r + DROP_GAP + Math.abs(ca) * w / 2 + Math.abs(sa) * h / 2;
+    return d >= R ? { x: p.x, y: p.y } : { x: o.x + R * ca, y: o.y + R * sa };
+  }
+  function settle(model, lay, { fixedCodes = /* @__PURE__ */ new Set(), movedThemes = /* @__PURE__ */ new Set(), near = 520, iterations = 48 } = {}) {
+    const codes = new Map(lay.codes);
+    const themes = new Map(lay.themes);
+    const outThemes = /* @__PURE__ */ new Map();
+    if (movedThemes.size) {
+      const fam = movedThemes;
+      for (let it = 0; it < 24; it++) {
+        let push = null;
+        for (const t of model.themes) {
+          if (!fam.has(t.id)) continue;
+          const p = themes.get(t.id);
+          for (const o of model.themes) {
+            if (fam.has(o.id)) continue;
+            const q3 = themes.get(o.id);
+            const v = q3 && p && circlePush(q3, o.r, p, t.r, 24);
+            if (v) {
+              push = v;
+              break;
+            }
+          }
+          if (push) break;
+        }
+        if (!push) break;
+        const m = Math.sqrt(push.x * push.x + push.y * push.y);
+        const k = m > 60 ? 60 / m : 1;
+        for (const id of fam) {
+          const p = themes.get(id);
+          if (p) themes.set(id, { x: p.x + push.x * k, y: p.y + push.y * k });
+        }
+        for (const c of model.codes) {
+          if (!c.themeIds.length || !c.themeIds.every((t) => fam.has(t))) continue;
+          const p = codes.get(c.id);
+          if (p) codes.set(c.id, { x: p.x + push.x * k, y: p.y + push.y * k });
+        }
+      }
+      for (const id of fam) if (themes.get(id) !== lay.themes.get(id)) outThemes.set(id, round(themes.get(id)));
+    }
+    const anchors = [];
+    for (const id of fixedCodes) {
+      const p = codes.get(id);
+      if (p) anchors.push(p);
+    }
+    for (const id of movedThemes) {
+      const p = themes.get(id);
+      if (p) anchors.push(p);
+    }
+    const isNear = (p) => anchors.some((a) => Math.abs(a.x - p.x) < near && Math.abs(a.y - p.y) < near);
+    const famCodes = new Set(model.codes.filter((c) => c.themeIds.length && c.themeIds.every((t) => movedThemes.has(t))).map((c) => c.id));
+    const movable = model.codes.filter((c) => codes.has(c.id) && !fixedCodes.has(c.id) && !famCodes.has(c.id) && isNear(codes.get(c.id))).sort((a, b) => ids(a.id, b.id));
+    const movableIds = new Set(movable.map((c) => c.id));
+    const chips = model.codes.filter((c) => codes.has(c.id) && isNear(codes.get(c.id)));
+    const bubbles = model.themes.map((t) => ({ t, p: themes.get(t.id) })).filter((b) => b.p && isNear(b.p));
+    const start = new Map(movable.map((c) => [c.id, codes.get(c.id)]));
+    for (let it = 0; it < iterations; it++) {
+      let any = false;
+      for (const c of movable) {
+        const p = codes.get(c.id);
+        let px = 0, py = 0;
+        for (const b of bubbles) {
+          const v = circleRectPush(b.p, b.t.r, p, c.w, c.h, BUBBLE_GAP);
+          if (v) {
+            px += v.x;
+            py += v.y;
+          }
+        }
+        for (const o of chips) {
+          if (o.id === c.id) continue;
+          const v = rectPush(codes.get(o.id), o.w, o.h, p, c.w, c.h, CHIP_GAP);
+          if (!v) continue;
+          const share = movableIds.has(o.id) ? 0.5 : 1;
+          px += v.x * share;
+          py += v.y * share;
+        }
+        if (px || py) {
+          const m = Math.sqrt(px * px + py * py);
+          const k = m > 28 ? 28 / m : 1;
+          codes.set(c.id, { x: p.x + px * k, y: p.y + py * k });
+          any = true;
+        }
+      }
+      if (!any) break;
+    }
+    const outCodes = /* @__PURE__ */ new Map();
+    for (const c of movable) {
+      const a = start.get(c.id), b = codes.get(c.id);
+      if (Math.abs(a.x - b.x) > 0.5 || Math.abs(a.y - b.y) > 0.5) outCodes.set(c.id, round(b));
+    }
+    return { codes: outCodes, themes: outThemes };
+  }
+  function storedPos(kind, id, p, ctx) {
+    const q3 = round(p);
+    if (kind === "theme") {
+      const parent = ctx.parentOf.get(id) || null;
+      if (!parent) return q3;
+      const o2 = ctx.themePos.get(parent);
+      return { x: r0(p.x - o2.x), y: r0(p.y - o2.y), f: themeFrame(parent) };
+    }
+    const themeIds = (ctx.themesOf.get(id) || []).slice().sort();
+    if (!themeIds.length) return q3;
+    const o = centroid(themeIds.map((t) => ctx.themePos.get(t)));
+    return { x: r0(p.x - o.x), y: r0(p.y - o.y), f: codeFrame(themeIds) };
+  }
+
+  // app/js/themagic/rules.js
+  var RULES = {
+    catchMargin: 40,
+    // around a bubble, where a dropped code ties on
+    smallMove: 20,
+    // a move shorter than this never changes membership
+    nestDwellMs: 420,
+    // rest a bubble inside another this long to nest it
+    mergeDwellMs: 320,
+    // rest a loose code on another this long to start a theme
+    branchRest: 150
+  };
+  var restLength = (theme) => 64 + 14 * Math.sqrt(theme.codeIds?.length || 0);
+  var breakLength = (theme) => restLength(theme) + 200 + 10 * Math.sqrt(theme.codeIds?.length || 0);
+  var branchBreak = (parent) => 420 + parent.r;
+  function stringGap(themePos, r, chipPos, w, h) {
+    const d = dist(themePos, chipPos);
+    if (d < 1e-6) return -r;
+    const ca = Math.abs(chipPos.x - themePos.x) / d, sa = Math.abs(chipPos.y - themePos.y) / d;
+    return d - r - (ca * w / 2 + sa * h / 2);
+  }
+  function themeUnder(themes, pointer, margin = RULES.catchMargin, exclude = null) {
+    let best = null, bestGap = Infinity;
+    for (const t of themes) {
+      if (exclude && exclude.has(t.id)) continue;
+      const gap = dist(t.p, pointer) - t.r;
+      if (gap > margin) continue;
+      if (gap < bestGap || gap === bestGap && t.id < best.id) {
+        best = t;
+        bestGap = gap;
+      }
+    }
+    return best;
+  }
+  function bubbleUnder(themes, pointer, exclude = null) {
+    let best = null;
+    for (const t of themes) {
+      if (exclude && exclude.has(t.id)) continue;
+      if (dist(t.p, pointer) > t.r) continue;
+      if (!best || t.r < best.r || t.r === best.r && t.id < best.id) best = t;
+    }
+    return best;
+  }
+  function stringsInReach(code, at, themes) {
+    const out = /* @__PURE__ */ new Set();
+    for (const id of code.themeIds) {
+      const t = themes.find((x3) => x3.id === id);
+      if (t && stringGap(t.p, t.r, at, code.w, code.h) <= breakLength(t)) out.add(id);
+    }
+    return out;
+  }
+  var q = (s) => `“${s}”`;
+  function codeDrop(ctx) {
+    const { code, from, at, pointer, themes, inReach = /* @__PURE__ */ new Set(), alt = false, shift = false, partner = null, nameOf = (id) => id } = ctx;
+    const none = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "none", label: "" };
+    if (dist(from, at) < RULES.smallMove) return none;
+    const hover = themeUnder(themes, pointer);
+    const current = code.themeIds;
+    const snapped = alt ? [] : current.filter((id) => {
+      if (!inReach.has(id) || id === hover?.id) return false;
+      const t = themes.find((x3) => x3.id === id);
+      return t && stringGap(t.p, t.r, at, code.w, code.h) > breakLength(t);
+    });
+    if (hover) {
+      const member = current.includes(hover.id);
+      if (shift) {
+        const untie = current.filter((id) => id !== hover.id);
+        if (member && !untie.length) return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
+        return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: "move", label: `Move to ${q(nameOf(hover.id))}` };
+      }
+      if (member) {
+        if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: "untie", label: `Take out of ${snapped.map((id) => q(nameOf(id))).join(" and ")}` };
+        return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
+      }
+      const keeps = current.filter((id) => !snapped.includes(id));
+      const outcome = current.length && !keeps.length ? "move" : "add";
+      const label = outcome === "move" ? `Move to ${q(nameOf(hover.id))}` : `Add to ${q(nameOf(hover.id))}${keeps.length ? ` · also in ${keeps.map((id) => q(nameOf(id))).join(", ")}` : ""}`;
+      return { tie: hover.id, untie: snapped, snapped, newThemeWith: null, outcome, label };
+    }
+    if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: "untie", label: `Take out of ${snapped.map((id) => q(nameOf(id))).join(" and ")}` };
+    if (partner && code.loose && !current.length) return { ...none, newThemeWith: partner, outcome: "new-theme", label: "Start a new theme" };
+    return none;
+  }
+  function themeDrop(ctx) {
+    const { theme, from, at, pointer, themes, family, parent = null, branchInReach = true, nestOn = null, alt = false, nameOf = (id) => id } = ctx;
+    const none = { nest: null, unnest: false, refused: false, outcome: "none", label: "" };
+    if (dist(from, at) < RULES.smallMove) return none;
+    const under = bubbleUnder(themes, pointer, /* @__PURE__ */ new Set([theme.id]));
+    if (under && family.has(under.id)) return { ...none, refused: true, outcome: "refused", label: "A theme can’t go inside its own subtheme" };
+    if (nestOn && under && under.id === nestOn && nestOn !== theme.parentId) return { ...none, nest: nestOn, outcome: "nest", label: `Make subtheme of ${q(nameOf(nestOn))}` };
+    if (under && under.id !== theme.parentId) return { ...none, outcome: "hover-nest", label: `Hold here to make it a subtheme of ${q(nameOf(under.id))}` };
+    if (parent && !alt && branchInReach && dist(parent.p, at) - parent.r - theme.r > branchBreak(parent)) return { ...none, unnest: true, outcome: "unnest", label: "Move to top level" };
+    return none;
+  }
+
+  // app/js/themagic/motion.js
+  var STIFF = 190;
+  var DAMP = 21;
+  var STIFF_FAST = 900;
+  var DAMP_FAST = 60;
+  function createSprings({ reduced = () => false } = {}) {
+    const items = /* @__PURE__ */ new Map();
+    return {
+      has: (key) => items.has(key),
+      get: (key) => items.get(key),
+      /** Start an item at a position (no animation). */
+      place(key, x3, y) {
+        items.set(key, { x: x3, y, vx: 0, vy: 0, tx: x3, ty: y });
+      },
+      remove(key) {
+        items.delete(key);
+      },
+      target(key, x3, y) {
+        const it = items.get(key);
+        if (!it) {
+          items.set(key, { x: x3, y, vx: 0, vy: 0, tx: x3, ty: y });
+          return;
+        }
+        it.tx = x3;
+        it.ty = y;
+      },
+      /** Jump an item to where it's going (and stop it). */
+      settle(key) {
+        const it = items.get(key);
+        if (it) {
+          it.x = it.tx;
+          it.y = it.ty;
+          it.vx = it.vy = 0;
+        }
+      },
+      /** Drive an item directly (being dragged): no spring. */
+      hold(key, x3, y) {
+        const it = items.get(key);
+        if (!it) {
+          items.set(key, { x: x3, y, vx: 0, vy: 0, tx: x3, ty: y });
+          return;
+        }
+        it.vx = 0;
+        it.vy = 0;
+        it.x = x3;
+        it.y = y;
+        it.tx = x3;
+        it.ty = y;
+      },
+      /** Advance every spring by dt seconds. Returns the keys that moved. */
+      step(dt) {
+        const moved = [];
+        const fast = reduced();
+        const k = fast ? STIFF_FAST : STIFF, c = fast ? DAMP_FAST : DAMP;
+        const h = Math.min(dt, 1 / 30);
+        for (const [key, it] of items) {
+          const dx = it.tx - it.x, dy = it.ty - it.y;
+          if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05 && Math.abs(it.vx) < 0.05 && Math.abs(it.vy) < 0.05) {
+            if (dx || dy) {
+              it.x = it.tx;
+              it.y = it.ty;
+              it.vx = it.vy = 0;
+              moved.push(key);
+            }
+            continue;
+          }
+          for (let s = 0; s < 2; s++) {
+            const hh = h / 2;
+            it.vx += (k * (it.tx - it.x) - c * it.vx) * hh;
+            it.vy += (k * (it.ty - it.y) - c * it.vy) * hh;
+            it.x += it.vx * hh;
+            it.y += it.vy * hh;
+          }
+          moved.push(key);
+        }
+        return moved;
+      },
+      /** Whether anything is still moving. */
+      busy() {
+        for (const it of items.values()) {
+          if (Math.abs(it.tx - it.x) > 0.05 || Math.abs(it.ty - it.y) > 0.05 || Math.abs(it.vx) > 0.05 || Math.abs(it.vy) > 0.05) return true;
+        }
+        return false;
+      },
+      keys: () => items.keys(),
+      clear: () => items.clear()
+    };
+  }
+  function sag(rest, length, pluck = null, now = 0) {
+    const slack = Math.max(0, rest - length);
+    let s = Math.min(40, slack * 0.5, length * 0.28);
+    if (pluck) {
+      const t = (now - pluck.t0) / 1e3;
+      if (t >= 0 && t < 0.9) s += pluck.amp * Math.min(1, length / 90) * Math.exp(-t * 6) * Math.cos(t * 2 * Math.PI * 6);
+    }
+    return s;
+  }
+  function stringPath(a, b, s) {
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 + s * 2;
+    return `M${a.x.toFixed(1)} ${a.y.toFixed(1)}Q${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+  }
+  function createLoop(frame) {
+    let raf = 0, last = 0;
+    const tick2 = (now) => {
+      const dt = last ? (now - last) / 1e3 : 1 / 60;
+      last = now;
+      if (frame(dt, now) === false) {
+        raf = 0;
+        last = 0;
+        return;
+      }
+      raf = requestAnimationFrame(tick2);
+    };
+    return {
+      wake() {
+        if (!raf) raf = requestAnimationFrame(tick2);
+      },
+      stop() {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+        last = 0;
+      },
+      get running() {
+        return !!raf;
+      }
+    };
+  }
+
+  // app/js/themagic/camera.js
+  var MIN_ZOOM = 0.2;
+  var MAX_ZOOM = 2.5;
+  var toWorld = (cam, sx, sy) => ({ x: (sx - cam.x) / cam.k, y: (sy - cam.y) / cam.k });
+  var toScreen = (cam, wx, wy) => ({ x: wx * cam.k + cam.x, y: wy * cam.k + cam.y });
+  var clampZoom = (k) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, k));
+  function zoomAt(cam, factor, sx, sy) {
+    const k = clampZoom(cam.k * factor);
+    const f = k / cam.k;
+    return { x: sx - (sx - cam.x) * f, y: sy - (sy - cam.y) * f, k };
+  }
+  var panBy = (cam, dx, dy) => ({ x: cam.x + dx, y: cam.y + dy, k: cam.k });
+  function fit(bounds2, w, h, pad = 60, maxK = 1.2) {
+    if (!bounds2 || !(bounds2.x1 > bounds2.x0) || !(bounds2.y1 > bounds2.y0) || w <= 0 || h <= 0) return { x: w / 2, y: h / 2, k: 1 };
+    const bw = bounds2.x1 - bounds2.x0, bh = bounds2.y1 - bounds2.y0;
+    const k = clampZoom(Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh, maxK));
+    return { x: w / 2 - (bounds2.x0 + bw / 2) * k, y: h / 2 - (bounds2.y0 + bh / 2) * k, k };
+  }
+  var centreOn = (cam, p, w, h) => ({ x: w / 2 - p.x * cam.k, y: h / 2 - p.y * cam.k, k: cam.k });
+  function lerpCamera(a, b, t) {
+    const k = a.k * Math.pow(b.k / a.k, t);
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, k };
+  }
+  function wheel(cam, e, sx, sy) {
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (e.ctrlKey || e.metaKey) return zoomAt(cam, Math.exp(-dy * 25e-4), sx, sy);
+    if (e.shiftKey && !dx) return panBy(cam, -dy, 0);
+    return panBy(cam, -dx, -dy);
+  }
+
+  // app/js/themagic/render.js
+  var SVG = "http://www.w3.org/2000/svg";
+  var plural7 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function createRenderer({ layer, ink }) {
+    const gBranches = ink.querySelector(".tm-branches");
+    const gStrings = ink.querySelector(".tm-strings");
+    const nodes = /* @__PURE__ */ new Map();
+    const strings = /* @__PURE__ */ new Map();
+    const branches = /* @__PURE__ */ new Map();
+    function bubbleHtml(t) {
+      const meta = [plural7(t.codeIds.length, "code", "codes")];
+      if (t.childIds.length) meta.push(plural7(t.childIds.length, "subtheme", "subthemes"));
+      return `<div class="tm-bubble-gloss"></div>
+      <div class="tm-bubble-name">${escapeHtml(t.name)}</div>
+      <div class="tm-bubble-meta">${escapeHtml(meta.join(" · "))}<br>${escapeHtml(plural7(t.passages || 0, "passage", "passages"))}</div>
+      <div class="tm-bubble-ring"></div>`;
+    }
+    function chipHtml(c) {
+      return `<span class="tm-chip-dot" style="background:${safeColor(c.color)}"></span><span class="tm-chip-name">${escapeHtml(c.name)}</span><span class="tm-chip-count">${c.count || ""}</span>`;
+    }
+    function makeNode(key, cls, attrs) {
+      const el2 = document.createElement("div");
+      el2.className = "tm-node";
+      el2.dataset.key = key;
+      const inner = document.createElement("div");
+      inner.className = cls;
+      for (const [k, v] of Object.entries(attrs)) inner.setAttribute(k, v);
+      el2.appendChild(inner);
+      layer.appendChild(el2);
+      return { el: el2, inner, sig: "" };
+    }
+    function svgPath(cls, parent) {
+      const p = document.createElementNS(SVG, "path");
+      p.setAttribute("class", cls);
+      p.setAttribute("pathLength", "100");
+      parent.appendChild(p);
+      return p;
+    }
+    return {
+      nodes,
+      strings,
+      branches,
+      /**
+       * Make the DOM match the model. Returns what appeared and disappeared, so
+       * the caller can animate it.
+       */
+      sync(model) {
+        const added = { themes: [], codes: [], strings: [], branches: [] };
+        const removed = { themes: [], codes: [], strings: [], branches: [] };
+        const want = /* @__PURE__ */ new Set();
+        for (const t of model.themes) {
+          const key = `t:${t.id}`;
+          want.add(key);
+          let n = nodes.get(key);
+          if (!n) {
+            n = makeNode(key, "tm-bubble", { tabindex: "0", role: "button", "data-theme-id": t.id });
+            nodes.set(key, n);
+            added.themes.push(t.id);
+          }
+          const color2 = safeColor(t.color, "#8B5CF6");
+          const sig = `${t.name}|${color2}|${t.r}|${t.codeIds.length}|${t.childIds.length}|${t.passages}|${t.depth}`;
+          if (n.sig !== sig) {
+            n.sig = sig;
+            n.inner.innerHTML = bubbleHtml(t);
+            n.inner.style.setProperty("--c", color2);
+            n.inner.style.setProperty("--ink", readableText(color2));
+            n.inner.style.width = n.inner.style.height = `${2 * t.r}px`;
+            n.inner.style.margin = `${-t.r}px 0 0 ${-t.r}px`;
+            n.inner.classList.toggle("tm-sub", t.depth > 0);
+            n.inner.setAttribute("aria-label", `Theme ${t.name}: ${plural7(t.codeIds.length, "code", "codes")}, ${plural7(t.passages || 0, "passage", "passages")}${t.childIds.length ? `, ${plural7(t.childIds.length, "subtheme", "subthemes")}` : ""}`);
+          }
+        }
+        for (const c of model.codes) {
+          if (!c.onMap) continue;
+          const key = `c:${c.id}`;
+          want.add(key);
+          let n = nodes.get(key);
+          if (!n) {
+            n = makeNode(key, "tm-chip", { tabindex: "0", role: "button", "data-code-id": c.id });
+            nodes.set(key, n);
+            added.codes.push(c.id);
+          }
+          const sig = `${c.name}|${c.color}|${c.count}|${c.w}|${c.themeIds.length}`;
+          if (n.sig !== sig) {
+            n.sig = sig;
+            n.inner.innerHTML = chipHtml(c);
+            n.inner.style.width = `${c.w}px`;
+            n.inner.style.height = `${c.h}px`;
+            n.inner.style.margin = `${-c.h / 2}px 0 0 ${-c.w / 2}px`;
+            n.inner.title = c.name;
+            n.inner.setAttribute("aria-label", `Code ${c.name}: ${plural7(c.count || 0, "passage", "passages")}${c.themeIds.length ? `, in ${plural7(c.themeIds.length, "theme", "themes")}` : ", not in a theme"}`);
+          }
+          n.inner.classList.toggle("tm-loose", !c.themeIds.length);
+        }
+        for (const [key, n] of nodes) {
+          if (want.has(key)) continue;
+          nodes.delete(key);
+          (key.startsWith("t:") ? removed.themes : removed.codes).push({ id: key.slice(2), el: n.el });
+        }
+        const wantS = /* @__PURE__ */ new Set();
+        for (const s of model.strings) {
+          wantS.add(s.id);
+          if (strings.has(s.id)) continue;
+          const p = svgPath("tm-string", gStrings);
+          p.dataset.theme = s.themeId;
+          p.dataset.code = s.codeId;
+          strings.set(s.id, p);
+          added.strings.push(s.id);
+        }
+        for (const [id, p] of strings) if (!wantS.has(id)) {
+          strings.delete(id);
+          removed.strings.push({ id, el: p });
+        }
+        const wantB = /* @__PURE__ */ new Set();
+        for (const b of model.branches) {
+          wantB.add(b.id);
+          if (branches.has(b.id)) continue;
+          const p = svgPath("tm-branch", gBranches);
+          p.dataset.theme = b.childId;
+          p.dataset.parent = b.parentId;
+          branches.set(b.id, p);
+          added.branches.push(b.id);
+        }
+        for (const [id, p] of branches) if (!wantB.has(id)) {
+          branches.delete(id);
+          removed.branches.push({ id, el: p });
+        }
+        for (const s of model.strings) strings.get(s.id).style.stroke = safeColor(model.themeById.get(s.themeId)?.color, "#8B5CF6");
+        for (const b of model.branches) branches.get(b.id).style.stroke = safeColor(model.themeById.get(b.parentId)?.color, "#8B5CF6");
+        return { added, removed };
+      },
+      move(key, x3, y) {
+        const n = nodes.get(key);
+        if (n) n.el.style.transform = `translate3d(${x3.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      },
+      inner: (key) => nodes.get(key)?.inner || null,
+      clear() {
+        for (const n of nodes.values()) n.el.remove();
+        for (const p of strings.values()) p.remove();
+        for (const p of branches.values()) p.remove();
+        nodes.clear();
+        strings.clear();
+        branches.clear();
+      }
+    };
+  }
+
+  // app/js/themagic/gestures.js
+  var THRESHOLD = 4;
+  function attachGestures(stage, h) {
+    let press = null;
+    const local = (e) => {
+      const r = stage.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY };
+    };
+    function onDown(e) {
+      if (press) return;
+      if (e.button !== void 0 && e.button !== 0) return;
+      if (e.target.closest(".tm-ui")) return;
+      const hit = h.hit(e.target);
+      const p = local(e);
+      press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, t: performance.now(), vx: 0, vy: 0 };
+      document.addEventListener("pointermove", onMove, true);
+      document.addEventListener("pointerup", onUp, true);
+      document.addEventListener("pointercancel", onCancel, true);
+      document.addEventListener("keydown", onKey, true);
+      if (hit.kind !== "empty") e.preventDefault();
+    }
+    function onMove(e) {
+      if (!press || press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId) return;
+      const p = local(e);
+      if (!press.started) {
+        if (Math.hypot(p.x - press.sx, p.y - press.sy) < THRESHOLD) return;
+        press.started = true;
+        const wantsDrag = press.hit.kind === "chip" || press.hit.kind === "bubble";
+        press.mode = wantsDrag && h.dragStart(press.hit, { x: press.sx, y: press.sy }, e) ? "drag" : "pan";
+        if (press.mode === "pan") stage.classList.add("tm-panning");
+      }
+      const now = performance.now();
+      const dt = Math.max(1, now - press.t);
+      press.vx = 0.7 * press.vx + 0.3 * ((p.x - press.last.x) / dt);
+      press.vy = 0.7 * press.vy + 0.3 * ((p.y - press.last.y) / dt);
+      press.t = now;
+      if (press.mode === "drag") h.dragMove(p, e);
+      else h.pan(p.x - press.last.x, p.y - press.last.y);
+      press.last = p;
+    }
+    function finish() {
+      document.removeEventListener("pointermove", onMove, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onCancel, true);
+      document.removeEventListener("keydown", onKey, true);
+      stage.classList.remove("tm-panning");
+      press = null;
+    }
+    function onUp(e) {
+      if (!press) return;
+      const p = local(e);
+      const pr = press;
+      finish();
+      if (!pr.started) {
+        h.click(pr.hit, e);
+        return;
+      }
+      if (pr.mode === "drag") h.dragEnd(p, e, false);
+      else h.panEnd(pr.vx * 16, pr.vy * 16);
+    }
+    function onCancel() {
+      if (!press) return;
+      const pr = press;
+      finish();
+      if (pr.started && pr.mode === "drag") h.dragEnd(pr.last, null, true);
+    }
+    function onKey(e) {
+      if (e.key === "Escape" && press) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      } else if (press?.mode === "drag" && (e.key === "Alt" || e.key === "Shift")) h.dragModifiers?.(e);
+    }
+    function onWheel(e) {
+      if (e.target.closest(".tm-ui")) return;
+      e.preventDefault();
+      const p = local(e);
+      h.wheel(e, p.x, p.y);
+    }
+    stage.addEventListener("pointerdown", onDown);
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    stage.addEventListener("dblclick", (e) => {
+      if (!e.target.closest(".tm-ui")) h.dblclick(h.hit(e.target), local(e), e);
+    });
+    stage.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".tm-ui")) return;
+      e.preventDefault();
+      h.context(h.hit(e.target), e);
+    });
+    return {
+      get active() {
+        return !!press?.started;
+      },
+      cancel: onCancel
+    };
+  }
+
+  // app/js/themagic/fx.js
+  var SVG2 = "http://www.w3.org/2000/svg";
+  var SPRING_OUT = "cubic-bezier(.22,1.4,.36,1)";
+  var done = (anim, fn) => {
+    if (anim) anim.onfinish = anim.oncancel = fn;
+    else fn();
+  };
+  function pop(inner, reduced, big = false) {
+    if (!inner?.animate) return;
+    if (reduced) {
+      inner.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 160 });
+      return;
+    }
+    inner.animate([{ scale: big ? "0.4" : "0.7" }, { scale: big ? "1.12" : "1.14", offset: 0.55 }, { scale: "1" }], { duration: big ? 560 : 420, easing: SPRING_OUT });
+  }
+  function shake(inner, reduced) {
+    if (!inner?.animate || reduced) return;
+    inner.animate([{ translate: "0 0" }, { translate: "-6px 0" }, { translate: "5px 0" }, { translate: "-3px 0" }, { translate: "0 0" }], { duration: 360, easing: "ease-out" });
+  }
+  function ripple(inner, reduced) {
+    if (!inner || reduced) return;
+    const r = document.createElement("div");
+    r.className = "tm-ripple";
+    inner.appendChild(r);
+    done(r.animate([{ scale: "1", opacity: 0.55 }, { scale: "1.45", opacity: 0 }], { duration: 650, easing: "cubic-bezier(.2,.7,.3,1)" }), () => r.remove());
+  }
+  function sparks(fx, x3, y, color2, reduced, n = 7) {
+    if (!fx || reduced) return;
+    for (let i2 = 0; i2 < n; i2++) {
+      const c = document.createElementNS(SVG2, "circle");
+      c.setAttribute("cx", x3);
+      c.setAttribute("cy", y);
+      c.setAttribute("r", String(2 + i2 % 3 * 0.8));
+      c.setAttribute("class", "tm-spark");
+      c.style.fill = color2;
+      fx.appendChild(c);
+      const a = i2 / n * Math.PI * 2 + 0.4, d = 22 + i2 % 3 * 10;
+      done(c.animate([{ transform: "translate(0,0)", opacity: 1 }, { transform: `translate(${Math.cos(a) * d}px, ${Math.sin(a) * d + 6}px)`, opacity: 0 }], { duration: 520 + i2 % 3 * 90, easing: "cubic-bezier(.1,.7,.3,1)" }), () => c.remove());
+    }
+  }
+  function snap(fx, d, color2, reduced) {
+    if (!fx || !d) return;
+    const p = document.createElementNS(SVG2, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("pathLength", "100");
+    p.setAttribute("class", "tm-string tm-snapping");
+    p.style.stroke = color2;
+    fx.appendChild(p);
+    if (reduced) {
+      done(p.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200 }), () => p.remove());
+      return;
+    }
+    done(p.animate([
+      { strokeDasharray: "50 0 50", opacity: 1 },
+      { strokeDasharray: "30 40 30", opacity: 0.9, offset: 0.25 },
+      { strokeDasharray: "4 92 4", opacity: 0 }
+    ], { duration: 460, easing: "cubic-bezier(.2,.8,.2,1)" }), () => p.remove());
+  }
+  function drawOn(path, reduced, delay = 0) {
+    if (!path?.animate || reduced) return;
+    path.animate([{ strokeDasharray: "0 100" }, { strokeDasharray: "100 0" }], { duration: 380, delay, easing: "cubic-bezier(.3,.8,.3,1)", fill: "backwards" });
+  }
+  function vanish(el2, reduced) {
+    const inner = el2.firstElementChild || el2;
+    if (!inner.animate || reduced) {
+      el2.remove();
+      return;
+    }
+    el2.style.pointerEvents = "none";
+    done(inner.animate([{ scale: "1", opacity: 1 }, { scale: "0.3", opacity: 0 }], { duration: 260, easing: "ease-in" }), () => el2.remove());
+  }
+  function bloom(renderer, model, lay, reduced) {
+    const count = model.themes.length + model.codes.filter((c) => c.onMap).length;
+    if (reduced || count > 250) return;
+    let cx = 0, cy = 0, n = 0;
+    for (const p of lay.themes.values()) {
+      cx += p.x;
+      cy += p.y;
+      n++;
+    }
+    if (n) {
+      cx /= n;
+      cy /= n;
+    }
+    const delayOf = (p) => Math.min(520, Math.sqrt((p.x - cx) ** 2 + (p.y - cy) ** 2) * 0.35);
+    for (const t of model.themes) {
+      const inner = renderer.inner(`t:${t.id}`);
+      const p = lay.themes.get(t.id);
+      if (!inner || !p) continue;
+      inner.animate([{ scale: "0", opacity: 0 }, { scale: "1.08", opacity: 1, offset: 0.6 }, { scale: "1", opacity: 1 }], { duration: 640, delay: delayOf(p), easing: SPRING_OUT, fill: "backwards" });
+    }
+    for (const c of model.codes) {
+      const inner = renderer.inner(`c:${c.id}`);
+      const p = lay.codes.get(c.id);
+      if (!inner || !p) continue;
+      inner.animate([{ scale: "0", opacity: 0 }, { scale: "1.1", opacity: 1, offset: 0.6 }, { scale: "1", opacity: 1 }], { duration: 480, delay: 260 + delayOf(p), easing: SPRING_OUT, fill: "backwards" });
+    }
+    for (const s of model.strings) {
+      const p = renderer.strings.get(s.id);
+      const q3 = lay.codes.get(s.codeId);
+      if (p && q3) drawOn(p, false, 200 + delayOf(q3));
+    }
+    for (const b of model.branches) {
+      const p = renderer.branches.get(b.id);
+      const q3 = lay.themes.get(b.childId);
+      if (p && q3) drawOn(p, false, 120 + delayOf(q3));
+    }
+  }
+  function toast(container, text, { action = null, onAction = null, ms = 8e3 } = {}) {
+    if (!container) return null;
+    const el2 = document.createElement("div");
+    el2.className = "tm-toast";
+    el2.setAttribute("role", "status");
+    const span = document.createElement("span");
+    span.textContent = text;
+    el2.appendChild(span);
+    if (action && onAction) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tm-toast-action";
+      b.textContent = action;
+      b.addEventListener("click", () => {
+        onAction();
+        close2();
+      });
+      el2.appendChild(b);
+    }
+    container.appendChild(el2);
+    while (container.children.length > 3) container.firstElementChild.remove();
+    el2.animate?.([{ translate: "0 12px", opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+    let timer = setTimeout(close2, ms);
+    el2.addEventListener("mouseenter", () => clearTimeout(timer));
+    el2.addEventListener("mouseleave", () => {
+      timer = setTimeout(close2, 3e3);
+    });
+    function close2() {
+      clearTimeout(timer);
+      if (!el2.isConnected) return;
+      done(el2.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }), () => el2.remove());
+    }
+    return { close: close2 };
+  }
+  function announce(live, text) {
+    if (!live) return;
+    live.textContent = "";
+    setTimeout(() => {
+      live.textContent = text;
+    }, 30);
+  }
+
+  // app/js/themagic/dock.js
+  function createDock(root, { onDragStart, onActivate, onContext }) {
+    root.innerHTML = `
+    <div class="tm-dock-head">
+      <input type="search" class="search-input tm-dock-search" placeholder="Find a code…" aria-label="Find a code" />
+    </div>
+    <div class="tm-dock-body" role="listbox" aria-multiselectable="true" aria-label="Codes"></div>
+    <p class="tm-dock-tip">Drag codes onto the map. Shift- or ⌘-click to pick several.</p>`;
+    const search = root.querySelector(".tm-dock-search");
+    const body = root.querySelector(".tm-dock-body");
+    const selected = /* @__PURE__ */ new Set();
+    let model = null;
+    let lastClicked = null;
+    const closed = /* @__PURE__ */ new Set();
+    function render() {
+      if (!model) return;
+      const q3 = search.value.trim().toLowerCase();
+      const rows = model.dock.map((d) => ({ ...d, c: model.codeById.get(d.id) })).filter((r) => r.c && (!q3 || r.c.name.toLowerCase().includes(q3)));
+      const off = rows.filter((r) => !r.c.onMap), on = rows.filter((r) => r.c.onMap);
+      const row = (r) => {
+        const dots = r.c.themeIds.slice(0, 4).map((t) => `<span class="tm-dock-tdot" style="background:${safeColor(model.themeById.get(t)?.color, "#8B5CF6")}" title="${escapeAttr(model.themeById.get(t)?.name || "")}"></span>`).join("");
+        return `<div class="tm-dock-row${selected.has(r.c.id) ? " selected" : ""}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="0" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q3 ? 0 : r.depth}">
+        <span class="tm-chip-dot" style="background:${safeColor(r.c.color)}"></span>
+        <span class="tm-dock-name">${escapeHtml(r.c.name)}</span>
+        <span class="tm-dock-tdots">${dots}</span>
+        <span class="tm-dock-count">${r.c.count || ""}</span>
+      </div>`;
+      };
+      const section = (key, title, list3, empty) => `
+      <button type="button" class="tm-dock-section${closed.has(key) ? " closed" : ""}" data-section="${key}" aria-expanded="${!closed.has(key)}">${title} <span>${list3.length}</span></button>
+      <div class="tm-dock-list${closed.has(key) ? " hidden" : ""}">${list3.length ? list3.map(row).join("") : `<div class="tm-dock-empty">${empty}</div>`}</div>`;
+      body.innerHTML = section("off", "Not on the map", off, q3 ? "No matches." : model.dock.length ? "Every code is on the map." : "No codes yet. Make codes in the Workspace, then sort them here.") + section("on", "On the map", on, q3 ? "No matches." : "Nothing yet.");
+    }
+    search.addEventListener("input", render);
+    body.addEventListener("click", (e) => {
+      const sec = e.target.closest(".tm-dock-section");
+      if (sec) {
+        const k = sec.dataset.section;
+        if (closed.has(k)) closed.delete(k);
+        else closed.add(k);
+        render();
+        return;
+      }
+      const r = e.target.closest(".tm-dock-row");
+      if (!r) return;
+      const id = r.dataset.codeId;
+      if (e.shiftKey && lastClicked) {
+        const ids2 = [...body.querySelectorAll(".tm-dock-row")].map((x3) => x3.dataset.codeId);
+        const a = ids2.indexOf(lastClicked), b = ids2.indexOf(id);
+        if (a >= 0 && b >= 0) for (const x3 of ids2.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(x3);
+      } else if (e.metaKey || e.ctrlKey) {
+        if (selected.has(id)) selected.delete(id);
+        else selected.add(id);
+      } else {
+        selected.clear();
+        selected.add(id);
+        onActivate?.(id);
+      }
+      lastClicked = id;
+      render();
+    });
+    body.addEventListener("keydown", (e) => {
+      const r = e.target.closest(".tm-dock-row");
+      if (!r) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onActivate?.(r.dataset.codeId, { keyboard: true });
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const rows = [...body.querySelectorAll(".tm-dock-row")];
+        rows[rows.indexOf(r) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+      }
+    });
+    body.addEventListener("contextmenu", (e) => {
+      const r = e.target.closest(".tm-dock-row");
+      if (!r) return;
+      e.preventDefault();
+      onContext?.(r.dataset.codeId, e);
+    });
+    body.addEventListener("pointerdown", (e) => {
+      const r = e.target.closest(".tm-dock-row");
+      if (!r || e.button !== void 0 && e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey) return;
+      const sx = e.clientX, sy = e.clientY;
+      const move = (ev) => {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+        cleanup();
+        const id = r.dataset.codeId;
+        const ids2 = selected.has(id) ? [...selected] : [id];
+        onDragStart(ids2, ev);
+      };
+      const cleanup = () => {
+        document.removeEventListener("pointermove", move, true);
+        document.removeEventListener("pointerup", cleanup, true);
+      };
+      document.addEventListener("pointermove", move, true);
+      document.addEventListener("pointerup", cleanup, true);
+    });
+    return {
+      update(m) {
+        model = m;
+        for (const id of [...selected]) if (!m.codeById.has(id)) selected.delete(id);
+        render();
+      },
+      clearSelection() {
+        selected.clear();
+        render();
+      },
+      focusSearch() {
+        search.focus();
+        search.select();
+      },
+      get query() {
+        return search.value.trim().toLowerCase();
+      },
+      get selected() {
+        return [...selected];
+      }
+    };
+  }
+
+  // app/js/themagic/inspector.js
+  var MAX_PASSAGES = 120;
+  var plural8 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function createInspector(root, { state: state2, actions, readOnly, hold, movedBy }) {
+    let current = null;
+    let model = null;
+    let release = null;
+    root.addEventListener("focusin", (e) => {
+      if (e.target.matches("input, textarea, select") && !release) release = hold();
+    });
+    root.addEventListener("focusout", (e) => {
+      if (!e.target.matches("input, textarea, select")) return;
+      setTimeout(() => {
+        if (!root.contains(document.activeElement) || !document.activeElement.matches("input, textarea, select")) {
+          release?.();
+          release = null;
+        }
+      }, 0);
+    });
+    function passagesHtml(codeIds) {
+      const codings = state2.get("codings") || {};
+      const titles = new Map((state2.get("sources.manifest") || []).map((s) => [s.id, s.title]));
+      const want = new Set(codeIds);
+      const byCode = new Map(codeIds.map((c) => [c, []]));
+      let total = 0;
+      for (const [sourceId, coding] of Object.entries(codings)) {
+        for (const seg of coding?.segments || []) if (want.has(seg.codeId)) {
+          byCode.get(seg.codeId).push({ seg, sourceId });
+          total++;
+        }
+      }
+      if (!total) return '<p class="tm-insp-empty">No coded passages yet.</p>';
+      let shown = 0;
+      const groups = [];
+      for (const [codeId, list3] of byCode) {
+        if (!list3.length || shown >= MAX_PASSAGES) continue;
+        const c = model.codeById.get(codeId);
+        const items = list3.slice(0, Math.max(0, MAX_PASSAGES - shown)).map(({ seg, sourceId }) => {
+          shown++;
+          const text = String(seg.text || "").replace(/\s+/g, " ").trim();
+          return `<button type="button" class="tm-passage" data-source-id="${escapeAttr(sourceId)}" data-segment-id="${escapeAttr(seg.id)}" data-code-id="${escapeAttr(codeId)}">
+          <span class="tm-passage-text">${escapeHtml(text.length > 220 ? `${text.slice(0, 220)}…` : text)}</span>
+          <span class="tm-passage-doc">${escapeHtml(titles.get(sourceId) || "Document")}</span></button>`;
+        }).join("");
+        groups.push(`<div class="tm-passage-group"><div class="tm-passage-code"><span class="tm-chip-dot" style="background:${safeColor(c?.color)}"></span>${escapeHtml(c?.name || "")} <span>${list3.length}</span></div>${items}</div>`);
+      }
+      return `${groups.join("")}${total > shown ? `<p class="tm-insp-empty">${total - shown} more not shown.</p>` : ""}`;
+    }
+    const swatches = (palette, color2) => {
+      const c = safeColor(color2, palette[0]);
+      const list3 = palette.includes(c) ? palette : [...palette, c];
+      return `<div class="tm-insp-swatches" role="radiogroup" aria-label="Colour">${list3.map((x3) => `<button type="button" class="color-swatch${x3 === c ? " selected" : ""}" data-color="${x3}" style="background:${x3}" role="radio" aria-checked="${x3 === c}" aria-label="Colour ${x3}"></button>`).join("")}</div>`;
+    };
+    function render() {
+      if (!current || !model) {
+        root.classList.add("hidden");
+        return;
+      }
+      const ro = readOnly();
+      const dis = ro ? "disabled" : "";
+      const moved = movedBy(current.kind, current.id);
+      if (current.kind === "theme") {
+        const t = model.themeById.get(current.id);
+        if (!t) {
+          close2();
+          return;
+        }
+        const family = new Set(familyOf(model, t.id));
+        const parents = model.themes.filter((x3) => !family.has(x3.id));
+        root.innerHTML = `
+        <div class="tm-insp-head" style="--c:${safeColor(t.color)}">
+          <span class="tm-insp-swatch"></span>
+          <input class="tm-insp-name" value="${escapeAttr(t.name)}" aria-label="Theme name" ${dis} />
+          <button type="button" class="tm-insp-close" aria-label="Close">×</button>
+        </div>
+        <div class="tm-insp-body">
+          ${t.parentId ? `<p class="tm-insp-path">${escapeHtml(pathName(model, t.id))}</p>` : ""}
+          <label class="tm-insp-label">Definition</label>
+          <textarea class="tm-insp-desc" rows="3" placeholder="What this theme is about, and what belongs in it…" ${dis}>${escapeHtml(t.description)}</textarea>
+          <label class="tm-insp-label">Colour</label>
+          ${swatches(THEME_COLORS, t.color)}
+          <label class="tm-insp-label" for="tm-insp-parent">Part of</label>
+          <select id="tm-insp-parent" class="tm-insp-parent" ${dis}>
+            <option value="">— none (a top-level theme) —</option>
+            ${parents.map((p) => `<option value="${escapeAttr(p.id)}"${p.id === t.parentId ? " selected" : ""}>${escapeHtml(pathName(model, p.id))}</option>`).join("")}
+          </select>
+          <label class="tm-insp-label">Codes <span>${t.codeIds.length}</span></label>
+          <div class="tm-insp-chips">${t.codeIds.map((cid) => {
+          const c = model.codeById.get(cid);
+          return `<span class="tm-insp-chip"><button type="button" class="tm-insp-link" data-inspect-code="${escapeAttr(cid)}"><span class="tm-chip-dot" style="background:${safeColor(c?.color)}"></span>${escapeHtml(c?.name || "")}</button>${ro ? "" : `<button type="button" class="tm-insp-x" data-untie="${escapeAttr(cid)}" aria-label="Take ${escapeAttr(c?.name || "")} out of this theme">×</button>`}</span>`;
+        }).join("") || '<span class="tm-insp-empty">No codes yet: drop some on the bubble.</span>'}</div>
+          ${t.childIds.length ? `<label class="tm-insp-label">Subthemes</label><div class="tm-insp-chips">${t.childIds.map((id) => `<button type="button" class="tm-insp-link tm-insp-sub" data-inspect-theme="${escapeAttr(id)}" style="--c:${safeColor(model.themeById.get(id)?.color)}">${escapeHtml(model.themeById.get(id)?.name || "")}</button>`).join("")}</div>` : ""}
+          <label class="tm-insp-label">Passages${t.childIds.length ? " (incl. subthemes)" : ""} <span>${t.passages || 0}</span></label>
+          <div class="tm-insp-passages">${passagesHtml(t.allCodeIds)}</div>
+          ${moved ? `<p class="tm-insp-moved">Moved on the map by ${escapeHtml(moved)}</p>` : ""}
+        </div>`;
+      } else {
+        const c = model.codeById.get(current.id);
+        if (!c) {
+          close2();
+          return;
+        }
+        root.innerHTML = `
+        <div class="tm-insp-head tm-insp-code" style="--c:${safeColor(c.color)}">
+          <span class="tm-insp-swatch"></span>
+          <input class="tm-insp-name" value="${escapeAttr(c.name)}" aria-label="Code name" ${dis} />
+          <button type="button" class="tm-insp-close" aria-label="Close">×</button>
+        </div>
+        <div class="tm-insp-body">
+          <label class="tm-insp-label">Description</label>
+          <textarea class="tm-insp-desc" rows="3" placeholder="Describe this code…" ${dis}>${escapeHtml(c.description)}</textarea>
+          <label class="tm-insp-label">Colour</label>
+          ${swatches(CODE_COLORS, c.color)}
+          <label class="tm-insp-label">In themes <span>${c.themeIds.length}</span></label>
+          <div class="tm-insp-chips">${c.themeIds.map((tid) => {
+          const t = model.themeById.get(tid);
+          return `<span class="tm-insp-chip"><button type="button" class="tm-insp-link tm-insp-sub" data-inspect-theme="${escapeAttr(tid)}" style="--c:${safeColor(t?.color)}">${escapeHtml(pathName(model, tid))}</button>${ro ? "" : `<button type="button" class="tm-insp-x" data-untie-theme="${escapeAttr(tid)}" aria-label="Take it out of ${escapeAttr(t?.name || "")}">×</button>`}</span>`;
+        }).join("") || '<span class="tm-insp-empty">Not in a theme yet.</span>'}</div>
+          ${ro ? "" : '<button type="button" class="btn btn-small tm-insp-add">Add to a theme…</button>'}
+          <label class="tm-insp-label">Passages <span>${c.count || 0}</span></label>
+          <div class="tm-insp-passages">${passagesHtml([c.id])}</div>
+          ${moved ? `<p class="tm-insp-moved">Moved on the map by ${escapeHtml(moved)}</p>` : ""}
+        </div>`;
+      }
+      root.classList.remove("hidden");
+      wire();
+    }
+    function wire() {
+      const { kind, id } = current;
+      root.querySelector(".tm-insp-close").addEventListener("click", close2);
+      const name = root.querySelector(".tm-insp-name");
+      const commitName = () => {
+        const v = name.value.trim();
+        if (v && v !== (kind === "theme" ? model.themeById.get(id)?.name : model.codeById.get(id)?.name)) actions.rename(kind, id, v);
+      };
+      name.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          name.blur();
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close2();
+        }
+      });
+      name.addEventListener("change", commitName);
+      const desc = root.querySelector(".tm-insp-desc");
+      desc.addEventListener("change", () => actions.describe(kind, id, desc.value.trim()));
+      root.querySelectorAll(".tm-insp-swatches .color-swatch").forEach((b) => b.addEventListener("click", () => {
+        if (!readOnly()) actions.recolour(kind, id, b.dataset.color);
+      }));
+      root.querySelector(".tm-insp-parent")?.addEventListener("change", (e) => actions.setParent(id, e.target.value || null));
+      root.querySelectorAll("[data-untie]").forEach((b) => b.addEventListener("click", () => actions.untie(id, b.dataset.untie)));
+      root.querySelectorAll("[data-untie-theme]").forEach((b) => b.addEventListener("click", () => actions.untie(b.dataset.untieTheme, id)));
+      root.querySelectorAll("[data-inspect-code]").forEach((b) => b.addEventListener("click", () => show2("code", b.dataset.inspectCode)));
+      root.querySelectorAll("[data-inspect-theme]").forEach((b) => b.addEventListener("click", () => show2("theme", b.dataset.inspectTheme)));
+      root.querySelector(".tm-insp-add")?.addEventListener("click", (e) => actions.pickTheme(id, e.currentTarget));
+      root.querySelectorAll(".tm-passage").forEach((b) => b.addEventListener("click", () => actions.openPassage(b.dataset)));
+    }
+    function show2(kind, id) {
+      current = { kind, id };
+      render();
+      actions.focusItem?.(kind, id);
+    }
+    function close2() {
+      release?.();
+      release = null;
+      current = null;
+      root.classList.add("hidden");
+      root.innerHTML = "";
+      actions.closed?.();
+    }
+    return {
+      show: show2,
+      close: close2,
+      get current() {
+        return current;
+      },
+      /** The map changed: redraw, unless something is being typed here. */
+      update(m) {
+        model = m;
+        if (!current) return;
+        if (root.contains(document.activeElement) && document.activeElement.matches("input, textarea, select")) return;
+        render();
+      },
+      describeCounts: (t) => `${plural8(t.codeIds.length, "code", "codes")}`
+    };
+  }
+
+  // app/js/themagic/menus.js
+  function openMenu(items, x3, y) {
+    const menu = document.getElementById("context-menu");
+    if (!menu) return;
+    menu.innerHTML = items.map((it, i2) => it.sep ? '<div class="context-menu-sep"></div>' : `<div class="context-menu-item${it.danger ? " danger" : ""}" data-i="${i2}" role="menuitem" tabindex="-1">${escapeHtml(it.label)}</div>`).join("");
+    menu.style.left = `${Math.min(x3, window.innerWidth - 220)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - 30 * items.length - 16)}px`;
+    menu.classList.remove("hidden");
+    menu.querySelectorAll(".context-menu-item").forEach((el2) => el2.addEventListener("click", (e) => {
+      e.stopPropagation();
+      menu.classList.add("hidden");
+      items[Number(el2.dataset.i)]?.run?.();
+    }, { once: true }));
+    menu.querySelector(".context-menu-item")?.focus();
+    const onKey = (e) => {
+      if (menu.classList.contains("hidden")) {
+        document.removeEventListener("keydown", onKey, true);
+        return;
+      }
+      const all = [...menu.querySelectorAll(".context-menu-item")];
+      const i2 = all.indexOf(document.activeElement);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        menu.classList.add("hidden");
+        document.removeEventListener("keydown", onKey, true);
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        all[(i2 + 1) % all.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        all[(i2 - 1 + all.length) % all.length]?.focus();
+      } else if (e.key === "Enter" && i2 >= 0) {
+        e.preventDefault();
+        all[i2].click();
+        document.removeEventListener("keydown", onKey, true);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+  }
+  function pickTheme({ title, themes, x: x3, y, hold, allowNone = null }) {
+    return new Promise((resolve) => {
+      document.querySelector(".tm-picker")?.remove();
+      const release = hold?.();
+      const el2 = document.createElement("div");
+      el2.className = "tm-picker tm-ui";
+      el2.setAttribute("role", "dialog");
+      el2.setAttribute("aria-label", title);
+      el2.innerHTML = `<div class="tm-picker-title">${escapeHtml(title)}</div>
+      <input type="search" class="search-input tm-picker-search" placeholder="Find a theme…" aria-label="Find a theme" />
+      <div class="tm-picker-list" role="listbox"></div>`;
+      document.body.appendChild(el2);
+      const list3 = el2.querySelector(".tm-picker-list");
+      const search = el2.querySelector(".tm-picker-search");
+      const render = () => {
+        const q3 = search.value.trim().toLowerCase();
+        const rows = themes.filter((t) => !q3 || t.path.toLowerCase().includes(q3));
+        list3.innerHTML = (allowNone ? `<button type="button" class="tm-picker-row" data-id="" role="option">${escapeHtml(allowNone)}</button>` : "") + (rows.length ? rows.map((t) => `<button type="button" class="tm-picker-row" data-id="${escapeAttr(t.id)}" role="option" style="--d:${q3 ? 0 : t.depth}"><span class="tm-chip-dot" style="background:${safeColor(t.color, "#8B5CF6")}"></span>${escapeHtml(q3 ? t.path : t.name)}</button>`).join("") : '<div class="tm-dock-empty">No themes to choose.</div>');
+      };
+      render();
+      const r = el2.getBoundingClientRect();
+      el2.style.left = `${Math.max(8, Math.min(x3, window.innerWidth - r.width - 8))}px`;
+      el2.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+      search.focus();
+      let finished = false;
+      const finish = (v) => {
+        if (finished) return;
+        finished = true;
+        el2.remove();
+        document.removeEventListener("pointerdown", outside, true);
+        release?.();
+        resolve(v);
+      };
+      const outside = (e) => {
+        if (!el2.contains(e.target)) finish(null);
+      };
+      setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+      search.addEventListener("input", render);
+      el2.addEventListener("click", (e) => {
+        const b = e.target.closest(".tm-picker-row");
+        if (b) finish(b.dataset.id || "");
+      });
+      el2.addEventListener("keydown", (e) => {
+        const rows = [...list3.querySelectorAll(".tm-picker-row")];
+        const i2 = rows.indexOf(document.activeElement);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          rows[Math.min(rows.length - 1, i2 + 1)]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (i2 <= 0) search.focus();
+          else rows[i2 - 1]?.focus();
+        } else if (e.key === "Enter" && document.activeElement === search) {
+          e.preventDefault();
+          rows[0]?.click();
+        }
+      });
+    });
+  }
+
+  // app/js/themagic/export-image.js
+  var FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+  var MAX_SIDE = 8192;
+  var MAX_PIXELS = 4e7;
+  var x2 = (s) => escapeHtml(s);
+  function wrap(text, per, lines) {
+    const words = String(text || "").split(/\s+/).filter(Boolean);
+    const out = [];
+    let cur = "";
+    for (const w of words) {
+      if (!cur) cur = w;
+      else if ((cur + " " + w).length <= per) cur += " " + w;
+      else {
+        out.push(cur);
+        cur = w;
+      }
+    }
+    if (cur) out.push(cur);
+    const fit2 = out.map((l) => l.length > per ? `${l.slice(0, per - 1)}…` : l);
+    if (fit2.length > lines) {
+      fit2.length = lines;
+      fit2[lines - 1] = `${fit2[lines - 1].slice(0, per - 1)}…`;
+    }
+    return fit2.length ? fit2 : [""];
+  }
+  function mapToSvg(model, pos2, { area = null, background = "white", counts = true, title = "Thematic map" } = {}) {
+    let b = area;
+    if (!b) {
+      b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const t of model.themes) {
+        const p = pos2(`t:${t.id}`);
+        if (p) {
+          b.x0 = Math.min(b.x0, p.x - t.r);
+          b.y0 = Math.min(b.y0, p.y - t.r);
+          b.x1 = Math.max(b.x1, p.x + t.r);
+          b.y1 = Math.max(b.y1, p.y + t.r);
+        }
+      }
+      for (const c of model.codes) {
+        const p = c.onMap && pos2(`c:${c.id}`);
+        if (p) {
+          b.x0 = Math.min(b.x0, p.x - c.w / 2);
+          b.y0 = Math.min(b.y0, p.y - c.h / 2);
+          b.x1 = Math.max(b.x1, p.x + c.w / 2);
+          b.y1 = Math.max(b.y1, p.y + c.h / 2);
+        }
+      }
+      if (!Number.isFinite(b.x0)) b = { x0: 0, y0: 0, x1: 400, y1: 300 };
+    }
+    const pad = 40;
+    const vx = Math.floor(b.x0 - pad), vy = Math.floor(b.y0 - pad);
+    const width = Math.ceil(b.x1 - b.x0 + 2 * pad), height = Math.ceil(b.y1 - b.y0 + 2 * pad);
+    const parts = [];
+    const grads = /* @__PURE__ */ new Map();
+    const grad = (color2) => {
+      if (!grads.has(color2)) grads.set(color2, `g${grads.size}`);
+      return grads.get(color2);
+    };
+    for (const br of model.branches) {
+      const P = model.themeById.get(br.parentId), C = model.themeById.get(br.childId);
+      const pp = pos2(`t:${br.parentId}`), cp = pos2(`t:${br.childId}`);
+      if (!pp || !cp) continue;
+      const d = dist(pp, cp) || 1;
+      const a = { x: pp.x + (cp.x - pp.x) / d * P.r, y: pp.y + (cp.y - pp.y) / d * P.r };
+      const e = { x: cp.x - (cp.x - pp.x) / d * C.r, y: cp.y - (cp.y - pp.y) / d * C.r };
+      parts.push(`<path d="${stringPath(a, e, 0)}" fill="none" stroke="${safeColor(P.color, "#8B5CF6")}" stroke-width="5" stroke-linecap="round" stroke-opacity="0.55"/>`);
+    }
+    for (const s of model.strings) {
+      const t = model.themeById.get(s.themeId), c = model.codeById.get(s.codeId);
+      const tp = pos2(`t:${s.themeId}`), cp = pos2(`c:${s.codeId}`);
+      if (!tp || !cp) continue;
+      const d = dist(tp, cp) || 1;
+      const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
+      const e = rectEdgeToward(cp, c.w, c.h, tp);
+      const L = dist(a, e), rest = restLength(t);
+      parts.push(`<path d="${stringPath(a, e, sag(rest, L))}" fill="none" stroke="${safeColor(t.color, "#8B5CF6")}" stroke-width="${Math.max(1, Math.min(2.2, 2.2 * rest / Math.max(L, 1))).toFixed(2)}" stroke-linecap="round" stroke-opacity="0.7"/>`);
+    }
+    for (const t of model.themesByDepth) {
+      const p = pos2(`t:${t.id}`);
+      if (!p) continue;
+      const color2 = safeColor(t.color, "#8B5CF6");
+      const ink = readableText(color2);
+      const fs = t.depth ? 13 : 15;
+      const per = Math.max(6, Math.floor(t.r * 1.5 / (fs * 0.56)));
+      const lines = wrap(t.name, per, 3);
+      const meta = counts ? `${t.codeIds.length} code${t.codeIds.length === 1 ? "" : "s"} · ${t.passages || 0} passage${t.passages === 1 ? "" : "s"}` : "";
+      const total = lines.length * fs * 1.2 + (meta ? 16 : 0);
+      let ty = p.y - total / 2 + fs * 0.95;
+      parts.push(`<g><circle cx="${p.x}" cy="${p.y + 4}" r="${t.r}" fill="#000" fill-opacity="0.08"/><circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(color2)})" stroke="${color2}" stroke-width="1.5"/>`);
+      for (const l of lines) {
+        parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x2(l)}</text>`);
+        ty += fs * 1.2;
+      }
+      if (meta) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
+      parts.push("</g>");
+    }
+    for (const c of model.codes) {
+      const p = c.onMap && pos2(`c:${c.id}`);
+      if (!p) continue;
+      const left = p.x - c.w / 2, top = p.y - c.h / 2;
+      const room = Math.max(3, Math.floor((c.w - 26 - (counts && c.count ? 24 : 12)) / 6.4));
+      const name = c.name.length > room ? `${c.name.slice(0, room - 1)}…` : c.name;
+      parts.push(`<g><rect x="${left}" y="${top}" width="${c.w}" height="${c.h}" rx="${c.h / 2}" fill="#ffffff" stroke="#D4DDD5"/><circle cx="${left + 15}" cy="${p.y}" r="4.5" fill="${safeColor(c.color)}"/><text x="${left + 26}" y="${p.y + 4.5}" font-family="${FONT}" font-size="12.5" fill="#1E2B1F">${x2(name)}</text>` + (counts && c.count ? `<text x="${left + c.w - 11}" y="${p.y + 4}" text-anchor="end" font-family="${FONT}" font-size="10.5" fill="#8A9A8C">${c.count}</text>` : "") + "</g>");
+    }
+    const defs = [...grads].map(([color2, id]) => `<radialGradient id="${id}" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.35" stop-color="${color2}" stop-opacity="0.92"/><stop offset="1" stop-color="${color2}"/></radialGradient>`).join("");
+    const bg = background === "transparent" ? "" : `<rect x="${vx}" y="${vy}" width="${width}" height="${height}" fill="#ffffff"/>`;
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x2(title)}</title><defs>${defs}</defs>${bg}${parts.join("")}</svg>`;
+    return { svg, width, height };
+  }
+  async function svgToPng(svg, width, height, scale = 2) {
+    let s = scale;
+    while ((width * s > MAX_SIDE || height * s > MAX_SIDE || width * height * s * s > MAX_PIXELS) && s > 0.1) s *= 0.8;
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    try {
+      const img = new Image();
+      img.decoding = "async";
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error("The image couldn’t be drawn."));
+        img.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * s));
+      canvas.height = Math.max(1, Math.round(height * s));
+      const ctx = canvas.getContext("2d");
+      ctx.scale(s, s);
+      ctx.drawImage(img, 0, 0, width, height);
+      return await new Promise((resolve, reject) => canvas.toBlob((b) => b ? resolve(b) : reject(new Error("The image was too big to save.")), "image/png"));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  function exportMapImage({ state: state2, model, lay, project, toast: toast2, view = null }) {
+    const modal = document.getElementById("modal-content");
+    modal.innerHTML = `
+    <div class="modal-header"><h2>Save the map as an image</h2><button class="modal-close" id="tm-img-close">&times;</button></div>
+    <div class="modal-body tm-img-dialog">
+      <fieldset><legend>Format</legend>
+        <label><input type="radio" name="tm-img-format" value="svg" checked> SVG <span>sharp at any size; best for Word, PowerPoint and print</span></label>
+        <label><input type="radio" name="tm-img-format" value="png"> PNG <span>a picture, twice screen resolution</span></label>
+      </fieldset>
+      <fieldset><legend>Background</legend>
+        <label><input type="radio" name="tm-img-bg" value="white" checked> White</label>
+        <label><input type="radio" name="tm-img-bg" value="transparent"> Transparent</label>
+      </fieldset>
+      <label class="tm-img-check"><input type="checkbox" id="tm-img-counts" checked> Show passage counts</label>
+      ${view ? '<label class="tm-img-check"><input type="checkbox" id="tm-img-view"> Only what’s on screen now</label>' : ""}
+    </div>
+    <div class="modal-footer"><button class="btn btn-secondary" id="tm-img-cancel">Cancel</button><button class="btn btn-primary" id="tm-img-save">Save image</button></div>`;
+    const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+    state2.set("ui.modal", "themagic-image", { trackDirty: false });
+    modal.querySelector("#tm-img-close").addEventListener("click", close2);
+    modal.querySelector("#tm-img-cancel").addEventListener("click", close2);
+    modal.querySelector("#tm-img-save").addEventListener("click", async () => {
+      const format = modal.querySelector('input[name="tm-img-format"]:checked').value;
+      const background = modal.querySelector('input[name="tm-img-bg"]:checked').value;
+      const counts = modal.querySelector("#tm-img-counts").checked;
+      const area = modal.querySelector("#tm-img-view")?.checked ? view : null;
+      const pos2 = (key) => (key.startsWith("t:") ? lay.themes.get(key.slice(2)) : lay.codes.get(key.slice(2))) || null;
+      const name = `${safeName(project?.name)} thematic map`;
+      const { svg, width, height } = mapToSvg(model, pos2, { area, background, counts, title: `${project?.name || "Project"}: thematic map` });
+      close2();
+      try {
+        if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
+        else downloadBlob(await svgToPng(svg, width, height, 2), `${name}.png`);
+        toast2?.(`Saved ${name}.${format}`);
+      } catch (e) {
+        toast2?.(e.message || "The image couldn’t be saved.");
+      }
+    });
+  }
+
+  // app/js/utils/navigate.js
+  function openPassage(state2, { sourceId, codeId = null, segmentId = null }) {
+    document.querySelector('.tab-btn[data-tab="workspace"]')?.click();
+    state2.set("sources.activeSourceId", sourceId, { trackDirty: false });
+    if (codeId) state2.set("ui.activeCodeId", codeId, { trackDirty: false });
+    if (!segmentId) return;
+    let tries = 0;
+    const find = () => {
+      const mark = document.querySelector(`#document-viewer .code-highlight[data-segment-id="${escapeAttr(segmentId)}"]`);
+      if (mark) {
+        mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        mark.classList.add("flash-highlight");
+        setTimeout(() => mark.classList.remove("flash-highlight"), 1600);
+        return;
+      }
+      if (++tries < 30) setTimeout(find, 50);
+    };
+    setTimeout(find, 0);
+  }
+
+  // app/js/themagic/index.js
+  var q2 = (s) => `“${s}”`;
+  var SKELETON = `
+<div class="tm-root">
+  <aside class="tm-dock" aria-label="Codes"></aside>
+  <div class="tm-stage" tabindex="0" role="application" aria-roledescription="thematic map"
+       aria-label="Themagic map. Arrow keys move between themes and codes; Space picks one up, Enter puts it down; A adds a code to a theme.">
+    <div class="tm-world">
+      <svg class="tm-ink" aria-hidden="true" width="1" height="1">
+        <g class="tm-branches"></g><g class="tm-strings"></g>
+        <g class="tm-preview"><path class="tm-ghost-string"></path></g>
+        <g class="tm-fx"></g>
+      </svg>
+      <div class="tm-layer"></div>
+    </div>
+    <div class="tm-toolbar tm-ui" role="toolbar" aria-label="Map">
+      <button type="button" data-act="new-theme" title="Make a new theme (or double-click the map)">+ Theme</button>
+      <span class="tm-tb-sep"></span>
+      <button type="button" data-act="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+      <button type="button" data-act="fit" class="tm-zoom" title="Fit the whole map">100%</button>
+      <button type="button" data-act="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+      <span class="tm-tb-sep"></span>
+      <button type="button" data-act="arrange" title="Lay the map out tidily (you can undo it)">Arrange</button>
+      <button type="button" data-act="image" title="Save the map as an image">Image</button>
+      <button type="button" data-act="help" title="How Themagic works" aria-label="How Themagic works">?</button>
+      <span class="tm-lock hidden" title="This tab can’t change the project">Read-only</span>
+    </div>
+    <div class="tm-label tm-ui hidden" aria-hidden="true"></div>
+    <div class="tm-empty hidden"><div><strong>Your thematic map</strong><p>Drag a code from the left onto the map to begin, or double-click anywhere to start a theme.</p></div></div>
+    <div class="tm-hint tm-ui hidden" role="note">
+      <strong>Codes on strings</strong>
+      <ul>
+        <li>Drag codes from the left onto the map.</li>
+        <li>Drop a code on a theme to <b>tie it on</b>; pull it far away to <b>untie</b> it.</li>
+        <li>Drop one loose code on another to <b>start a theme</b>.</li>
+        <li>Rest a theme inside another to make it a <b>subtheme</b>.</li>
+        <li>Right-click anything for more; every change can be undone.</li>
+      </ul>
+      <button type="button" class="btn btn-small btn-primary tm-hint-ok">Got it</button>
+    </div>
+    <div class="tm-toasts tm-ui"></div>
+    <div class="tm-live sr-only" aria-live="assertive"></div>
+  </div>
+  <aside class="tm-inspector tm-ui hidden" aria-label="Details"></aside>
+</div>`;
+  function initThemagic(state2) {
+    const host = document.getElementById("themagic");
+    if (!host) return null;
+    host.innerHTML = SKELETON;
+    const root = host.querySelector(".tm-root");
+    const stage = root.querySelector(".tm-stage");
+    const world = root.querySelector(".tm-world");
+    const ink = root.querySelector(".tm-ink");
+    const layer = root.querySelector(".tm-layer");
+    const fxLayer = ink.querySelector(".tm-fx");
+    const ghost = ink.querySelector(".tm-ghost-string");
+    const labelEl = root.querySelector(".tm-label");
+    const toasts = root.querySelector(".tm-toasts");
+    const live = root.querySelector(".tm-live");
+    const hintEl = root.querySelector(".tm-hint");
+    const emptyEl = root.querySelector(".tm-empty");
+    const lockEl = root.querySelector(".tm-lock");
+    const dockEl = root.querySelector(".tm-dock");
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const syncReduced = () => root.classList.toggle("tm-reduced", !!mq?.matches || window.__koaliReducedMotion === true);
+    syncReduced();
+    mq?.addEventListener?.("change", syncReduced);
+    const reduced = () => root.classList.contains("tm-reduced");
+    const session = () => active.session;
+    const readOnly = () => !!session()?.readOnly;
+    const hold = () => session()?.hold?.() || (() => {
+    });
+    const renderer = createRenderer({ layer, ink });
+    const springs = createSprings({ reduced });
+    const loop = createLoop(frame);
+    let model = null, lay = null;
+    let cam = { x: 0, y: 0, k: 1 };
+    let camVel = null, flight = null;
+    let projectId = null, firstPaint = true;
+    let drag = null;
+    let lastDrop = 0;
+    let hoverKey = null, focusLock = null;
+    const plucks = /* @__PURE__ */ new Map();
+    const pins = /* @__PURE__ */ new Map();
+    const spawn = /* @__PURE__ */ new Map();
+    let pending = null;
+    let queued = false;
+    const visible = () => state2.get("ui.activeTab") === "themagic" && document.getElementById("tab-themagic")?.classList.contains("active");
+    const disp = (key) => springs.get(key) || null;
+    const themesDisplay = () => model.themes.map((t) => ({ id: t.id, r: t.r, codeIds: t.codeIds, p: disp(`t:${t.id}`) || lay.themes.get(t.id) })).filter((t) => t.p);
+    const nameOf = (id) => model?.themeById.get(id)?.name || "Theme";
+    const say = (text) => announce(live, text);
+    function schedule() {
+      if (!visible()) return;
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        rebuild();
+      });
+    }
+    function rebuild() {
+      if (!visible() || !session()) return;
+      const pid = state2.get("project.projectId") || null;
+      if (pid !== projectId) resetForProject(pid);
+      model = buildModel({
+        codes: state2.get("codebook.codes") || [],
+        themes: state2.get("themes.themes") || [],
+        themeMap: state2.get("themeMap"),
+        codings: state2.get("codings") || {}
+      });
+      lay = layout(model);
+      pins.clear();
+      const { added, removed } = renderer.sync(model);
+      const now = performance.now();
+      for (const id of added.themes) {
+        const key = `t:${id}`;
+        const p = spawn.get(key) || lay.themes.get(id);
+        springs.place(key, p.x, p.y);
+        renderer.move(key, p.x, p.y);
+        if (!firstPaint) pop(renderer.inner(key), reduced(), true);
+      }
+      for (const id of added.codes) {
+        const key = `c:${id}`;
+        const p = spawn.get(key) || lay.codes.get(id);
+        springs.place(key, p.x, p.y);
+        renderer.move(key, p.x, p.y);
+        if (!firstPaint) pop(renderer.inner(key), reduced());
+      }
+      spawn.clear();
+      for (const r of [...removed.themes, ...removed.codes]) {
+        springs.remove(`${removed.themes.includes(r) ? "t" : "c"}:${r.id}`);
+        vanish(r.el, reduced());
+      }
+      for (const s of removed.strings) s.el.remove();
+      for (const b of removed.branches) b.el.remove();
+      if (!firstPaint) {
+        for (const id of added.strings) {
+          plucks.set(id, { amp: 16, t0: now });
+          drawOn(renderer.strings.get(id), reduced());
+        }
+        for (const id of added.branches) drawOn(renderer.branches.get(id), reduced());
+      }
+      if (firstPaint) {
+        firstPaint = false;
+        const saved = loadCamera();
+        if (saved) cam = saved;
+        else fitAll(false);
+        applyCamera();
+        computeTargets();
+        for (const key of springs.keys()) springs.settle(key);
+        for (const [key] of renderer.nodes) {
+          const it = springs.get(key);
+          if (it) renderer.move(key, it.x, it.y);
+        }
+        drawStrings(now);
+        bloom(renderer, model, lay, reduced());
+        maybeHint();
+      }
+      dock.update(model);
+      inspector.update(model);
+      emptyEl.classList.toggle("hidden", model.themes.length > 0 || model.codes.some((c) => c.onMap));
+      updateReadOnly();
+      applyFocus();
+      loop.wake();
+    }
+    function resetForProject(pid) {
+      if (drag) cancelDrag();
+      renderer.clear();
+      springs.clear();
+      plucks.clear();
+      pins.clear();
+      spawn.clear();
+      inspector.close();
+      pending?.cancel?.();
+      focusLock = null;
+      hoverKey = null;
+      projectId = pid;
+      firstPaint = true;
+    }
+    function computeTargets() {
+      for (const t of model.themesByDepth) {
+        const key = `t:${t.id}`;
+        if (drag?.kind === "theme" && drag.id === t.id) continue;
+        if (pins.has(key)) {
+          const p2 = pins.get(key);
+          springs.target(key, p2.x, p2.y);
+          continue;
+        }
+        let p = lay.themes.get(t.id);
+        if (!p) continue;
+        if (t.parentId) {
+          const pd = disp(`t:${t.parentId}`), pl = lay.themes.get(t.parentId);
+          if (pd && pl) p = { x: pd.x + p.x - pl.x, y: pd.y + p.y - pl.y };
+        }
+        springs.target(key, p.x, p.y);
+      }
+      const dragged = drag?.kind === "code" ? drag.id : null;
+      const dragRect = dragged ? { p: disp(`c:${dragged}`), c: model.codeById.get(dragged) } : null;
+      for (const c of model.codes) {
+        if (!c.onMap || c.id === dragged) continue;
+        const key = `c:${c.id}`;
+        if (pins.has(key)) {
+          const p2 = pins.get(key);
+          springs.target(key, p2.x, p2.y);
+          continue;
+        }
+        let p = lay.codes.get(c.id);
+        if (!p) continue;
+        if (c.themeIds.length) {
+          let dx = 0, dy = 0, n = 0;
+          for (const tid of c.themeIds) {
+            const td2 = disp(`t:${tid}`), tl = lay.themes.get(tid);
+            if (td2 && tl) {
+              dx += td2.x - tl.x;
+              dy += td2.y - tl.y;
+              n++;
+            }
+          }
+          if (n) p = { x: p.x + dx / n, y: p.y + dy / n };
+        }
+        if (dragRect?.p && drag.partnerCand !== c.id) {
+          const v = rectPush(dragRect.p, dragRect.c.w, dragRect.c.h, p, c.w, c.h, 10);
+          if (v) p = { x: p.x + v.x, y: p.y + v.y };
+        }
+        springs.target(key, p.x, p.y);
+      }
+    }
+    function frame(dt, now) {
+      if (!model || !visible()) return false;
+      let camMoving = false;
+      if (flight) {
+        const t = Math.min(1, (now - flight.t0) / flight.ms);
+        const e = 1 - Math.pow(1 - t, 3);
+        cam = lerpCamera(flight.from, flight.to, e);
+        if (t >= 1) flight = null;
+        applyCamera();
+        camMoving = true;
+      } else if (camVel) {
+        cam = panBy(cam, camVel.x, camVel.y);
+        camVel = { x: camVel.x * 0.9, y: camVel.y * 0.9 };
+        if (Math.abs(camVel.x) + Math.abs(camVel.y) < 0.3) camVel = null;
+        applyCamera();
+        camMoving = true;
+      }
+      if (drag?.edge) {
+        const e = drag.edge;
+        cam = panBy(cam, e.x, e.y);
+        applyCamera();
+        dragMoveAt(drag.screen);
+        camMoving = true;
+      }
+      if (drag && !drag.keyboard) updateDwell(now);
+      computeTargets();
+      const moved = springs.step(dt);
+      for (const key of moved) {
+        const it = springs.get(key);
+        renderer.move(key, it.x, it.y);
+      }
+      let plucking = false;
+      for (const [id, p] of plucks) {
+        if (now - p.t0 > 900) plucks.delete(id);
+        else plucking = true;
+      }
+      if (moved.length || plucking || drag || camMoving) drawStrings(now);
+      return springs.busy() || plucking || !!drag || camMoving;
+    }
+    function drawStrings(now) {
+      for (const s of model.strings) {
+        const path = renderer.strings.get(s.id);
+        const t = model.themeById.get(s.themeId), c = model.codeById.get(s.codeId);
+        const tp = disp(`t:${s.themeId}`), cp = disp(`c:${s.codeId}`);
+        if (!path || !tp || !cp) continue;
+        const d = dist(tp, cp) || 1;
+        const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
+        const b = rectEdgeToward(cp, c.w, c.h, tp);
+        const L = dist(a, b), rest = restLength(t);
+        path.setAttribute("d", stringPath(a, b, sag(rest, L, plucks.get(s.id), now)));
+        path.style.strokeWidth = String(Math.max(0.8, Math.min(2.2, 2.2 * rest / Math.max(L, 1))));
+        const snapping = drag?.kind === "code" && drag.id === s.codeId && drag.result?.untie?.includes(s.themeId);
+        path.classList.toggle("tm-breaking", !!snapping);
+      }
+      for (const b of model.branches) {
+        const path = renderer.branches.get(b.id);
+        const P = model.themeById.get(b.parentId), C = model.themeById.get(b.childId);
+        const pp = disp(`t:${b.parentId}`), cp = disp(`t:${b.childId}`);
+        if (!path || !pp || !cp) continue;
+        const d = dist(pp, cp) || 1;
+        const a = { x: pp.x + (cp.x - pp.x) / d * P.r, y: pp.y + (cp.y - pp.y) / d * P.r };
+        const e = { x: cp.x - (cp.x - pp.x) / d * C.r, y: cp.y - (cp.y - pp.y) / d * C.r };
+        path.setAttribute("d", stringPath(a, e, 0.5 * sag(RULES.branchRest, dist(a, e))));
+        const snapping = drag?.kind === "theme" && drag.id === b.childId && drag.result?.unnest;
+        path.classList.toggle("tm-breaking", !!snapping);
+      }
+      const tie = drag?.kind === "code" ? drag.result?.tie : null;
+      if (tie) {
+        const t = model.themeById.get(tie), tp = disp(`t:${tie}`), cp = disp(`c:${drag.id}`), c = model.codeById.get(drag.id);
+        const d = dist(tp, cp) || 1;
+        const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
+        ghost.setAttribute("d", stringPath(a, rectEdgeToward(cp, c.w, c.h, tp), 6));
+        ghost.style.stroke = safeColor(t.color, "#8B5CF6");
+        ghost.style.display = "";
+      } else ghost.style.display = "none";
+    }
+    let camSaveTimer = null;
+    function applyCamera() {
+      world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`;
+      stage.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+      stage.style.backgroundSize = `${26 * cam.k}px ${26 * cam.k}px`;
+      stage.style.setProperty("--k", String(cam.k));
+      stage.classList.toggle("tm-far", cam.k < 0.55);
+      root.querySelector(".tm-zoom").textContent = `${Math.round(cam.k * 100)}%`;
+      if (pending) pending.place();
+      clearTimeout(camSaveTimer);
+      camSaveTimer = setTimeout(() => {
+        if (projectId) storeSet(`koali-themagic-cam:${projectId}`, JSON.stringify({ x: Math.round(cam.x), y: Math.round(cam.y), k: +cam.k.toFixed(3) }));
+      }, 400);
+    }
+    function loadCamera() {
+      try {
+        const c = JSON.parse(storeGet(`koali-themagic-cam:${projectId}`) || "null");
+        return c && Number.isFinite(c.x) && Number.isFinite(c.y) && Number.isFinite(c.k) ? c : null;
+      } catch {
+        return null;
+      }
+    }
+    const viewSize = () => ({ w: stage.clientWidth || 800, h: stage.clientHeight || 600 });
+    function flyTo(to, ms = 520) {
+      if (reduced()) {
+        cam = to;
+        applyCamera();
+        return;
+      }
+      flight = { from: { ...cam }, to, t0: performance.now(), ms };
+      camVel = null;
+      loop.wake();
+    }
+    function fitAll(animate = true) {
+      const b = model ? bounds(model, lay) : null;
+      const { w, h } = viewSize();
+      const to = b ? fit(b, w, h, 80) : { x: w / 2, y: h / 2, k: 1 };
+      if (animate) flyTo(to);
+      else cam = to;
+    }
+    const centreWorld = () => {
+      const { w, h } = viewSize();
+      return toWorld(cam, w / 2, h / 2);
+    };
+    function litSet(key) {
+      const lit = /* @__PURE__ */ new Set();
+      if (!key || !model) return null;
+      if (key.startsWith("t:")) {
+        const fam = familyOf(model, key.slice(2));
+        for (const id of fam) {
+          lit.add(`t:${id}`);
+          for (const c of model.themeById.get(id).codeIds) lit.add(`c:${c}`);
+        }
+        const p = model.themeById.get(key.slice(2))?.parentId;
+        if (p) lit.add(`t:${p}`);
+      } else {
+        const c = model.codeById.get(key.slice(2));
+        if (!c || !c.themeIds.length) return null;
+        lit.add(key);
+        for (const t of c.themeIds) lit.add(`t:${t}`);
+      }
+      return lit;
+    }
+    function applyFocus() {
+      const key = drag ? null : hoverKey || focusLock;
+      const lit = litSet(key);
+      stage.classList.toggle("tm-dim", !!lit);
+      for (const [k, n] of renderer.nodes) n.el.classList.toggle("tm-lit", !!lit?.has(k));
+      for (const s of model?.strings || []) renderer.strings.get(s.id)?.classList.toggle("tm-lit", !!lit && lit.has(`t:${s.themeId}`) && lit.has(`c:${s.codeId}`));
+      for (const b of model?.branches || []) renderer.branches.get(b.id)?.classList.toggle("tm-lit", !!lit && lit.has(`t:${b.childId}`) && lit.has(`t:${b.parentId}`));
+    }
+    let hoverTimer = null;
+    stage.addEventListener("pointerover", (e) => {
+      if (drag) return;
+      const n = e.target.closest(".tm-node");
+      const key = n?.dataset.key || null;
+      if (key === hoverKey) return;
+      clearTimeout(hoverTimer);
+      if (!key) {
+        hoverKey = null;
+        applyFocus();
+        return;
+      }
+      hoverTimer = setTimeout(() => {
+        if (!drag) {
+          hoverKey = key;
+          applyFocus();
+        }
+      }, 140);
+    });
+    stage.addEventListener("pointerleave", () => {
+      clearTimeout(hoverTimer);
+      if (hoverKey) {
+        hoverKey = null;
+        applyFocus();
+      }
+    });
+    function freeze(themeIds, skipCodes = /* @__PURE__ */ new Set()) {
+      const affected = new Set(themeIds);
+      const ctx = ctxNow();
+      const moves = [];
+      for (const t of model.themes) if (lay.auto.themes.has(t.id)) moves.push({ kind: "theme", id: t.id, pos: storedPos("theme", t.id, lay.themes.get(t.id), ctx) });
+      for (const c of model.codes) {
+        if (!c.onMap || skipCodes.has(c.id) || !lay.auto.codes.has(c.id) || !c.themeIds.some((t) => affected.has(t))) continue;
+        moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, lay.codes.get(c.id), ctx) });
+      }
+      if (moves.length) session()?.ops.editMap({ moves, label: "Fix the map layout", noUndo: true });
+    }
+    const ctxNow = (themePos = lay.themes) => ({
+      themePos,
+      parentOf: new Map(model.themes.map((t) => [t.id, t.parentId])),
+      themesOf: new Map(model.codes.map((c) => [c.id, c.themeIds]))
+    });
+    function commit(change, { toastText = null, announceText = null, freezeThemes = [], skipCodes = /* @__PURE__ */ new Set() } = {}) {
+      const s = session();
+      if (!s) return null;
+      freeze(freezeThemes, skipCodes);
+      const r = s.ops.editMap(change);
+      if (!r) return null;
+      if (r.dropped.length) {
+        const gone = r.dropped.some((d) => d.reason === "gone");
+        toast(toasts, gone ? "Some of that couldn’t be done: a teammate has just removed something it used." : r.dropped.some((d) => d.reason === "loop") ? "A theme can’t go inside its own subtheme." : "Some of that couldn’t be done.");
+      }
+      if (r.rec && toastText) {
+        const rec = r.rec;
+        toast(toasts, toastText, { action: "Undo", onAction: () => undoIfLatest(rec) });
+      }
+      if (r.rec) say(announceText || toastText || change.label || "Done");
+      return r;
+    }
+    function undoIfLatest(rec) {
+      const h = session()?.history;
+      if (!h) return;
+      if (h.last !== rec) {
+        toast(toasts, "Not undone: you’ve changed something else since. Use Ctrl+Z to step back.");
+        return;
+      }
+      const r = h.undo();
+      if (r) say(`Undone: ${r.label}`);
+    }
+    function hitOf(el2) {
+      const chip = el2.closest?.(".tm-chip");
+      if (chip) return { kind: "chip", id: chip.dataset.codeId };
+      const b = el2.closest?.(".tm-bubble");
+      if (b && b.dataset.themeId) return { kind: "bubble", id: b.dataset.themeId };
+      return { kind: "empty" };
+    }
+    function beginDrag(hit, startLocal, mods, keyboard = false) {
+      if (readOnly() || !model || pending) return false;
+      const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
+      if (hit.kind === "chip") {
+        const c = model.codeById.get(hit.id);
+        const cp = disp(`c:${hit.id}`);
+        if (!c || !cp) return false;
+        drag = {
+          kind: "code",
+          id: c.id,
+          keyboard,
+          from: { ...cp },
+          at: { ...cp },
+          grab: w ? { x: w.x - cp.x, y: w.y - cp.y } : { x: 0, y: 0 },
+          pointer: w || { ...cp },
+          inReach: stringsInReach(c, cp, themesDisplay()),
+          mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
+          partner: null,
+          partnerCand: null,
+          partnerSince: 0,
+          result: null,
+          release: hold(),
+          screen: startLocal,
+          lastAt: { ...cp },
+          tilt: 0
+        };
+      } else if (hit.kind === "bubble") {
+        const t = model.themeById.get(hit.id);
+        const tp = disp(`t:${hit.id}`);
+        if (!t || !tp) return false;
+        const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
+        drag = {
+          kind: "theme",
+          id: t.id,
+          keyboard,
+          from: { ...tp },
+          at: { ...tp },
+          grab: w ? { x: w.x - tp.x, y: w.y - tp.y } : { x: 0, y: 0 },
+          pointer: w || { ...tp },
+          family: new Set(familyOf(model, t.id)),
+          parent,
+          branchInReach: parent ? dist(parent.p, tp) - parent.r - t.r <= branchBreak(parent) : false,
+          nestCand: null,
+          nestSince: 0,
+          nestOn: null,
+          mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
+          result: null,
+          release: hold(),
+          screen: startLocal
+        };
+      } else return false;
+      document.body.classList.add("tm-gesture");
+      stage.classList.add("tm-dragging");
+      const n = renderer.nodes.get(`${drag.kind === "code" ? "c" : "t"}:${drag.id}`);
+      n?.el.classList.add("tm-held");
+      hoverKey = null;
+      applyFocus();
+      hintEl.classList.add("hidden");
+      loop.wake();
+      return true;
+    }
+    function dragMoveAt(local, mods) {
+      if (!drag) return;
+      drag.screen = local;
+      if (mods) drag.mods = { alt: !!mods.altKey, shift: !!mods.shiftKey };
+      const w = toWorld(cam, local.x, local.y);
+      drag.pointer = w;
+      drag.at = { x: w.x - drag.grab.x, y: w.y - drag.grab.y };
+      preview(performance.now());
+    }
+    function preview(now) {
+      const d = drag;
+      if (!d) return;
+      const key = `${d.kind === "code" ? "c" : "t"}:${d.id}`;
+      let shown = d.at;
+      const overDock = !d.keyboard && d.client && isOverDock(d.client);
+      if (d.kind === "code") {
+        const c = model.codeById.get(d.id);
+        if (!c) return;
+        d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+        if (overDock) d.result = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "dock", label: c.themeIds.length ? "Right-click it to take it out of its themes first" : "Take it off the map" };
+        if (d.result.tie && !reduced()) {
+          const tp = disp(`t:${d.result.tie}`);
+          if (tp) {
+            const k = Math.min(10, dist(tp, d.at) * 0.06) / (dist(tp, d.at) || 1);
+            shown = { x: d.at.x + (tp.x - d.at.x) * k, y: d.at.y + (tp.y - d.at.y) * k };
+          }
+        }
+        const inner = renderer.inner(key);
+        if (inner && !reduced()) {
+          const vx = d.at.x - (d.lastAt?.x ?? d.at.x);
+          d.tilt = d.tilt * 0.75 + Math.max(-9, Math.min(9, vx * 0.6)) * 0.25;
+          inner.style.rotate = `${d.tilt.toFixed(2)}deg`;
+        }
+        d.lastAt = { ...d.at };
+        for (const t of model.themes) renderer.nodes.get(`t:${t.id}`)?.el.classList.toggle("tm-target", t.id === d.result.tie);
+        for (const [k, n] of renderer.nodes) n.el.classList.toggle("tm-merge", k === `c:${d.partnerCand}` && !!d.partnerCand);
+        for (const [k, n] of renderer.nodes) n.el.classList.toggle("tm-merge-ready", k === `c:${d.partner}` && !!d.partner);
+      } else {
+        const t = model.themeById.get(d.id);
+        if (!t) return;
+        const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
+        d.result = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+        for (const x3 of model.themes) {
+          const el2 = renderer.nodes.get(`t:${x3.id}`)?.el;
+          el2?.classList.toggle("tm-nest", x3.id === d.nestCand && !d.family.has(x3.id) && !d.nestOn);
+          el2?.classList.toggle("tm-target", x3.id === d.nestOn);
+        }
+      }
+      springs.hold(key, shown.x, shown.y);
+      renderer.move(key, shown.x, shown.y);
+      const label = d.result?.label || "";
+      labelEl.textContent = label;
+      labelEl.classList.toggle("hidden", !label);
+      labelEl.classList.toggle("tm-label-warn", ["untie", "refused", "dock", "unnest"].includes(d.result?.outcome));
+      const sp = d.keyboard ? toScreen(cam, d.at.x, d.at.y) : d.screen;
+      labelEl.style.transform = `translate(${Math.round(sp.x + 16)}px, ${Math.round(sp.y + 20)}px)`;
+    }
+    function updateDwell(now) {
+      const d = drag;
+      if (d.kind === "code") {
+        const c = model.codeById.get(d.id);
+        let cand = null;
+        if (c && !c.themeIds.length) {
+          for (const o of model.codes) {
+            if (o.id === d.id || !o.onMap || o.themeIds.length) continue;
+            const p = disp(`c:${o.id}`);
+            if (p && Math.abs(p.x - d.pointer.x) <= o.w / 2 + 4 && Math.abs(p.y - d.pointer.y) <= o.h / 2 + 4) {
+              cand = o.id;
+              break;
+            }
+          }
+        }
+        if (cand !== d.partnerCand) {
+          d.partnerCand = cand;
+          d.partnerSince = now;
+          d.partner = null;
+          preview(now);
+        } else if (cand && !d.partner && now - d.partnerSince >= RULES.mergeDwellMs) {
+          d.partner = cand;
+          preview(now);
+        }
+      } else {
+        const under = bubbleUnder(themesDisplay(), d.pointer, /* @__PURE__ */ new Set([d.id]));
+        const cand = under && !d.family.has(under.id) && under.id !== model.themeById.get(d.id)?.parentId ? under.id : null;
+        if (cand !== d.nestCand) {
+          d.nestCand = cand;
+          d.nestSince = now;
+          d.nestOn = null;
+          preview(now);
+        } else if (cand && !d.nestOn && now - d.nestSince >= RULES.nestDwellMs) {
+          d.nestOn = cand;
+          preview(now);
+        }
+      }
+    }
+    function clearDragLook() {
+      document.body.classList.remove("tm-gesture");
+      stage.classList.remove("tm-dragging");
+      labelEl.classList.add("hidden");
+      ghost.style.display = "none";
+      for (const n of renderer.nodes.values()) n.el.classList.remove("tm-held", "tm-target", "tm-merge", "tm-merge-ready", "tm-nest");
+      dockEl.classList.remove("tm-dock-drop");
+    }
+    function cancelDrag() {
+      const d = drag;
+      if (!d) return;
+      drag = null;
+      clearDragLook();
+      const inner = renderer.inner(`${d.kind === "code" ? "c" : "t"}:${d.id}`);
+      if (inner) inner.style.rotate = "";
+      d.release?.();
+      loop.wake();
+    }
+    function endDrag() {
+      const d = drag;
+      if (!d) return;
+      drag = null;
+      lastDrop = performance.now();
+      clearDragLook();
+      const inner = renderer.inner(`${d.kind === "code" ? "c" : "t"}:${d.id}`);
+      if (inner) inner.style.rotate = "";
+      try {
+        const s = session();
+        if (s?.waiting) {
+          s.refreshNow();
+          rebuildNow();
+        }
+        if (d.kind === "code") dropCode(d);
+        else dropTheme(d);
+      } finally {
+        d.release?.();
+        loop.wake();
+      }
+    }
+    function rebuildNow() {
+      queued = false;
+      rebuild();
+    }
+    function outsideBubbles(p, c, prefer = null) {
+      let out = p;
+      const order = prefer ? [model.themeById.get(prefer), ...model.themes.filter((t) => t.id !== prefer)] : model.themes;
+      for (const t of order) {
+        if (!t) continue;
+        const tp = lay.themes.get(t.id);
+        if (!tp) continue;
+        if (dist(tp, out) < t.r + Math.min(c.w, c.h) / 2 + 6) out = restOutside(tp, t.r, out, c.w, c.h);
+      }
+      return out;
+    }
+    function dropCode(d) {
+      const c = model.codeById.get(d.id);
+      if (!c) {
+        toast(toasts, "That code was just removed by a teammate.");
+        return;
+      }
+      if (!d.keyboard && d.client && isOverDock(d.client)) {
+        if (c.themeIds.length) {
+          toast(toasts, `${q2(c.name)} is in ${c.themeIds.length === 1 ? "a theme" : `${c.themeIds.length} themes`}. Right-click it to take it out first.`);
+          return;
+        }
+        commit({ moves: [{ kind: "code", id: c.id, pos: null }], label: `Take ${q2(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
+        return;
+      }
+      const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+      const meant = d.result?.tie;
+      if (meant && !model.themeById.has(meant)) {
+        toast(toasts, "That theme was just removed by a teammate, so the code wasn’t added to it.");
+        return;
+      }
+      if (r.outcome === "new-theme" && r.newThemeWith) {
+        startNewTheme({ codes: [c.id, r.newThemeWith], dropAt: { id: c.id, p: d.at } });
+        return;
+      }
+      const themesAfter = new Set(c.themeIds);
+      for (const u of r.untie) themesAfter.delete(u);
+      if (r.tie) themesAfter.add(r.tie);
+      let final = d.at;
+      if (r.tie) final = restOutside(lay.themes.get(r.tie), model.themeById.get(r.tie).r, d.at, c.w, c.h);
+      final = outsideBubbles(final, c, r.tie);
+      const codes = new Map(lay.codes);
+      codes.set(c.id, final);
+      const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: /* @__PURE__ */ new Set([c.id]) });
+      const ctx = ctxNow();
+      ctx.themesOf.set(c.id, [...themesAfter].sort());
+      const moves = [{ kind: "code", id: c.id, pos: storedPos("code", c.id, final, ctx) }];
+      for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+      for (const tid of r.untie) {
+        const p = renderer.strings.get(`${tid}|${c.id}`);
+        if (p) {
+          snap(fxLayer, p.getAttribute("d"), safeColor(model.themeById.get(tid)?.color), reduced());
+          p.style.opacity = "0";
+        }
+        const cp = disp(`c:${c.id}`);
+        if (cp) sparks(fxLayer, cp.x, cp.y, safeColor(model.themeById.get(tid)?.color), reduced(), 5);
+      }
+      pins.set(`c:${c.id}`, final);
+      for (const [id, p] of st.codes) pins.set(`c:${id}`, p);
+      const changed = !!r.tie || r.untie.length > 0;
+      const label = changed ? r.label : `Move ${q2(c.name)}`;
+      const res = commit(
+        { ties: r.tie ? [{ themeId: r.tie, codeId: c.id }] : [], unties: r.untie.map((t) => ({ themeId: t, codeId: c.id })), moves, label },
+        { toastText: changed ? doneText(r, c) : null, freezeThemes: [...c.themeIds, ...r.tie ? [r.tie] : []], skipCodes: /* @__PURE__ */ new Set([c.id, ...st.codes.keys()]) }
+      );
+      if (res?.rec && r.tie) {
+        rebuildNow();
+        pop(renderer.inner(`c:${c.id}`), reduced());
+        ripple(renderer.inner(`t:${r.tie}`), reduced());
+        sparks(fxLayer, final.x, final.y, safeColor(model.themeById.get(r.tie)?.color), reduced());
+      }
+    }
+    const doneText = (r, c) => {
+      if (r.outcome === "move") return `Moved ${q2(c.name)} to ${q2(nameOf(r.tie))}`;
+      if (r.outcome === "add") return `Added ${q2(c.name)} to ${q2(nameOf(r.tie))}`;
+      if (r.outcome === "untie") return `Took ${q2(c.name)} out of ${r.untie.map((id) => q2(nameOf(id))).join(" and ")}`;
+      return r.label;
+    };
+    function dropTheme(d) {
+      const t = model.themeById.get(d.id);
+      if (!t) {
+        toast(toasts, "That theme was just removed by a teammate.");
+        return;
+      }
+      const parent = t.parentId ? { id: t.parentId, r: model.themeById.get(t.parentId).r, p: disp(`t:${t.parentId}`) } : null;
+      const r = themeDrop({ theme: t, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), family: d.family, parent, branchInReach: d.branchInReach, nestOn: d.nestOn, alt: d.mods.alt, nameOf });
+      if (r.outcome === "refused") {
+        shake(renderer.inner(`t:${t.id}`), reduced());
+        toast(toasts, r.label);
+        return;
+      }
+      let parentAfter = t.parentId;
+      if (r.nest) parentAfter = r.nest;
+      if (r.unnest) parentAfter = null;
+      let final = d.at;
+      if (r.nest) {
+        const pl = lay.themes.get(r.nest), P = model.themeById.get(r.nest);
+        const rr = bubbleRadius(t.name, t.codeIds.length, P.depth + 1);
+        let dx2 = d.at.x - pl.x, dy2 = d.at.y - pl.y;
+        const dd = Math.sqrt(dx2 * dx2 + dy2 * dy2);
+        if (dd < 1) {
+          dx2 = 0;
+          dy2 = 1;
+        } else {
+          dx2 /= dd;
+          dy2 /= dd;
+        }
+        const gap = P.r + rr + RULES.branchRest;
+        final = { x: pl.x + dx2 * gap, y: pl.y + dy2 * gap };
+      }
+      const from = lay.themes.get(t.id);
+      const dx = final.x - from.x, dy = final.y - from.y;
+      const themes = new Map(lay.themes);
+      for (const id of d.family) {
+        const p = lay.themes.get(id);
+        if (p) themes.set(id, { x: p.x + dx, y: p.y + dy });
+      }
+      const codes = new Map(lay.codes);
+      for (const c of model.codes) {
+        if (!c.onMap || !c.themeIds.length) continue;
+        const inFam = c.themeIds.filter((x3) => d.family.has(x3)).length;
+        if (!inFam) continue;
+        const p = lay.codes.get(c.id);
+        const k = inFam / c.themeIds.length;
+        codes.set(c.id, { x: p.x + dx * k, y: p.y + dy * k });
+      }
+      const st = settle(model, { themes, codes }, { movedThemes: d.family });
+      for (const [id, p] of st.themes) themes.set(id, p);
+      const finalPos = themes.get(t.id);
+      const ctx = ctxNow(themes);
+      ctx.parentOf.set(t.id, parentAfter);
+      const moves = [{ kind: "theme", id: t.id, pos: storedPos("theme", t.id, finalPos, ctx) }];
+      for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+      const parents = r.nest || r.unnest ? [{ themeId: t.id, parentId: parentAfter }] : [];
+      if (r.unnest) {
+        const p = renderer.branches.get(`${t.parentId}>${t.id}`);
+        if (p) {
+          snap(fxLayer, p.getAttribute("d"), safeColor(model.themeById.get(t.parentId)?.color), reduced());
+          p.style.opacity = "0";
+        }
+      }
+      for (const id of d.family) {
+        const p = themes.get(id);
+        if (p) pins.set(`t:${id}`, p);
+      }
+      const label = r.nest ? `Make ${q2(t.name)} a subtheme of ${q2(nameOf(r.nest))}` : r.unnest ? `Move ${q2(t.name)} to the top level` : `Move ${q2(t.name)}`;
+      const res = commit({ moves, parents, label }, {
+        toastText: r.nest || r.unnest ? label.replace(/^Make/, "Made").replace(/^Move/, "Moved") : null,
+        freezeThemes: [...d.family, ...t.parentId ? [t.parentId] : [], ...r.nest ? [r.nest] : []],
+        skipCodes: new Set(st.codes.keys())
+      });
+      if (res?.rec && r.nest) {
+        rebuildNow();
+        pop(renderer.inner(`t:${t.id}`), reduced());
+        ripple(renderer.inner(`t:${r.nest}`), reduced());
+      }
+    }
+    function startNewTheme({ at = null, codes = [], parentId = null, dropAt = null } = {}) {
+      if (readOnly()) {
+        toast(toasts, "This tab is read-only.");
+        return;
+      }
+      pending?.cancel();
+      const id = uuid();
+      const color2 = parentId ? safeColor(model.themeById.get(parentId)?.color, null) || nextThemeColor(state2.get("themes.themes") || []) : nextThemeColor(state2.get("themes.themes") || []);
+      let p = at;
+      const codePos = new Map(codes.map((cid) => [cid, dropAt?.id === cid ? dropAt.p : disp(`c:${cid}`) || lay.codes.get(cid)]));
+      if (!p && codes.length) {
+        let x3 = 0, y = 0;
+        for (const q22 of codePos.values()) {
+          x3 += q22.x;
+          y += q22.y;
+        }
+        p = { x: x3 / codes.length, y: y / codes.length - 90 };
+      }
+      if (!p && parentId) {
+        const pp = lay.themes.get(parentId);
+        const P = model.themeById.get(parentId);
+        p = { x: pp.x + 40 * (model.themeById.get(parentId).childIds.length % 5 - 2), y: pp.y + P.r + 64 + RULES.branchRest };
+      }
+      if (!p) p = centreWorld();
+      if (dropAt) pins.set(`c:${dropAt.id}`, dropAt.p);
+      const r = bubbleRadius("", codes.length, parentId ? model.themeById.get(parentId).depth + 1 : 0);
+      const node = document.createElement("div");
+      node.className = "tm-node tm-provisional";
+      node.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
+      node.innerHTML = `<div class="tm-bubble" style="--c:${color2};width:${2 * r}px;height:${2 * r}px;margin:${-r}px 0 0 ${-r}px"><div class="tm-bubble-gloss"></div></div>`;
+      layer.appendChild(node);
+      pop(node.firstElementChild, reduced(), true);
+      const field = document.createElement("div");
+      field.className = "tm-name-field tm-ui";
+      field.innerHTML = `<input type="text" maxlength="200" placeholder="Name this theme" aria-label="Name for the new theme" /><span>Enter to make it · Esc to cancel</span>`;
+      stage.appendChild(field);
+      const input = field.querySelector("input");
+      const release = hold();
+      let finished = false;
+      const finish = (save) => {
+        if (finished) return;
+        finished = true;
+        const name = input.value.trim();
+        field.remove();
+        release();
+        pending = null;
+        if (dropAt) pins.delete(`c:${dropAt.id}`);
+        if (!save || !name) {
+          vanish(node, reduced());
+          loop.wake();
+          return;
+        }
+        node.remove();
+        const creates = [{ id, name, color: color2, parentId }];
+        const themePos = new Map(lay.themes);
+        themePos.set(id, p);
+        const parentOf = new Map(model.themes.map((t) => [t.id, t.parentId]));
+        parentOf.set(id, parentId);
+        const themesOf = new Map(model.codes.map((c) => [c.id, c.themeIds]));
+        for (const cid of codes) themesOf.set(cid, [...model.codeById.get(cid)?.themeIds || [], id].sort());
+        const ctx = { themePos, parentOf, themesOf };
+        const moves = [{ kind: "theme", id, pos: storedPos("theme", id, p, ctx) }];
+        for (const cid of codes) {
+          const c = model.codeById.get(cid);
+          const cp = outsideBubbles(codePos.get(cid), c);
+          const placed = dist(cp, p) < r + 30 ? restOutside(p, r, cp, c.w, c.h) : cp;
+          moves.push({ kind: "code", id: cid, pos: storedPos("code", cid, placed, ctx) });
+          pins.set(`c:${cid}`, placed);
+        }
+        spawn.set(`t:${id}`, p);
+        const res = commit(
+          { creates, ties: codes.map((cid) => ({ themeId: id, codeId: cid })), moves, label: `Create theme ${q2(name)}` },
+          { toastText: `Made the theme ${q2(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(codes) }
+        );
+        if (!res?.rec) vanish(node, reduced());
+        stage.focus({ preventScroll: true });
+      };
+      pending = {
+        cancel: () => finish(false),
+        place() {
+          const s = toScreen(cam, p.x, p.y);
+          field.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y + r * cam.k + 12)}px)`;
+        }
+      };
+      pending.place();
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => setTimeout(() => finish(!!input.value.trim()), 0));
+      setTimeout(() => input.focus(), 0);
+      loop.wake();
+    }
+    function renameInPlace(themeId) {
+      const t = model?.themeById.get(themeId);
+      if (!t || readOnly()) return;
+      const p = disp(`t:${themeId}`) || lay.themes.get(themeId);
+      const field = document.createElement("div");
+      field.className = "tm-name-field tm-ui";
+      field.innerHTML = '<input type="text" maxlength="200" aria-label="Theme name" /><span>Enter to save · Esc to cancel</span>';
+      stage.appendChild(field);
+      const input = field.querySelector("input");
+      input.value = t.name;
+      const s = toScreen(cam, p.x, p.y);
+      field.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y - 18)}px)`;
+      const release = hold();
+      let done2 = false;
+      const finish = (save) => {
+        if (done2) return;
+        done2 = true;
+        field.remove();
+        release();
+        const v = input.value.trim();
+        if (save && v && v !== t.name) session()?.ops.updateTheme(themeId, { name: v });
+        stage.focus({ preventScroll: true });
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => finish(true));
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 0);
+    }
+    function placeNear(themeId, c, taken) {
+      const tp = lay.themes.get(themeId), t = model.themeById.get(themeId);
+      const cur = disp(`c:${c.id}`);
+      let a = cur && c.onMap ? Math.atan2(cur.y - tp.y, cur.x - tp.x) : 0.5;
+      for (let ring = 0; ring < 8; ring++) {
+        for (let k = 0; k < 26; k++) {
+          const ang = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.24;
+          const toward = { x: tp.x + Math.cos(ang), y: tp.y + Math.sin(ang) };
+          let p = restOutside(tp, t.r, toward, c.w, c.h);
+          if (ring) p = { x: p.x + Math.cos(ang) * ring * 40, y: p.y + Math.sin(ang) * ring * 40 };
+          if (!taken.some(([q22, o]) => rectPush(q22, o.w, o.h, p, c.w, c.h, 6))) return p;
+        }
+      }
+      return restOutside(tp, t.r, { x: tp.x + Math.cos(a), y: tp.y + Math.sin(a) }, c.w, c.h);
+    }
+    function tieCodes(themeId, codeIds, { move = false } = {}) {
+      if (readOnly()) return;
+      const t = model.themeById.get(themeId);
+      const list3 = codeIds.map((id) => model.codeById.get(id)).filter(Boolean);
+      if (!t || !list3.length) return;
+      const ctx = ctxNow();
+      const codes = new Map(lay.codes);
+      const ties = [], unties = [];
+      const batch = new Set(list3.map((c) => c.id));
+      const taken = model.codes.filter((o) => o.onMap && !batch.has(o.id) && lay.codes.get(o.id)).map((o) => [lay.codes.get(o.id), o]);
+      for (const c of list3) {
+        const after = new Set(c.themeIds);
+        if (move) {
+          for (const x3 of c.themeIds) if (x3 !== themeId) {
+            unties.push({ themeId: x3, codeId: c.id });
+            after.delete(x3);
+          }
+        }
+        if (!c.themeIds.includes(themeId)) {
+          ties.push({ themeId, codeId: c.id });
+          after.add(themeId);
+        }
+        ctx.themesOf.set(c.id, [...after].sort());
+        const p = outsideBubbles(placeNear(themeId, c, taken), c, themeId);
+        codes.set(c.id, p);
+        taken.push([p, c]);
+      }
+      if (!ties.length && !unties.length) {
+        toast(toasts, `Already in ${q2(t.name)}`);
+        return;
+      }
+      const fixed = new Set(list3.map((c) => c.id));
+      const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: fixed });
+      for (const [id, p] of st.codes) codes.set(id, p);
+      const moves = [...fixed, ...st.codes.keys()].map((id) => ({ kind: "code", id, pos: storedPos("code", id, codes.get(id), ctx) }));
+      for (const id of fixed) if (!model.codeById.get(id).onMap) spawn.set(`c:${id}`, lay.themes.get(themeId));
+      const names = list3.length === 1 ? q2(list3[0].name) : `${list3.length} codes`;
+      const label = `${move ? "Move" : "Add"} ${names} ${move ? "to" : "to"} ${q2(t.name)}`;
+      const res = commit({ ties, unties, moves, label }, { toastText: label.replace(/^Move/, "Moved").replace(/^Add/, "Added"), freezeThemes: [themeId, ...list3.flatMap((c) => c.themeIds)], skipCodes: new Set(moves.map((m) => m.id)) });
+      if (res?.rec) {
+        rebuildNow();
+        ripple(renderer.inner(`t:${themeId}`), reduced());
+        for (const c of list3) pop(renderer.inner(`c:${c.id}`), reduced());
+      }
+    }
+    function untieCode(themeId, codeId) {
+      if (readOnly()) return;
+      const c = model.codeById.get(codeId), t = model.themeById.get(themeId);
+      if (!c || !t || !c.themeIds.includes(themeId)) return;
+      const ctx = ctxNow();
+      const after = c.themeIds.filter((x3) => x3 !== themeId);
+      ctx.themesOf.set(codeId, after);
+      let p = disp(`c:${codeId}`) || lay.codes.get(codeId);
+      if (!after.length) p = { x: p.x + 60, y: p.y + 40 };
+      const sp = renderer.strings.get(`${themeId}|${codeId}`);
+      if (sp) snap(fxLayer, sp.getAttribute("d"), safeColor(t.color), reduced());
+      pins.set(`c:${codeId}`, p);
+      commit(
+        { unties: [{ themeId, codeId }], moves: [{ kind: "code", id: codeId, pos: storedPos("code", codeId, p, ctx) }], label: `Take ${q2(c.name)} out of ${q2(t.name)}` },
+        { toastText: `Took ${q2(c.name)} out of ${q2(t.name)}`, freezeThemes: c.themeIds, skipCodes: /* @__PURE__ */ new Set([codeId]) }
+      );
+    }
+    function untieAll(codeId) {
+      const c = model.codeById.get(codeId);
+      if (!c || readOnly() || !c.themeIds.length) return;
+      const ctx = ctxNow();
+      ctx.themesOf.set(codeId, []);
+      const p = disp(`c:${codeId}`) || lay.codes.get(codeId);
+      pins.set(`c:${codeId}`, p);
+      for (const tid of c.themeIds) {
+        const sp = renderer.strings.get(`${tid}|${codeId}`);
+        if (sp) snap(fxLayer, sp.getAttribute("d"), safeColor(model.themeById.get(tid)?.color), reduced());
+      }
+      commit(
+        { unties: c.themeIds.map((themeId) => ({ themeId, codeId })), moves: [{ kind: "code", id: codeId, pos: storedPos("code", codeId, p, ctx) }], label: `Take ${q2(c.name)} out of all its themes` },
+        { toastText: `Took ${q2(c.name)} out of all its themes`, freezeThemes: c.themeIds, skipCodes: /* @__PURE__ */ new Set([codeId]) }
+      );
+    }
+    function takeOffMap(codeId) {
+      const c = model.codeById.get(codeId);
+      if (!c || readOnly()) return;
+      if (c.themeIds.length) {
+        toast(toasts, `${q2(c.name)} is in a theme. Take it out of its themes first.`);
+        return;
+      }
+      commit({ moves: [{ kind: "code", id: codeId, pos: null }], label: `Take ${q2(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
+    }
+    function setParent(themeId, parentId) {
+      const t = model.themeById.get(themeId);
+      if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
+      const ctx = ctxNow();
+      ctx.parentOf.set(themeId, parentId || null);
+      let p = lay.themes.get(themeId);
+      if (parentId) {
+        const pl = lay.themes.get(parentId), P = model.themeById.get(parentId);
+        p = { x: pl.x + 60 * (P.childIds.length % 5 - 2), y: pl.y + P.r + t.r + RULES.branchRest };
+      }
+      const label = parentId ? `Make ${q2(t.name)} a subtheme of ${q2(nameOf(parentId))}` : `Move ${q2(t.name)} to the top level`;
+      commit(
+        { parents: [{ themeId, parentId: parentId || null }], moves: [{ kind: "theme", id: themeId, pos: storedPos("theme", themeId, p, ctx) }], label },
+        { toastText: label.replace(/^Make/, "Made").replace(/^Move/, "Moved"), freezeThemes: [themeId, ...parentId ? [parentId] : [], ...t.parentId ? [t.parentId] : []] }
+      );
+    }
+    async function deleteThemeAsk(themeId) {
+      const t = model.themeById.get(themeId);
+      if (!t || readOnly()) return;
+      const family = familyOf(model, themeId);
+      let withSubthemes = false;
+      if (family.length > 1) {
+        const n = family.length - 1;
+        withSubthemes = confirm(`${q2(t.name)} has ${n === 1 ? "a subtheme" : `${n} subthemes`}. Delete ${n === 1 ? "it" : "them"} too?
+
+OK: delete them too. Cancel: keep ${n === 1 ? "it" : "them"} as ${n === 1 ? "a theme" : "themes"} of ${n === 1 ? "its" : "their"} own.`);
+      }
+      const r = session()?.ops.deleteTheme(themeId, { withSubthemes });
+      if (r) {
+        const label = `Deleted ${q2(t.name)}${withSubthemes ? " and its subthemes" : ""}`;
+        toast(toasts, label, { action: "Undo", onAction: () => undoIfLatest(r) });
+        say(label);
+      }
+    }
+    const themeChoices = (exclude = /* @__PURE__ */ new Set()) => model.themesByDepth.slice().sort((a, b) => pathName(model, a.id).localeCompare(pathName(model, b.id))).filter((t) => !exclude.has(t.id)).map((t) => ({ id: t.id, name: t.name, path: pathName(model, t.id), color: t.color, depth: t.depth }));
+    async function pickAndTie(codeIds, { move = false, x: x3, y }) {
+      const list3 = codeIds.map((id2) => model.codeById.get(id2)).filter(Boolean);
+      if (!list3.length || readOnly()) return;
+      const exclude = move ? /* @__PURE__ */ new Set() : new Set(list3.length === 1 ? list3[0].themeIds : []);
+      const id = await pickTheme({ title: move ? `Move ${list3.length === 1 ? q2(list3[0].name) : `${list3.length} codes`} to…` : `Add ${list3.length === 1 ? q2(list3[0].name) : `${list3.length} codes`} to…`, themes: themeChoices(exclude), x: x3, y, hold });
+      if (id) tieCodes(id, codeIds, { move });
+    }
+    async function pickParent(themeId, { x: x3, y }) {
+      const fam = new Set(familyOf(model, themeId));
+      const id = await pickTheme({ title: `Make ${q2(nameOf(themeId))} a subtheme of…`, themes: themeChoices(fam), x: x3, y, hold, allowNone: model.themeById.get(themeId)?.parentId ? "Top level (not a subtheme)" : null });
+      if (id === null) return;
+      setParent(themeId, id || null);
+    }
+    function menuFor(hit, x3, y) {
+      const ro = readOnly();
+      if (hit.kind === "chip") {
+        const c = model.codeById.get(hit.id);
+        if (!c) return;
+        const items = [{ label: "Inspect", run: () => inspector.show("code", c.id) }];
+        if (!ro) {
+          items.push({ sep: true }, { label: "Add to theme…", run: () => pickAndTie([c.id], { x: x3, y }) });
+          if (c.themeIds.length) items.push({ label: "Move to theme…", run: () => pickAndTie([c.id], { move: true, x: x3, y }) });
+          for (const tid of c.themeIds) items.push({ label: `Remove from ${q2(nameOf(tid))}`, run: () => untieCode(tid, c.id) });
+          if (c.themeIds.length > 1) items.push({ label: "Remove from all themes", run: () => untieAll(c.id) });
+          if (!c.themeIds.length) items.push({ label: "Take off the map", run: () => takeOffMap(c.id) });
+        }
+        openMenu(items, x3, y);
+      } else if (hit.kind === "bubble") {
+        const t = model.themeById.get(hit.id);
+        if (!t) return;
+        const items = [{ label: "Inspect", run: () => inspector.show("theme", t.id) }];
+        if (!ro) {
+          items.push(
+            { sep: true },
+            { label: "Rename", run: () => renameInPlace(t.id) },
+            { label: "Add subtheme", run: () => startNewTheme({ parentId: t.id }) },
+            { label: "Make subtheme of…", run: () => pickParent(t.id, { x: x3, y }) }
+          );
+          if (t.parentId) items.push({ label: "Move to top level", run: () => setParent(t.id, null) });
+          items.push({ sep: true }, { label: "Delete theme", danger: true, run: () => deleteThemeAsk(t.id) });
+        }
+        openMenu(items, x3, y);
+      } else {
+        const local = { x: x3 - stage.getBoundingClientRect().left, y: y - stage.getBoundingClientRect().top };
+        const items = [];
+        if (!ro) items.push({ label: "New theme here", run: () => startNewTheme({ at: toWorld(cam, local.x, local.y) }) }, { label: "Arrange the map", run: arrange });
+        items.push({ label: "Fit the whole map", run: () => fitAll() });
+        openMenu(items, x3, y);
+      }
+    }
+    const isOverDock = (client) => {
+      const r = dockEl.getBoundingClientRect();
+      return client.x >= r.left && client.x <= r.right && client.y >= r.top && client.y <= r.bottom;
+    };
+    const isOverStage = (client) => {
+      const r = stage.getBoundingClientRect();
+      return client.x >= r.left && client.x <= r.right && client.y >= r.top && client.y <= r.bottom;
+    };
+    function dockDrag(ids2, startEvent) {
+      if (readOnly()) {
+        toast(toasts, "This tab is read-only.");
+        return;
+      }
+      const list3 = ids2.map((id) => model?.codeById.get(id)).filter(Boolean);
+      if (!list3.length) return;
+      const ghostEl = document.createElement("div");
+      ghostEl.className = "tm-dock-ghost";
+      ghostEl.innerHTML = list3.slice(0, 3).map((c) => `<div class="tm-chip" style="width:${c.w}px;height:${c.h}px"><span class="tm-chip-dot" style="background:${safeColor(c.color)}"></span><span class="tm-chip-name">${escapeHtml(c.name)}</span></div>`).join("") + (list3.length > 3 ? `<div class="tm-dock-more">+${list3.length - 3}</div>` : "");
+      document.body.appendChild(ghostEl);
+      const release = hold();
+      document.body.classList.add("tm-gesture");
+      let hover = null;
+      const move = (e) => {
+        ghostEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+        const over = isOverStage({ x: e.clientX, y: e.clientY });
+        ghostEl.classList.toggle("tm-over-map", over);
+        if (!over || !model) {
+          labelEl.classList.add("hidden");
+          hover = null;
+          for (const n of renderer.nodes.values()) n.el.classList.remove("tm-target");
+          return;
+        }
+        const r = stage.getBoundingClientRect();
+        const local = { x: e.clientX - r.left, y: e.clientY - r.top };
+        const w = toWorld(cam, local.x, local.y);
+        hover = themeUnder(themesDisplay(), w);
+        for (const t of model.themes) renderer.nodes.get(`t:${t.id}`)?.el.classList.toggle("tm-target", t.id === hover?.id);
+        let text;
+        if (hover) text = list3.every((c) => c.themeIds.includes(hover.id)) ? `Already in ${q2(nameOf(hover.id))}` : `Add to ${q2(nameOf(hover.id))}`;
+        else text = list3.some((c) => !c.onMap) ? "Put on the map" : "Already on the map";
+        labelEl.textContent = text;
+        labelEl.classList.remove("hidden", "tm-label-warn");
+        labelEl.style.transform = `translate(${Math.round(local.x + 16)}px, ${Math.round(local.y + 20)}px)`;
+      };
+      const up = (e) => {
+        document.removeEventListener("pointermove", move, true);
+        document.removeEventListener("pointerup", up, true);
+        document.removeEventListener("keydown", esc2, true);
+        document.body.classList.remove("tm-gesture");
+        ghostEl.remove();
+        labelEl.classList.add("hidden");
+        for (const n of renderer.nodes.values()) n.el.classList.remove("tm-target");
+        try {
+          if (!e || !isOverStage({ x: e.clientX, y: e.clientY }) || !model) return;
+          const s = session();
+          if (s?.waiting) {
+            s.refreshNow();
+            rebuildNow();
+          }
+          const r = stage.getBoundingClientRect();
+          const w = toWorld(cam, e.clientX - r.left, e.clientY - r.top);
+          hover = themeUnder(themesDisplay(), w);
+          if (hover) {
+            for (const c of list3) spawn.set(`c:${c.id}`, w);
+            tieCodes(hover.id, list3.map((c) => c.id));
+            return;
+          }
+          const off = list3.filter((c) => !c.onMap);
+          if (!off.length) {
+            flyToCode(list3[0].id);
+            return;
+          }
+          const codes = new Map(lay.codes);
+          const ctx = ctxNow();
+          const moves = [];
+          off.forEach((c, i2) => {
+            const p = outsideBubbles({ x: w.x + i2 % 2 * (c.w + 14) - (off.length > 1 ? c.w / 2 : 0), y: w.y + Math.floor(i2 / 2) * (CHIP_H + 12) }, c);
+            codes.set(c.id, p);
+            spawn.set(`c:${c.id}`, w);
+          });
+          const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: new Set(off.map((c) => c.id)) });
+          for (const c of off) moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, codes.get(c.id), ctx) });
+          for (const [id, p] of st.codes) moves.push({ kind: "code", id, pos: storedPos("code", id, p, ctx) });
+          commit({ moves, label: off.length === 1 ? `Put ${q2(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map((m) => m.id)) });
+          dock.clearSelection();
+        } finally {
+          release();
+        }
+      };
+      const esc2 = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          up(null);
+        }
+      };
+      document.addEventListener("pointermove", move, true);
+      document.addEventListener("pointerup", up, true);
+      document.addEventListener("keydown", esc2, true);
+      move(startEvent);
+    }
+    function flyToCode(codeId) {
+      const c = model?.codeById.get(codeId);
+      if (!c?.onMap) return;
+      const p = disp(`c:${codeId}`) || lay.codes.get(codeId);
+      const { w, h } = viewSize();
+      flyTo(centreOn({ ...cam, k: Math.max(cam.k, 0.8) }, p, w, h));
+      setTimeout(() => shake(renderer.inner(`c:${codeId}`), reduced()), reduced() ? 0 : 480);
+    }
+    const dock = createDock(dockEl, {
+      onDragStart: dockDrag,
+      onActivate: (id, { keyboard } = {}) => {
+        const c = model?.codeById.get(id);
+        if (!c) return;
+        if (c.onMap) {
+          flyToCode(id);
+          if (keyboard) renderer.inner(`c:${id}`)?.focus({ preventScroll: true });
+        } else if (keyboard) pickAndTie([id], { x: dockEl.getBoundingClientRect().right, y: 120 });
+      },
+      onContext: (id, e) => {
+        const c = model?.codeById.get(id);
+        if (!c) return;
+        const items = [];
+        if (!readOnly()) items.push({ label: "Add to theme…", run: () => pickAndTie(dock.selected.includes(id) ? dock.selected : [id], { x: e.clientX, y: e.clientY }) });
+        if (c.onMap) items.push({ label: "Show on the map", run: () => flyToCode(id) });
+        items.push({ label: "Inspect", run: () => inspector.show("code", id) });
+        openMenu(items, e.clientX, e.clientY);
+      }
+    });
+    const movedBy = (kind, id) => {
+      const s = session();
+      const f = s?.engine.store.field(`${kind}:${id}`, "pos");
+      if (!f?.u) return null;
+      const v = s.view;
+      const who = v.canon(f.u);
+      if (who === v.canon(s.engine.user)) return null;
+      return (state2.get("coders") || []).find((c) => c.id === who)?.name || "a teammate";
+    };
+    const inspector = createInspector(root.querySelector(".tm-inspector"), {
+      state: state2,
+      readOnly,
+      hold,
+      movedBy,
+      actions: {
+        rename: (kind, id, name) => kind === "theme" ? session()?.ops.updateTheme(id, { name }) : session()?.ops.updateCode(id, { name }),
+        describe: (kind, id, description) => kind === "theme" ? session()?.ops.updateTheme(id, { description }) : session()?.ops.updateCode(id, { description }),
+        recolour: (kind, id, color2) => kind === "theme" ? session()?.ops.updateTheme(id, { color: color2 }) : session()?.ops.updateCode(id, { color: color2 }),
+        setParent: (id, parentId) => setParent(id, parentId),
+        untie: (themeId, codeId) => untieCode(themeId, codeId),
+        pickTheme: (codeId, anchor) => {
+          const r = anchor.getBoundingClientRect();
+          pickAndTie([codeId], { x: r.left, y: r.bottom + 4 });
+        },
+        openPassage: ({ sourceId, segmentId, codeId }) => openPassage(state2, { sourceId, segmentId, codeId }),
+        focusItem: (kind, id) => {
+          focusLock = `${kind === "theme" ? "t" : "c"}:${id}`;
+          applyFocus();
+        },
+        closed: () => {
+          focusLock = null;
+          applyFocus();
+        }
+      }
+    });
+    function arrange() {
+      if (readOnly() || !model) return;
+      const fresh = layout(model, { held: false });
+      const ctx = { themePos: fresh.themes, parentOf: new Map(model.themes.map((t) => [t.id, t.parentId])), themesOf: new Map(model.codes.map((c) => [c.id, c.themeIds])) };
+      const moves = [];
+      for (const t of model.themes) moves.push({ kind: "theme", id: t.id, pos: storedPos("theme", t.id, fresh.themes.get(t.id), ctx) });
+      for (const c of model.codes) if (c.onMap && !c.loose) moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, fresh.codes.get(c.id), ctx) });
+      const r = commit({ moves, label: "Arrange the map" }, { toastText: "Arranged the map" });
+      if (r?.rec) setTimeout(() => fitAll(), reduced() ? 0 : 120);
+    }
+    root.querySelector(".tm-toolbar").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-act]");
+      if (!b) return;
+      const { w, h } = viewSize();
+      switch (b.dataset.act) {
+        case "new-theme":
+          startNewTheme({ at: centreWorld() });
+          break;
+        case "zoom-in":
+          flyTo(zoomAt(cam, 1.25, w / 2, h / 2), 220);
+          break;
+        case "zoom-out":
+          flyTo(zoomAt(cam, 0.8, w / 2, h / 2), 220);
+          break;
+        case "fit":
+          fitAll();
+          break;
+        case "arrange":
+          arrange();
+          break;
+        case "image":
+          if (model) {
+            const a = toWorld(cam, 0, 0), z = toWorld(cam, w, h);
+            exportMapImage({ state: state2, model, lay, project: state2.get("project"), toast: (t) => toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y } });
+          }
+          break;
+        case "help":
+          hintEl.classList.toggle("hidden");
+          break;
+        default:
+      }
+    });
+    hintEl.querySelector(".tm-hint-ok").addEventListener("click", () => {
+      hintEl.classList.add("hidden");
+      storeSet("koali-themagic-hint", "1");
+    });
+    function maybeHint() {
+      if (!storeGet("koali-themagic-hint")) hintEl.classList.remove("hidden");
+    }
+    function updateReadOnly() {
+      const ro = readOnly();
+      lockEl.classList.toggle("hidden", !ro);
+      root.classList.toggle("tm-readonly", ro);
+      for (const act of ["new-theme", "arrange"]) root.querySelector(`[data-act="${act}"]`).disabled = ro;
+    }
+    attachGestures(stage, {
+      hit: hitOf,
+      dragStart: (hit, start, e) => beginDrag(hit, start, e),
+      dragMove: (local, e) => {
+        if (drag) {
+          drag.client = { x: e.clientX, y: e.clientY };
+          drag.edge = edgePan(local);
+          dockEl.classList.toggle("tm-dock-drop", drag.kind === "code" && isOverDock(drag.client));
+        }
+        dragMoveAt(local, e);
+      },
+      dragEnd: (local, e, cancelled) => {
+        if (!drag) return;
+        if (cancelled) {
+          cancelDrag();
+          return;
+        }
+        if (e) drag.client = { x: e.clientX, y: e.clientY };
+        drag.edge = null;
+        dragMoveAt(local, e);
+        endDrag();
+      },
+      dragModifiers: (e) => {
+        if (drag) {
+          drag.mods = { alt: e.altKey, shift: e.shiftKey };
+          preview(performance.now());
+        }
+      },
+      pan: (dx, dy) => {
+        flight = null;
+        camVel = null;
+        cam = panBy(cam, dx, dy);
+        applyCamera();
+      },
+      panEnd: (vx, vy) => {
+        if (!reduced() && Math.abs(vx) + Math.abs(vy) > 2) {
+          camVel = { x: vx, y: vy };
+          loop.wake();
+        }
+      },
+      wheel: (e, sx, sy) => {
+        flight = null;
+        camVel = null;
+        cam = wheel(cam, e, sx, sy);
+        applyCamera();
+      },
+      click: (hit) => {
+        if (hit.kind === "chip") inspector.show("code", hit.id);
+        else if (hit.kind === "bubble") inspector.show("theme", hit.id);
+        else {
+          inspector.close();
+          focusLock = null;
+          applyFocus();
+        }
+      },
+      dblclick: (hit, local) => {
+        if (hit.kind === "empty") startNewTheme({ at: toWorld(cam, local.x, local.y) });
+        else if (hit.kind === "bubble") renameInPlace(hit.id);
+      },
+      context: (hit, e) => menuFor(hit, e.clientX, e.clientY)
+    });
+    function edgePan(local) {
+      const { w, h } = viewSize();
+      const m = 36, s = 9;
+      const x3 = local.x < m ? s : local.x > w - m ? -s : 0;
+      const y = local.y < m ? s : local.y > h - m ? -s : 0;
+      return x3 || y ? { x: x3, y } : null;
+    }
+    const focusedKey = () => document.activeElement?.closest?.(".tm-node")?.dataset.key || null;
+    function nearestInDirection(fromKey, dx, dy) {
+      const from = disp(fromKey);
+      if (!from) return null;
+      let best = null, bestScore = Infinity;
+      for (const [k] of renderer.nodes) {
+        if (k === fromKey) continue;
+        const p = disp(k);
+        if (!p) continue;
+        const vx = p.x - from.x, vy = p.y - from.y;
+        const along = vx * dx + vy * dy;
+        if (along <= 4) continue;
+        const across = Math.abs(vx * dy - vy * dx);
+        const score = along + 2.5 * across;
+        if (score < bestScore) {
+          bestScore = score;
+          best = k;
+        }
+      }
+      return best;
+    }
+    function focusKey(key) {
+      const inner = renderer.inner(key);
+      if (!inner) return;
+      inner.focus({ preventScroll: true });
+      const p = disp(key);
+      const { w, h } = viewSize();
+      const s = toScreen(cam, p.x, p.y);
+      if (s.x < 60 || s.y < 60 || s.x > w - 60 || s.y > h - 60) flyTo(centreOn(cam, p, w, h), 260);
+    }
+    stage.addEventListener("keydown", (e) => {
+      if (e.target.closest(".tm-ui") || e.metaKey || e.ctrlKey) return;
+      const key = focusedKey();
+      const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (drag?.keyboard) {
+        if (arrows[e.key]) {
+          e.preventDefault();
+          const [dx, dy] = arrows[e.key];
+          const step = e.shiftKey ? 64 : 16;
+          drag.at = { x: drag.at.x + dx * step, y: drag.at.y + dy * step };
+          drag.pointer = { ...drag.at };
+          drag.mods = { alt: e.altKey, shift: false };
+          if (drag.kind === "theme") {
+            const u = bubbleUnder(themesDisplay(), drag.pointer, /* @__PURE__ */ new Set([drag.id]));
+            drag.nestCand = u?.id || null;
+            drag.nestOn = u && !drag.family.has(u.id) ? u.id : null;
+          } else {
+            drag.partner = null;
+          }
+          preview(performance.now());
+          return;
+        }
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          endDrag();
+          focusKey(key || "");
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancelDrag();
+          return;
+        }
+        return;
+      }
+      if (arrows[e.key]) {
+        e.preventDefault();
+        const [dx, dy] = arrows[e.key];
+        if (!key) {
+          const first = model?.themes[0] ? `t:${model.themes[0].id}` : [...renderer.nodes.keys()][0];
+          if (first) focusKey(first);
+          return;
+        }
+        const next = nearestInDirection(key, dx, dy);
+        if (next) focusKey(next);
+        return;
+      }
+      if (!key) {
+        if (e.key === "+" || e.key === "=") {
+          const { w, h } = viewSize();
+          flyTo(zoomAt(cam, 1.25, w / 2, h / 2), 200);
+        } else if (e.key === "-") {
+          const { w, h } = viewSize();
+          flyTo(zoomAt(cam, 0.8, w / 2, h / 2), 200);
+        } else if (e.key === "0") fitAll();
+        else if (e.key === "/") {
+          e.preventDefault();
+          dock.focusSearch();
+        }
+        return;
+      }
+      const kind = key.startsWith("t:") ? "bubble" : "chip";
+      const id = key.slice(2);
+      const r = renderer.inner(key).getBoundingClientRect();
+      if (e.key === " ") {
+        e.preventDefault();
+        if (beginDrag({ kind, id }, null, e, true)) {
+          say(`Picked up ${kind === "chip" ? model.codeById.get(id)?.name : nameOf(id)}. Arrow keys move it; Enter puts it down; Escape cancels.`);
+          preview(performance.now());
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (kind === "bubble") renameInPlace(id);
+        else inspector.show("code", id);
+      } else if (e.key === "F2" && kind === "bubble") {
+        e.preventDefault();
+        renameInPlace(id);
+      } else if ((e.key === "a" || e.key === "A") && kind === "chip") {
+        e.preventDefault();
+        pickAndTie([id], { x: r.right, y: r.top });
+      } else if ((e.key === "m" || e.key === "M") && kind === "chip") {
+        e.preventDefault();
+        pickAndTie([id], { move: true, x: r.right, y: r.top });
+      } else if ((e.key === "p" || e.key === "P") && kind === "bubble") {
+        e.preventDefault();
+        pickParent(id, { x: r.right, y: r.top });
+      } else if ((e.key === "Delete" || e.key === "Backspace") && kind === "chip") {
+        e.preventDefault();
+        takeOffMap(id);
+      } else if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") {
+        e.preventDefault();
+        menuFor({ kind, id }, r.right, r.top);
+      } else if (e.key === "Escape") {
+        inspector.close();
+        focusLock = null;
+        applyFocus();
+      }
+    });
+    for (const p of ["codebook.codes", "themes", "themeMap", "codings", "sources.manifest"]) state2.subscribe(p, schedule);
+    state2.subscribe("ui.activeTab", (t) => {
+      if (t === "themagic") {
+        schedule();
+      } else {
+        if (drag) cancelDrag();
+        pending?.cancel();
+      }
+    });
+    state2.subscribe("ui.sync", () => {
+      if (model) updateReadOnly();
+    });
+    state2.subscribe("project", () => {
+      const pid = state2.get("project.projectId") || null;
+      if (pid !== projectId && visible()) schedule();
+    });
+    window.addEventListener("resize", () => {
+      if (visible()) applyCamera();
+    });
+    window.addEventListener("blur", () => {
+      if (drag) cancelDrag();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && drag) cancelDrag();
+    });
+    const api = {
+      /** For tests: finish every animation at once. */
+      finishAnimations() {
+        flight = null;
+        camVel = null;
+        if (model) {
+          computeTargets();
+          for (const k of springs.keys()) springs.settle(k);
+          for (const [k] of renderer.nodes) {
+            const it = springs.get(k);
+            if (it) renderer.move(k, it.x, it.y);
+          }
+          drawStrings(performance.now());
+        }
+        plucks.clear();
+        for (const el2 of root.querySelectorAll("*")) for (const a of el2.getAnimations?.() || []) {
+          try {
+            a.finish();
+          } catch {
+          }
+        }
+      },
+      get model() {
+        return model;
+      },
+      get layout() {
+        return lay;
+      },
+      get camera() {
+        return { ...cam };
+      },
+      setCamera(c) {
+        cam = { ...c };
+        applyCamera();
+      },
+      displayOf: (key) => {
+        const it = disp(key);
+        return it ? { x: it.x, y: it.y } : null;
+      },
+      screenOf: (key) => {
+        const it = disp(key);
+        if (!it) return null;
+        const s = toScreen(cam, it.x, it.y);
+        const r = stage.getBoundingClientRect();
+        return { x: r.left + s.x, y: r.top + s.y };
+      },
+      rebuild: rebuildNow,
+      get dragging() {
+        return !!drag;
+      }
+    };
+    return api;
   }
 
   // app/js/app.js
@@ -12266,6 +15952,7 @@ Put your changes back?`),
     initSettings(state, storage);
     initExplorer(state);
     initCollab(state);
+    window.__koali.themagic = initThemagic(state);
     initResizers();
     initKeyboardShortcuts();
   }
@@ -12302,7 +15989,8 @@ Put your changes back?`),
   function showHistoryResult(r, verb) {
     if (!r) return;
     const notes = [];
-    if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? "one change was" : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? "it" : "them"} since`);
+    const skipped = r.skipped.filter((c) => c.field !== "pos");
+    if (skipped.length) notes.push(`${skipped.length === 1 ? "one change was" : `${skipped.length} changes were`} left as they are because a teammate changed ${skipped.length === 1 ? "it" : "them"} since`);
     if (r.refused.length) notes.push(`${r.refused.length === 1 ? "something you created was" : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? "it" : "them"}`);
     state.set("ui.status", `${verb}: ${r.label}${notes.length ? ` — ${notes.join("; ")}` : ""}`, { trackDirty: false });
     if (notes.length) state.set("ui.historyNotes", [`${verb} “${r.label}”: ${notes.join("; ")}`, ...state.get("ui.historyNotes") || []].slice(0, 20), { trackDirty: false });
@@ -12319,6 +16007,7 @@ Put your changes back?`),
       }
       if (isMod && !typing && (key === "z" || key === "y")) {
         e.preventDefault();
+        if (document.body.classList.contains("tm-gesture")) return;
         const redo = key === "y" || e.shiftKey;
         const h = active.session?.history;
         if (!h) return;

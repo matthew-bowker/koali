@@ -1,0 +1,103 @@
+/**
+ * The code dock: every code, split into "Not on the map" and "On the map",
+ * with search and multi-select. Codes are dragged from here onto the map (the
+ * drag itself is run by index.js).
+ */
+import { escapeHtml, escapeAttr, safeColor } from '../utils/html-safety.js';
+
+export function createDock(root, { onDragStart, onActivate, onContext }) {
+  root.innerHTML = `
+    <div class="tm-dock-head">
+      <input type="search" class="search-input tm-dock-search" placeholder="Find a code…" aria-label="Find a code" />
+    </div>
+    <div class="tm-dock-body" role="listbox" aria-multiselectable="true" aria-label="Codes"></div>
+    <p class="tm-dock-tip">Drag codes onto the map. Shift- or ⌘-click to pick several.</p>`;
+  const search = root.querySelector('.tm-dock-search');
+  const body = root.querySelector('.tm-dock-body');
+  const selected = new Set();
+  let model = null;
+  let lastClicked = null;
+  const closed = new Set();
+
+  function render() {
+    if (!model) return;
+    const q = search.value.trim().toLowerCase();
+    const rows = model.dock.map(d => ({ ...d, c: model.codeById.get(d.id) })).filter(r => r.c && (!q || r.c.name.toLowerCase().includes(q)));
+    const off = rows.filter(r => !r.c.onMap), on = rows.filter(r => r.c.onMap);
+    const row = (r) => {
+      const dots = r.c.themeIds.slice(0, 4).map(t => `<span class="tm-dock-tdot" style="background:${safeColor(model.themeById.get(t)?.color, '#8B5CF6')}" title="${escapeAttr(model.themeById.get(t)?.name || '')}"></span>`).join('');
+      return `<div class="tm-dock-row${selected.has(r.c.id) ? ' selected' : ''}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="0" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q ? 0 : r.depth}">
+        <span class="tm-chip-dot" style="background:${safeColor(r.c.color)}"></span>
+        <span class="tm-dock-name">${escapeHtml(r.c.name)}</span>
+        <span class="tm-dock-tdots">${dots}</span>
+        <span class="tm-dock-count">${r.c.count || ''}</span>
+      </div>`;
+    };
+    const section = (key, title, list, empty) => `
+      <button type="button" class="tm-dock-section${closed.has(key) ? ' closed' : ''}" data-section="${key}" aria-expanded="${!closed.has(key)}">${title} <span>${list.length}</span></button>
+      <div class="tm-dock-list${closed.has(key) ? ' hidden' : ''}">${list.length ? list.map(row).join('') : `<div class="tm-dock-empty">${empty}</div>`}</div>`;
+    body.innerHTML = section('off', 'Not on the map', off, q ? 'No matches.' : model.dock.length ? 'Every code is on the map.' : 'No codes yet. Make codes in the Workspace, then sort them here.')
+      + section('on', 'On the map', on, q ? 'No matches.' : 'Nothing yet.');
+  }
+
+  search.addEventListener('input', render);
+  body.addEventListener('click', (e) => {
+    const sec = e.target.closest('.tm-dock-section');
+    if (sec) { const k = sec.dataset.section; if (closed.has(k)) closed.delete(k); else closed.add(k); render(); return; }
+    const r = e.target.closest('.tm-dock-row');
+    if (!r) return;
+    const id = r.dataset.codeId;
+    if (e.shiftKey && lastClicked) {
+      const ids = [...body.querySelectorAll('.tm-dock-row')].map(x => x.dataset.codeId);
+      const a = ids.indexOf(lastClicked), b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(x);
+    } else if (e.metaKey || e.ctrlKey) {
+      if (selected.has(id)) selected.delete(id); else selected.add(id);
+    } else {
+      selected.clear(); selected.add(id);
+      onActivate?.(id);
+    }
+    lastClicked = id;
+    render();
+  });
+  body.addEventListener('keydown', (e) => {
+    const r = e.target.closest('.tm-dock-row');
+    if (!r) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate?.(r.dataset.codeId, { keyboard: true }); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = [...body.querySelectorAll('.tm-dock-row')];
+      rows[rows.indexOf(r) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    }
+  });
+  body.addEventListener('contextmenu', (e) => {
+    const r = e.target.closest('.tm-dock-row');
+    if (!r) return;
+    e.preventDefault();
+    onContext?.(r.dataset.codeId, e);
+  });
+  // Drag: past 4px a press becomes a drag of the row (or of everything picked).
+  body.addEventListener('pointerdown', (e) => {
+    const r = e.target.closest('.tm-dock-row');
+    if (!r || (e.button !== undefined && e.button !== 0) || e.shiftKey || e.metaKey || e.ctrlKey) return;
+    const sx = e.clientX, sy = e.clientY;
+    const move = (ev) => {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      cleanup();
+      const id = r.dataset.codeId;
+      const ids = selected.has(id) ? [...selected] : [id];
+      onDragStart(ids, ev);
+    };
+    const cleanup = () => { document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', cleanup, true); };
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', cleanup, true);
+  });
+
+  return {
+    update(m) { model = m; for (const id of [...selected]) if (!m.codeById.has(id)) selected.delete(id); render(); },
+    clearSelection() { selected.clear(); render(); },
+    focusSearch() { search.focus(); search.select(); },
+    get query() { return search.value.trim().toLowerCase(); },
+    get selected() { return [...selected]; },
+  };
+}

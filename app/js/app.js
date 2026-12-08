@@ -13,6 +13,7 @@ import { initSettings } from './components/settings.js';
 import { initExplorer } from './components/explorer.js';
 import { initThemePanel } from './components/theme-panel.js';
 import { initCollab } from './components/collab.js';
+import { initThemagic } from './themagic/index.js';
 
 const state = new KoaliState();
 const storage = new KoaliStorage(state);
@@ -146,6 +147,7 @@ function initWorkspace() {
   initSettings(state, storage);
   initExplorer(state);
   initCollab(state);
+  window.__koali.themagic = initThemagic(state);
   initResizers();
   initKeyboardShortcuts();
 }
@@ -193,7 +195,9 @@ const liveSelection = () => {
 function showHistoryResult(r, verb) {
   if (!r) return;
   const notes = [];
-  if (r.skipped.length) notes.push(`${r.skipped.length === 1 ? 'one change was' : `${r.skipped.length} changes were`} left as they are because a teammate changed ${r.skipped.length === 1 ? 'it' : 'them'} since`);
+  // Places on the map don't count: you didn't set most of them by hand.
+  const skipped = r.skipped.filter(c => c.field !== 'pos');
+  if (skipped.length) notes.push(`${skipped.length === 1 ? 'one change was' : `${skipped.length} changes were`} left as they are because a teammate changed ${skipped.length === 1 ? 'it' : 'them'} since`);
   if (r.refused.length) notes.push(`${r.refused.length === 1 ? 'something you created was' : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? 'it' : 'them'}`);
   state.set('ui.status', `${verb}: ${r.label}${notes.length ? ` \u2014 ${notes.join('; ')}` : ''}`, { trackDirty: false });
   if (notes.length) state.set('ui.historyNotes', [`${verb} \u201C${r.label}\u201D: ${notes.join('; ')}`, ...(state.get('ui.historyNotes') || [])].slice(0, 20), { trackDirty: false });
@@ -215,6 +219,7 @@ function initKeyboardShortcuts() {
     // Undo / redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) — not while typing
     if (isMod && !typing && (key === 'z' || key === 'y')) {
       e.preventDefault();
+      if (document.body.classList.contains('tm-gesture')) return; // not in the middle of a drag on the map
       const redo = key === 'y' || e.shiftKey;
       const h = active.session?.history;
       if (!h) return;

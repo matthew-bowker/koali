@@ -74,6 +74,8 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
       redoStack.length = 0;
     },
     get canUndo() { return undoStack.length > 0; },
+    /** The step Ctrl+Z would undo now (so an Undo button can check it's still the latest). */
+    get last() { return undoStack[undoStack.length - 1] || null; },
     get canRedo() { return redoStack.length > 0; },
     undo() {
       const record = undoStack.pop();

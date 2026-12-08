@@ -47,6 +47,9 @@ const FIELD_TYPES = {
   order: num,
   settings: isObj, def: isObj,
   linkedTo: (v) => isObj(v) && str(v.type) && (v.id == null || str(v.id)),
+  // A place on the Themagic map: whole numbers, relative to the frame `f` names
+  // (a subtheme's parent, or a code's themes); absolute when there's no `f`.
+  pos: (v) => isObj(v) && num(v.x) && num(v.y) && Math.abs(v.x) <= 1e6 && Math.abs(v.y) <= 1e6 && (v.f == null || (str(v.f) && v.f.length <= 64)),
 };
 const PREFIX_TYPES = { 'm.': bool, 't.': bool, 'l.': bool, 'a.': (v) => str(v) || num(v) || bool(v) };
 const pos = (p) => p == null || (isObj(p) && num(p.offset));
@@ -66,7 +69,10 @@ export function validCreation(key, i) {
 /** Whether a field's value has the type Koali expects (unknown fields pass). */
 export function validField(name, value) {
   if (value == null) return true;
-  const check = FIELD_TYPES[name] || PREFIX_TYPES[name.slice(0, 2)];
+  if (typeof name !== 'string') return false;
+  // Own properties only: a field called "valueOf" must not find Object.prototype.valueOf.
+  const prefix = name.slice(0, 2);
+  const check = Object.hasOwn(FIELD_TYPES, name) ? FIELD_TYPES[name] : Object.hasOwn(PREFIX_TYPES, prefix) ? PREFIX_TYPES[prefix] : null;
   return !check || check(value);
 }
 

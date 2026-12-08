@@ -100,3 +100,27 @@ export function countSegmentsByTheme(themes, codings) {
 export function getThemesForCode(themes, codeId) {
   return themes.filter(t => !t.deleted && t.codeIds.includes(codeId));
 }
+
+/** Black or white, whichever reads better on `color` (WCAG relative luminance). */
+export function readableText(color) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(color || '').trim());
+  if (!m) return '#1E2B1F';
+  const n = parseInt(m[1], 16);
+  const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  // Contrast with white vs with near-black text.
+  const white = 1.05 / (L + 0.05), dark = (L + 0.05) / (0.0128 + 0.05);
+  return white >= dark ? '#FFFFFF' : '#1E2B1F';
+}
+
+/** "Money worries › Debt": a theme's name with its parents. */
+export function themePath(theme, themes) {
+  const byId = new Map((themes || []).map(t => [t.id, t]));
+  const parts = [];
+  const seen = new Set();
+  for (let t = theme; t && !seen.has(t.id); t = byId.get(t.parentId)) { seen.add(t.id); parts.unshift(t.name); }
+  return parts.join(' › ');
+}
+
+/** A theme's codes; with subthemes, its subthemes' codes too (for counts, charts and queries). */
+export const themeCodeIds = (theme, { withSubthemes = true } = {}) => (withSubthemes ? theme.allCodeIds || theme.codeIds : theme.codeIds) || [];
