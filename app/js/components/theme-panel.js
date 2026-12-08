@@ -1,4 +1,4 @@
-import { getThemeSegments, getThemesForCode } from '../models/theme.js';
+import { getThemeSegments, getThemesForCode, THEME_COLORS, nextThemeColor } from '../models/theme.js';
 import { ops, readOnlyStop } from '../project/active.js';
 import { escapeHtml, safeColor, escapeAttr } from '../utils/html-safety.js';
 
@@ -159,6 +159,9 @@ export function initThemePanel(state, storage) {
     const codes = (state.get('codebook.codes') || []).filter(c => !c.deleted);
     const isEdit = !!existingTheme;
     const selectedCodeIds = new Set(existingTheme?.codeIds || []);
+    // A theme's own colour may be outside the palette (imported): keep it selectable.
+    const initialColor = safeColor(existingTheme?.color, null) || nextThemeColor(state.get('themes.themes') || []);
+    const palette = THEME_COLORS.includes(initialColor) ? THEME_COLORS : [...THEME_COLORS, initialColor];
 
     const modal = document.getElementById('modal-content');
     modal.innerHTML = `
@@ -178,8 +181,8 @@ export function initThemePanel(state, storage) {
         <div class="form-group">
           <label>Color</label>
           <div class="color-picker-grid" id="theme-color-picker">
-            ${['#8B5CF6','#EC4899','#14B8A6','#F59E0B','#6366F1','#EF4444','#10B981','#3B82F6','#F97316','#84CC16','#E63946','#457B9D','#2A9D8F','#E9C46A','#264653','#6A4C93'].map(c => `
-              <span class="color-swatch${c === (existingTheme?.color || '#8B5CF6') ? ' selected' : ''}" data-color="${c}" style="background:${c}"></span>
+            ${palette.map(c => `
+              <span class="color-swatch${c === initialColor ? ' selected' : ''}" data-color="${c}" style="background:${c}"></span>
             `).join('')}
           </div>
         </div>
@@ -205,7 +208,7 @@ export function initThemePanel(state, storage) {
 
     state.set('ui.modal', 'theme-editor', { trackDirty: false });
 
-    let selectedColor = existingTheme?.color || '#8B5CF6';
+    let selectedColor = initialColor;
 
     modal.querySelectorAll('.color-swatch').forEach(sw => {
       sw.addEventListener('click', () => {

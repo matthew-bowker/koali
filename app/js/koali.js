@@ -2412,7 +2412,7 @@
   }
 
   // app/js/models/codebook.js
-  var DEFAULT_COLORS = [
+  var CODE_COLORS = [
     "#E63946",
     "#457B9D",
     "#2A9D8F",
@@ -2434,11 +2434,18 @@
     "#F72585",
     "#4CC9F0"
   ];
-  var colorIndex = 0;
-  function nextColor() {
-    const color2 = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
-    colorIndex++;
-    return color2;
+  function leastUsedColor(palette, used = []) {
+    const counts = new Map(palette.map((c) => [c, 0]));
+    for (const c of used) {
+      const k = typeof c === "string" ? c.trim().toUpperCase() : null;
+      if (k && counts.has(k)) counts.set(k, counts.get(k) + 1);
+    }
+    let best = palette[0];
+    for (const c of palette) if (counts.get(c) < counts.get(best)) best = c;
+    return best;
+  }
+  function nextColor(existingCodes = []) {
+    return leastUsedColor(CODE_COLORS, existingCodes.map((c) => c?.color));
   }
   function isSelfOrDescendant(codes, ancestorId, id) {
     const byId2 = new Map(codes.map((c) => [c.id, c]));
@@ -2494,13 +2501,16 @@
     "#10B981",
     "#3B82F6",
     "#F97316",
-    "#84CC16"
+    "#84CC16",
+    "#E63946",
+    "#457B9D",
+    "#2A9D8F",
+    "#E9C46A",
+    "#264653",
+    "#6A4C93"
   ];
-  var themeColorIndex = 0;
-  function nextThemeColor() {
-    const color2 = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
-    themeColorIndex++;
-    return color2;
+  function nextThemeColor(existingThemes = []) {
+    return leastUsedColor(THEME_COLORS, existingThemes.map((t) => t?.color));
   }
   function getThemeSegments(theme, codings, codes) {
     const codeIdSet = new Set(theme.codeIds);
@@ -3154,7 +3164,7 @@
         id,
         name: cleanName(c.name, "Unnamed code"),
         description: typeof c.description === "string" ? c.description : "",
-        color: safeColor(c.color, null) || nextColor(),
+        color: safeColor(c.color, null) || nextColor(codes),
         parentId,
         created: now,
         createdBy: userId,
@@ -3528,7 +3538,7 @@
           id: themeIds.claim(s.guid),
           name,
           description: typeof s.description === "string" ? s.description : "",
-          color: safeColor(ex?.color, null) || nextThemeColor(),
+          color: safeColor(ex?.color, null) || nextThemeColor(themes),
           codeIds: memberCodes,
           created: now,
           createdBy: userId,
@@ -3647,7 +3657,7 @@
           id,
           name,
           description: typeof c.description === "string" ? c.description : "",
-          color: safeColor(c.color, null) || nextColor(),
+          color: safeColor(c.color, null) || nextColor([...liveById.values()]),
           parentId,
           created: now,
           createdBy: userId,
@@ -3702,7 +3712,7 @@
         id,
         name: cleanName(s.name, "Theme"),
         description: typeof s.description === "string" ? s.description : "",
-        color: nextThemeColor(),
+        color: nextThemeColor(themesOut),
         codeIds: members,
         created: now,
         createdBy: userId,
@@ -7064,7 +7074,7 @@ ${serializeElement(root)}
           { key: keyOf("code", id), create: { created: nowIso(), createdBy: me() } },
           f("code", id, "name", String(name || "New Code")),
           f("code", id, "description", description || ""),
-          f("code", id, "color", color2 || "#999999"),
+          f("code", id, "color", color2 || nextColor(liveCodes())),
           f("code", id, "parentId", parentId),
           f("code", id, "order", typeof order === "number" ? order : nextOrder())
         ];
@@ -7153,8 +7163,9 @@ ${serializeElement(root)}
         return write([f("note", id, "deleted", false)], "Restore note");
       },
       // ── Themes ──
-      createTheme({ name, description = "", color: color2 = "#8B5CF6", codeIds = [] } = {}) {
+      createTheme({ name, description = "", color: color2, codeIds = [] } = {}) {
         const id = uuid();
+        color2 = color2 || nextThemeColor(view().themes.themes);
         const valid = codeIds.filter((c) => codeById(c));
         const rec = write([
           { key: keyOf("theme", id), create: { created: nowIso(), createdBy: me() } },
@@ -9738,7 +9749,12 @@ Put your changes back?`),
       });
       const colorDot = document.createElement("span");
       colorDot.className = "code-color";
-      colorDot.style.backgroundColor = node.color || "#999";
+      colorDot.style.backgroundColor = safeColor(node.color);
+      colorDot.title = "Change colour";
+      colorDot.addEventListener("click", (e) => {
+        e.stopPropagation();
+        editCodeDialog(node.id);
+      });
       const name = document.createElement("span");
       name.className = "code-name";
       name.textContent = node.name;
@@ -9894,12 +9910,23 @@ Put your changes back?`),
       "in-vivo": "Participant quote:\n\nMeaning in context:\n\nRelated concepts:"
     };
     function showCodeFormDialog(options = {}) {
-      const { title, nameVal, descVal, onSave } = options;
+      const { title, nameVal, descVal, colorVal, onSave } = options;
       const modal = document.getElementById("modal-content");
+      let color2 = safeColor(colorVal, CODE_COLORS[0]);
+      const custom = !CODE_COLORS.includes(color2);
       modal.innerHTML = `
       <div class="modal-header"><h2>${title || "New Code"}</h2><button class="modal-close" id="code-form-close">&times;</button></div>
       <div class="modal-body">
         <div class="form-group"><label>Code Name</label><input type="text" id="code-form-name" value="${escapeHtml(nameVal || "")}" placeholder="Enter code name" /></div>
+        <div class="form-group">
+          <label id="code-form-color-label">Colour</label>
+          <div class="color-picker-grid code-color-picker" id="code-form-colors" role="radiogroup" aria-labelledby="code-form-color-label">
+            ${CODE_COLORS.map((c) => `<button type="button" class="color-swatch${c === color2 ? " selected" : ""}" data-color="${c}" style="background:${c}" role="radio" aria-checked="${c === color2}" title="${c}" aria-label="Colour ${c}"></button>`).join("")}
+            <label class="color-swatch color-swatch-custom${custom ? " selected" : ""}" title="Choose any colour" style="${custom ? `background:${color2}` : ""}">
+              <input type="color" id="code-form-custom-color" value="${color2.toLowerCase()}" aria-label="Choose any colour" />
+            </label>
+          </div>
+        </div>
         <div class="form-group">
           <label>Description Template</label>
           <select id="code-form-template" style="margin-bottom:6px;">
@@ -9918,6 +9945,23 @@ Put your changes back?`),
     `;
       state2.set("ui.modal", "code-form", { trackDirty: false });
       const descField = modal.querySelector("#code-form-desc");
+      const swatches = modal.querySelectorAll("#code-form-colors .color-swatch");
+      const customSwatch = modal.querySelector(".color-swatch-custom");
+      const pick = (c, el2) => {
+        color2 = safeColor(c, color2);
+        swatches.forEach((s) => {
+          s.classList.toggle("selected", s === el2);
+          if (s.dataset.color) s.setAttribute("aria-checked", String(s === el2));
+        });
+      };
+      modal.querySelectorAll("#code-form-colors button.color-swatch").forEach((sw) => sw.addEventListener("click", () => {
+        pick(sw.dataset.color, sw);
+        customSwatch.style.background = "";
+      }));
+      modal.querySelector("#code-form-custom-color").addEventListener("input", (e) => {
+        pick(e.target.value, customSwatch);
+        customSwatch.style.background = color2;
+      });
       modal.querySelector("#code-form-template").addEventListener("change", (e) => {
         const tmpl = DESCRIPTION_TEMPLATES[e.target.value];
         if (tmpl && !descField.value.trim()) descField.value = tmpl;
@@ -9933,15 +9977,16 @@ Put your changes back?`),
         if (readOnlyStop()) return;
         const description = descField.value.trim();
         state2.set("ui.modal", null, { trackDirty: false });
-        onSave(name, description);
+        onSave(name, description, color2);
       });
       setTimeout(() => modal.querySelector("#code-form-name")?.focus(), 50);
     }
     function newCodeDialog(parentId = null) {
       showCodeFormDialog({
         title: "New Code",
-        onSave: (name, description) => {
-          ops().createCode({ name, description, color: nextColor(), parentId });
+        colorVal: nextColor(state2.get("codebook.codes") || []),
+        onSave: (name, description, color2) => {
+          ops().createCode({ name, description, color: color2, parentId });
           if (parentId) expandedNodes.add(parentId);
         }
       });
@@ -9954,8 +9999,9 @@ Put your changes back?`),
         title: "Edit Code",
         nameVal: code.name,
         descVal: code.description,
-        onSave: (name, description) => {
-          ops().updateCode(codeId, { name, description });
+        colorVal: code.color,
+        onSave: (name, description, color2) => {
+          ops().updateCode(codeId, { name, description, color: color2 });
         }
       });
     }
@@ -9963,6 +10009,7 @@ Put your changes back?`),
       const menu = document.getElementById("context-menu");
       menu.innerHTML = `
       <div class="context-menu-item" data-action="edit">Edit</div>
+      <div class="context-menu-item" data-action="edit">Change Colour</div>
       <div class="context-menu-item" data-action="add-child">Add Child Code</div>
       <div class="context-menu-item" data-action="merge">Merge Into...</div>
       <div class="context-menu-sep"></div>
@@ -11627,7 +11674,7 @@ Put your changes back?`),
         if (!codeId || !codeMap[codeId]) return;
         const name = prompt("Theme name:");
         if (!name) return;
-        ops().createTheme({ name, color: nextThemeColor(), codeIds: [codeId] });
+        ops().createTheme({ name, color: nextThemeColor(state2.get("themes.themes") || []), codeIds: [codeId] });
         renderContent();
       });
       contentEl.appendChild(newZone);
@@ -11870,6 +11917,8 @@ Put your changes back?`),
       const codes = (state2.get("codebook.codes") || []).filter((c) => !c.deleted);
       const isEdit = !!existingTheme;
       const selectedCodeIds = new Set(existingTheme?.codeIds || []);
+      const initialColor = safeColor(existingTheme?.color, null) || nextThemeColor(state2.get("themes.themes") || []);
+      const palette = THEME_COLORS.includes(initialColor) ? THEME_COLORS : [...THEME_COLORS, initialColor];
       const modal = document.getElementById("modal-content");
       modal.innerHTML = `
       <div class="modal-header">
@@ -11888,8 +11937,8 @@ Put your changes back?`),
         <div class="form-group">
           <label>Color</label>
           <div class="color-picker-grid" id="theme-color-picker">
-            ${["#8B5CF6", "#EC4899", "#14B8A6", "#F59E0B", "#6366F1", "#EF4444", "#10B981", "#3B82F6", "#F97316", "#84CC16", "#E63946", "#457B9D", "#2A9D8F", "#E9C46A", "#264653", "#6A4C93"].map((c) => `
-              <span class="color-swatch${c === (existingTheme?.color || "#8B5CF6") ? " selected" : ""}" data-color="${c}" style="background:${c}"></span>
+            ${palette.map((c) => `
+              <span class="color-swatch${c === initialColor ? " selected" : ""}" data-color="${c}" style="background:${c}"></span>
             `).join("")}
           </div>
         </div>
@@ -11913,7 +11962,7 @@ Put your changes back?`),
       </div>
     `;
       state2.set("ui.modal", "theme-editor", { trackDirty: false });
-      let selectedColor = existingTheme?.color || "#8B5CF6";
+      let selectedColor = initialColor;
       modal.querySelectorAll(".color-swatch").forEach((sw) => {
         sw.addEventListener("click", () => {
           modal.querySelectorAll(".color-swatch").forEach((s) => s.classList.remove("selected"));

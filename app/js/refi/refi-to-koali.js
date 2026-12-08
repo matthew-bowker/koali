@@ -304,7 +304,7 @@ export function refiToKoali(pkg, opts = {}) {
     if (c.isCodable === false) tally.notCodable++;
     codes.push({
       id, name: cleanName(c.name, 'Unnamed code'), description: typeof c.description === 'string' ? c.description : '',
-      color: safeColor(c.color, null) || nextColor(), parentId,
+      color: safeColor(c.color, null) || nextColor(codes), parentId,
       created: now, createdBy: userId, modified: now, modifiedBy: userId, children: [], deleted: false,
     });
     codeNoteRefs.push([id, arr(c.noteGuids)]);
@@ -630,7 +630,7 @@ export function refiToKoali(pkg, opts = {}) {
     if (wantsTheme) {
       themes.push({
         id: themeIds.claim(s.guid), name, description: typeof s.description === 'string' ? s.description : '',
-        color: safeColor(ex?.color, null) || nextThemeColor(), codeIds: memberCodes,
+        color: safeColor(ex?.color, null) || nextThemeColor(themes), codeIds: memberCodes,
         created: now, createdBy: userId, modified: now, modifiedBy: userId, noteId: null, deleted: false,
       });
     }
@@ -766,7 +766,7 @@ export function mergeImportedCodebook({ codes = [], themes = [] }, book, { userI
       allIds.add(id);
       const code = {
         id, name, description: typeof c.description === 'string' ? c.description : '',
-        color: safeColor(c.color, null) || nextColor(), parentId,
+        color: safeColor(c.color, null) || nextColor([...liveById.values()]), parentId,
         created: now, createdBy: userId, modified: now, modifiedBy: userId, children: [], deleted: false,
       };
       out.push(code);
@@ -812,7 +812,7 @@ export function mergeImportedCodebook({ codes = [], themes = [] }, book, { userI
     themeIdsTaken.add(id);
     const theme = {
       id, name: cleanName(s.name, 'Theme'), description: typeof s.description === 'string' ? s.description : '',
-      color: nextThemeColor(), codeIds: members,
+      color: nextThemeColor(themesOut), codeIds: members,
       created: now, createdBy: userId, modified: now, modifiedBy: userId, noteId: null, deleted: false,
     };
     themesOut.push(theme);

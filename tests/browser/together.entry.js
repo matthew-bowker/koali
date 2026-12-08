@@ -261,6 +261,34 @@ async function run() {
   ann2.w.alert = realAlert;
   ann2.state.set('ui.modal', null, { trackDirty: false });
 
+  // ── Code colours: varied by default, and changeable ──
+  const doc = bob.w.document;
+  bob.w.dispatchEvent(new bob.w.CustomEvent('koali-new-code'));
+  await waitFor(() => doc.getElementById('code-form-save'));
+  const suggested = doc.querySelector('#code-form-colors .color-swatch.selected')?.dataset.color;
+  check('a new code suggests a colour no code has yet', !!suggested && !(bob.state.get('codebook.codes') || []).some(c => c.color === suggested), suggested);
+  doc.getElementById('code-form-name').value = 'Belonging';
+  doc.getElementById('code-form-save').click();
+  await waitFor(() => codeNamed(bob, 'Belonging'));
+  check('and gets it', codeNamed(bob, 'Belonging').color === suggested, `${codeNamed(bob, 'Belonging').color} vs ${suggested}`);
+  const dot = [...doc.querySelectorAll('#code-tree .code-node-row')].find(r => /Belonging/.test(r.textContent))?.querySelector('.code-color');
+  dot?.click();
+  await waitFor(() => doc.getElementById('code-form-save'));
+  check('clicking a code’s colour dot opens its dialog with the colour picked', doc.querySelector('#code-form-colors .color-swatch.selected')?.dataset.color === suggested && doc.getElementById('code-form-name').value === 'Belonging');
+  doc.querySelector('#code-form-colors .color-swatch[data-color="#2A9D8F"]').click();
+  doc.getElementById('code-form-save').click();
+  await waitFor(() => codeNamed(bob, 'Belonging')?.color === '#2A9D8F');
+  check('picking another colour changes it', codeNamed(bob, 'Belonging').color === '#2A9D8F');
+  bob.w.dispatchEvent(new bob.w.CustomEvent('koali-new-code'));
+  await waitFor(() => doc.getElementById('code-form-save'));
+  const customIn = doc.getElementById('code-form-custom-color');
+  customIn.value = '#123abc';
+  customIn.dispatchEvent(new bob.w.Event('input', { bubbles: true }));
+  doc.getElementById('code-form-name').value = 'Custom';
+  doc.getElementById('code-form-save').click();
+  await waitFor(() => codeNamed(bob, 'Custom'));
+  check('any colour can be chosen', codeNamed(bob, 'Custom').color === '#123ABC');
+
   for (const c of [ann, bob, ann2]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
   for (const c of [ann, bob, ann2]) await c.s()?.close();
 

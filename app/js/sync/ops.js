@@ -10,6 +10,8 @@
  */
 import { keyOf } from './schema.js';
 import { uuid } from '../utils/uuid.js';
+import { nextColor } from '../models/codebook.js';
+import { nextThemeColor } from '../models/theme.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -45,7 +47,7 @@ export function createOps(engine, { view, onRecord = () => {} }) {
         { key: keyOf('code', id), create: { created: nowIso(), createdBy: me() } },
         f('code', id, 'name', String(name || 'New Code')),
         f('code', id, 'description', description || ''),
-        f('code', id, 'color', color || '#999999'),
+        f('code', id, 'color', color || nextColor(liveCodes())),
         f('code', id, 'parentId', parentId),
         f('code', id, 'order', typeof order === 'number' ? order : nextOrder()),
       ];
@@ -125,8 +127,9 @@ export function createOps(engine, { view, onRecord = () => {} }) {
     restoreNote(id) { return write([f('note', id, 'deleted', false)], 'Restore note'); },
 
     // ── Themes ──
-    createTheme({ name, description = '', color = '#8B5CF6', codeIds = [] } = {}) {
+    createTheme({ name, description = '', color, codeIds = [] } = {}) {
       const id = uuid();
+      color = color || nextThemeColor(view().themes.themes);
       const valid = codeIds.filter(c => codeById(c));
       const rec = write([
         { key: keyOf('theme', id), create: { created: nowIso(), createdBy: me() } },

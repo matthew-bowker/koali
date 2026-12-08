@@ -172,7 +172,7 @@ export function initExplorer(state) {
       if (!codeId || !codeMap[codeId]) return;
       const name = prompt('Theme name:');
       if (!name) return;
-      ops().createTheme({ name, color: nextThemeColor(), codeIds: [codeId] });
+      ops().createTheme({ name, color: nextThemeColor(state.get('themes.themes') || []), codeIds: [codeId] });
       renderContent();
     });
     contentEl.appendChild(newZone);

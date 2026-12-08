@@ -1,19 +1,31 @@
 import { uuid } from '../utils/uuid.js';
 import { csvEscape } from '../utils/csv.js';
 
-const DEFAULT_COLORS = [
+export const CODE_COLORS = [
   '#E63946', '#457B9D', '#2A9D8F', '#E9C46A', '#F4A261',
   '#264653', '#6A4C93', '#1982C4', '#8AC926', '#FF595E',
   '#FFCA3A', '#6A0572', '#AB83A1', '#F15BB5', '#00BBF9',
   '#00F5D4', '#9B5DE5', '#FEE440', '#F72585', '#4CC9F0'
 ];
 
-let colorIndex = 0;
+/**
+ * The palette colour used least among `used` (ties: palette order), so new
+ * items get varied colours however often the page is reloaded.
+ */
+export function leastUsedColor(palette, used = []) {
+  const counts = new Map(palette.map(c => [c, 0]));
+  for (const c of used) {
+    const k = typeof c === 'string' ? c.trim().toUpperCase() : null;
+    if (k && counts.has(k)) counts.set(k, counts.get(k) + 1);
+  }
+  let best = palette[0];
+  for (const c of palette) if (counts.get(c) < counts.get(best)) best = c;
+  return best;
+}
 
-export function nextColor() {
-  const color = DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length];
-  colorIndex++;
-  return color;
+/** A colour for a new code: the least used among `existingCodes` (the project's codes). */
+export function nextColor(existingCodes = []) {
+  return leastUsedColor(CODE_COLORS, existingCodes.map(c => c?.color));
 }
 
 export function createCode(name, description, color, parentId, userId) {

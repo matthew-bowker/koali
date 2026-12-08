@@ -1,16 +1,15 @@
 import { uuid } from '../utils/uuid.js';
+import { leastUsedColor } from './codebook.js';
 
-const THEME_COLORS = [
+export const THEME_COLORS = [
   '#8B5CF6', '#EC4899', '#14B8A6', '#F59E0B', '#6366F1',
-  '#EF4444', '#10B981', '#3B82F6', '#F97316', '#84CC16'
+  '#EF4444', '#10B981', '#3B82F6', '#F97316', '#84CC16',
+  '#E63946', '#457B9D', '#2A9D8F', '#E9C46A', '#264653', '#6A4C93',
 ];
 
-let themeColorIndex = 0;
-
-export function nextThemeColor() {
-  const color = THEME_COLORS[themeColorIndex % THEME_COLORS.length];
-  themeColorIndex++;
-  return color;
+/** A colour for a new theme: the least used among `existingThemes`. */
+export function nextThemeColor(existingThemes = []) {
+  return leastUsedColor(THEME_COLORS, existingThemes.map(t => t?.color));
 }
 
 export function createTheme(name, description, color, codeIds, userId) {

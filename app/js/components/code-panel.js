@@ -1,4 +1,4 @@
-import { codesToTree, codesToCSV, isSelfOrDescendant, nextColor } from '../models/codebook.js';
+import { codesToTree, codesToCSV, isSelfOrDescendant, nextColor, CODE_COLORS } from '../models/codebook.js';
 import { countSegmentsByCode } from '../models/coding.js';
 import { ops, readOnlyStop } from '../project/active.js';
 import { getThemesForCode } from '../models/theme.js';
@@ -69,7 +69,9 @@ export function initCodePanel(state, storage) {
     // Color dot
     const colorDot = document.createElement('span');
     colorDot.className = 'code-color';
-    colorDot.style.backgroundColor = node.color || '#999';
+    colorDot.style.backgroundColor = safeColor(node.color);
+    colorDot.title = 'Change colour';
+    colorDot.addEventListener('click', (e) => { e.stopPropagation(); editCodeDialog(node.id); });
 
     // Name
     const name = document.createElement('span');
@@ -267,12 +269,23 @@ export function initCodePanel(state, storage) {
   };
 
   function showCodeFormDialog(options = {}) {
-    const { title, nameVal, descVal, onSave } = options;
+    const { title, nameVal, descVal, colorVal, onSave } = options;
     const modal = document.getElementById('modal-content');
+    let color = safeColor(colorVal, CODE_COLORS[0]);
+    const custom = !CODE_COLORS.includes(color);
     modal.innerHTML = `
       <div class="modal-header"><h2>${title || 'New Code'}</h2><button class="modal-close" id="code-form-close">&times;</button></div>
       <div class="modal-body">
         <div class="form-group"><label>Code Name</label><input type="text" id="code-form-name" value="${escapeHtml(nameVal || '')}" placeholder="Enter code name" /></div>
+        <div class="form-group">
+          <label id="code-form-color-label">Colour</label>
+          <div class="color-picker-grid code-color-picker" id="code-form-colors" role="radiogroup" aria-labelledby="code-form-color-label">
+            ${CODE_COLORS.map(c => `<button type="button" class="color-swatch${c === color ? ' selected' : ''}" data-color="${c}" style="background:${c}" role="radio" aria-checked="${c === color}" title="${c}" aria-label="Colour ${c}"></button>`).join('')}
+            <label class="color-swatch color-swatch-custom${custom ? ' selected' : ''}" title="Choose any colour" style="${custom ? `background:${color}` : ''}">
+              <input type="color" id="code-form-custom-color" value="${color.toLowerCase()}" aria-label="Choose any colour" />
+            </label>
+          </div>
+        </div>
         <div class="form-group">
           <label>Description Template</label>
           <select id="code-form-template" style="margin-bottom:6px;">
@@ -293,6 +306,20 @@ export function initCodePanel(state, storage) {
     state.set('ui.modal', 'code-form', { trackDirty: false });
 
     const descField = modal.querySelector('#code-form-desc');
+    const swatches = modal.querySelectorAll('#code-form-colors .color-swatch');
+    const customSwatch = modal.querySelector('.color-swatch-custom');
+    const pick = (c, el) => {
+      color = safeColor(c, color);
+      swatches.forEach(s => { s.classList.toggle('selected', s === el); if (s.dataset.color) s.setAttribute('aria-checked', String(s === el)); });
+    };
+    modal.querySelectorAll('#code-form-colors button.color-swatch').forEach(sw => sw.addEventListener('click', () => {
+      pick(sw.dataset.color, sw);
+      customSwatch.style.background = '';
+    }));
+    modal.querySelector('#code-form-custom-color').addEventListener('input', (e) => {
+      pick(e.target.value, customSwatch);
+      customSwatch.style.background = color;
+    });
     modal.querySelector('#code-form-template').addEventListener('change', (e) => {
       const tmpl = DESCRIPTION_TEMPLATES[e.target.value];
       if (tmpl && !descField.value.trim()) descField.value = tmpl;
@@ -306,7 +333,7 @@ export function initCodePanel(state, storage) {
       if (readOnlyStop()) return; // keep the dialog open so nothing typed is lost
       const description = descField.value.trim();
       state.set('ui.modal', null, { trackDirty: false });
-      onSave(name, description);
+      onSave(name, description, color);
     });
 
     // Auto-focus name field
@@ -316,8 +343,9 @@ export function initCodePanel(state, storage) {
   function newCodeDialog(parentId = null) {
     showCodeFormDialog({
       title: 'New Code',
-      onSave: (name, description) => {
-        ops().createCode({ name, description, color: nextColor(), parentId });
+      colorVal: nextColor(state.get('codebook.codes') || []),
+      onSave: (name, description, color) => {
+        ops().createCode({ name, description, color, parentId });
         if (parentId) expandedNodes.add(parentId);
       }
     });
@@ -333,8 +361,9 @@ export function initCodePanel(state, storage) {
       title: 'Edit Code',
       nameVal: code.name,
       descVal: code.description,
-      onSave: (name, description) => {
-        ops().updateCode(codeId, { name, description });
+      colorVal: code.color,
+      onSave: (name, description, color) => {
+        ops().updateCode(codeId, { name, description, color });
       }
     });
   }
@@ -344,6 +373,7 @@ export function initCodePanel(state, storage) {
     const menu = document.getElementById('context-menu');
     menu.innerHTML = `
       <div class="context-menu-item" data-action="edit">Edit</div>
+      <div class="context-menu-item" data-action="edit">Change Colour</div>
       <div class="context-menu-item" data-action="add-child">Add Child Code</div>
       <div class="context-menu-item" data-action="merge">Merge Into...</div>
       <div class="context-menu-sep"></div>
