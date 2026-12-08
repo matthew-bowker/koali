@@ -783,6 +783,91 @@ async function run() {
     undo(ann); await settle(ann);
     check('…and undo brings the theme back', !!themeNamed(ann, 'Support at work') && themeNamed(ann, 'Identity').parentId === supId);
   }
+  // ── Regressions from the third review ──
+  {
+    // The details panel, once it has focus, keeps it across a redraw (not the name field, which holds sync).
+    clearUi(ann);
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+    await centre(ann, `t:${supId}`);
+    const b = bubble(supId).getBoundingClientRect();
+    ptr(ann, 'pointerdown', b.left + b.width / 2, b.top + b.height / 2);
+    ptr(ann, 'pointerup', b.left + b.width / 2, b.top + b.height / 2);
+    await settle(ann);
+    const insp = ann.d.querySelector('.tm-inspector');
+    insp.focus(); // a click on its blank space
+    ann.ops().updateCode(ids.head, { description: 'Heads and line managers' });
+    await settle(ann);
+    check('a redraw leaves focus on the details panel, not in its name field', ann.d.activeElement === insp && !ann.s().held, `${ann.d.activeElement?.className} held=${ann.s().held}`);
+    const link = insp.querySelector('[data-inspect-code]');
+    link.focus(); link.click();
+    await settle(ann);
+    ann.ops().updateCode(ids.head, { description: 'Heads, deputies and line managers' });
+    await settle(ann);
+    check('…also after following a link in it', ann.d.activeElement === insp && !ann.s().held, `${ann.d.activeElement?.className} held=${ann.s().held}`);
+    ann.d.querySelector('.tm-insp-close')?.click();
+  }
+  {
+    // A focused dock row whose code moves into a closed section: focus goes to that section's heading.
+    const onHead = () => ann.d.querySelector('.tm-dock-section[data-section="on"]');
+    onHead().click(); await settle(ann); // close "On the map"
+    const row = [...ann.d.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === holidays);
+    row.focus();
+    ann.ops().addCodesToTheme(supId, [holidays]);
+    await settle(ann);
+    check('a focused dock row moving into a closed section takes focus to its heading', ann.d.activeElement === onHead(), ann.d.activeElement?.className);
+    undo(ann); await settle(ann);
+    onHead().click(); await settle(ann);
+  }
+  {
+    // Pressing a dock row and leaving the window before moving: nothing follows the mouse when you come back.
+    const row = [...ann.d.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === holidays);
+    const r = row.getBoundingClientRect();
+    ptr(ann, 'pointerdown', r.left + 30, r.top + 8);
+    ann.w.dispatchEvent(new ann.w.Event('blur'));
+    const st = stR();
+    ptr(ann, 'pointermove', st.left + 200, st.top + 200);
+    ptr(ann, 'pointermove', st.left + 260, st.top + 240);
+    check('a dock press is let go when the window loses focus', !ann.d.querySelector('.tm-dock-ghost') && !ann.s().held && !ann.d.body.classList.contains('tm-gesture'));
+    ptr(ann, 'pointerup', st.left + 260, st.top + 240);
+    await settle(ann);
+  }
+  {
+    // Touch: hold a chip still, then slide: it drags (no menu). Hold and lift: the menu.
+    await centre(ann, `c:${ids.head}`);
+    const from = at(ann, `c:${ids.head}`);
+    const longPress = () => chip(ids.head).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y }));
+    ptr(ann, 'pointerdown', from.x, from.y, { type: 'touch' });
+    longPress();
+    for (let i = 1; i <= 4; i++) { ptr(ann, 'pointermove', from.x + i * 10, from.y + i * 6, { type: 'touch' }); await sleep(16); }
+    check('holding a chip still with a finger, then sliding, drags it', ann.tm().dragging && !menuOpen());
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', from.x + 40, from.y + 24, { type: 'touch' });
+    await settle(ann);
+    ptr(ann, 'pointerdown', from.x, from.y, { type: 'touch' });
+    longPress();
+    ptr(ann, 'pointerup', from.x, from.y, { type: 'touch' });
+    await settle(ann);
+    check('…and holding then lifting opens its menu', menuOpen());
+    closeMenu();
+  }
+  {
+    // Choosing a parent that a teammate removed while the picker was open.
+    const gone = ann.ops().createTheme({ name: 'About to go' });
+    await settle(ann);
+    const ident = themeNamed(ann, 'Identity');
+    await centre(ann, `t:${ident.id}`);
+    const errs = ann.errors.length;
+    bubble(ident.id).focus();
+    press(ann, bubble(ident.id), 'p');
+    await waitFor(() => ann.d.querySelector('.tm-picker'));
+    ann.ops().deleteTheme(gone);
+    await sleep(80);
+    [...ann.d.querySelectorAll('.tm-picker-row')].find(r => r.dataset.id === gone)?.click();
+    await settle(ann);
+    check('choosing a parent a teammate just removed says so and changes nothing', ann.errors.length === errs && themeNamed(ann, 'Identity').parentId === ident.parentId && [...ann.d.querySelectorAll('.tm-toast')].some(t => /removed/.test(t.textContent)), ann.errors.slice(errs).join(' | '));
+    undo(ann); undo(ann); await settle(ann);
+  }
+
   ann.ops().deleteCode(holidays);
   await settle(ann);
   check('no errors in the second review’s checks', !ann.errors.length, ann.errors.join(' | '));

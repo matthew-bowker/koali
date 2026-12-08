@@ -24,7 +24,7 @@ export function attachGestures(stage, h) {
     if (e.target.closest('.tm-ui')) return; // toolbar, toasts, name fields
     const hit = h.hit(e.target);
     const p = local(e);
-    press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, t: performance.now(), vx: 0, vy: 0 };
+    press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, pointerType: e.pointerType, t: performance.now(), vx: 0, vy: 0, menu: null };
     document.addEventListener('pointermove', onMove, true);
     document.addEventListener('pointerup', onUp, true);
     document.addEventListener('pointercancel', onCancel, true);
@@ -68,7 +68,7 @@ export function attachGestures(stage, h) {
     const p = local(e);
     const pr = press;
     finish();
-    if (!pr.started) { h.click(pr.hit, e); return; }
+    if (!pr.started) { if (pr.menu) h.context(pr.hit, pr.menu); else h.click(pr.hit, e); return; }
     if (pr.mode === 'drag') h.dragEnd(p, e, false);
     else h.panEnd(pr.vx * 16, pr.vy * 16);
   }
@@ -99,7 +99,9 @@ export function attachGestures(stage, h) {
     if (e.target.closest('.tm-ui')) return;
     e.preventDefault();
     if (press?.started) return; // no menu in the middle of a drag
-    // A press that hasn't moved is the menu itself (Ctrl+click on a Mac, a long touch): no click after it.
+    // A long touch: the menu opens if the finger lifts without moving; sliding on drags as usual.
+    if (press && press.pointerType === 'touch') { press.menu = { clientX: e.clientX, clientY: e.clientY }; return; }
+    // A mouse press that hasn't moved is the menu itself (Ctrl+click on a Mac): no click after it.
     if (press) finish();
     h.context(h.hit(e.target), e);
   });

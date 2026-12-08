@@ -982,6 +982,8 @@ export function initThemagic(state) {
 
     freshen();    const t = model.themeById.get(themeId);
     if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
+    if (parentId && !model.themeById.has(parentId)) { fx.toast(toasts, 'That theme was just removed by a teammate.'); return; }
+    if (parentId && familyOf(model, themeId).includes(parentId)) { fx.toast(toasts, 'A theme can\u2019t go inside its own subtheme.'); return; }
     const ctx = ctxNow();
     ctx.parentOf.set(themeId, parentId || null);
     let p = lay.themes.get(themeId);

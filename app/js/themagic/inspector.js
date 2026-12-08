@@ -128,8 +128,11 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     wire();
     if (ae) {
       const all = [...root.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled);
-      // The same control if it's still here; after following a link, the panel itself; else whatever is in its place.
-      const back = moving ? root : (focusSig && all.find(el => sigOf(el) === focusSig)) || all[Math.min(Math.max(focusIdx, 0), all.length - 1)] || root;
+      // The same control if it's still here; else a button in its place; else the panel itself (after following
+      // a link, or when the panel had focus). Never a text field: focusing one holds teammates' changes back.
+      const same = focusSig && all.find(el => sigOf(el) === focusSig);
+      const near = focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find(el => el.tagName === 'BUTTON');
+      const back = moving || ae === root ? root : same || near || root;
       back.focus({ preventScroll: true });
     }
   }

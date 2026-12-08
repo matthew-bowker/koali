@@ -6238,6 +6238,8 @@ ${serializeElement(root)}
     lead: str2,
     noteId: str2,
     sameAs: str2,
+    parentOff: str2,
+    // a theme's parent link switched off: the clock of the parentId it hides
     order: num,
     settings: isObj2,
     def: isObj2,
@@ -7513,9 +7515,10 @@ ${serializeElement(root)}
     const p = parseHlc(h);
     return p && p.ms > 0 ? new Date(p.ms).toISOString() : null;
   };
+  var HOUSEKEEPING = /* @__PURE__ */ new Set(["pos", "apos", "parentOff"]);
   var latest = (e) => {
     let best = null;
-    for (const [name, r] of e.fields) if (name !== "pos" && name !== "apos" && (!best || r.h > best.h)) best = r;
+    for (const [name, r] of e.fields) if (!HOUSEKEEPING.has(name) && (!best || r.h > best.h)) best = r;
     return best;
   };
   var isPos2 = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -7810,6 +7813,7 @@ ${serializeElement(root)}
       const themeParent = /* @__PURE__ */ new Map();
       for (const [id, e] of liveThemes) {
         const p = val(e, "parentId", null);
+        if (p && val(e, "parentOff", null) === fieldH(e, "parentId")) continue;
         if (p && p !== id && liveThemes.has(p)) themeParent.set(id, { to: p, h: fieldH(e, "parentId") });
       }
       breakCycles(themeParent);
@@ -7852,7 +7856,7 @@ ${serializeElement(root)}
       for (const t of themes) if (t.childIds.length) t.allCodeIds = rollup(t).sort((x3, y) => codeOrder.get(x3) - codeOrder.get(y));
       const placed = (e) => {
         const p = val(e, "pos", null), a = val(e, "apos", null);
-        if (isPos2(p) && isPos2(a) && typeof a.over === "string" && a.over === fieldH(e, "pos")) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
+        if (isPos2(p) && isPos2(a) && typeof a.over === "string" && a.over === fieldH(e, "pos") && (a.f || "") === (p.f || "")) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
         return p;
       };
       const mapThemes = {}, mapCodes = {}, autoThemes = {}, autoCodes = {};
@@ -7966,6 +7970,7 @@ ${serializeElement(root)}
   } }) {
     const me = () => engine.user;
     const write = (changes, label, meta = {}) => {
+      guardLoops(changes);
       const rec = engine.write(changes, { label, ...meta });
       if (rec && (rec.changes.length || rec.created.length)) onRecord(rec, meta);
       return rec;
@@ -7990,34 +7995,65 @@ ${serializeElement(root)}
       }
       return false;
     }
-    function revivedParents(wanted, { deleting = /* @__PURE__ */ new Set(), created = /* @__PURE__ */ new Set() } = {}) {
+    function guardLoops(changes) {
+      const wanted = /* @__PURE__ */ new Map(), deleting = /* @__PURE__ */ new Set(), restoring = /* @__PURE__ */ new Set(), created = /* @__PURE__ */ new Set();
+      for (const c of changes) {
+        if (typeof c.key !== "string" || !c.key.startsWith("theme:")) continue;
+        const id = c.key.slice(6);
+        if (c.create) created.add(id);
+        else if (c.field === "parentId") wanted.set(id, typeof c.value === "string" ? c.value : null);
+        else if (c.field === "deleted") (c.value ? deleting : restoring).add(id);
+      }
+      if (!wanted.size && !deleting.size && !restoring.size) return;
       const store = engine.store;
-      const live = new Set(created);
+      const liveNow = /* @__PURE__ */ new Set();
       for (const key of store.keys("theme")) {
         const e = store.get(key);
-        const id = splitKey(key).id;
-        if (!e || deleting.has(id) || store.value(key, "deleted") || !e.fields.has("name")) continue;
-        live.add(id);
+        if (e && !store.value(key, "deleted") && e.fields.has("name")) liveNow.add(splitKey(key).id);
       }
-      const stored = /* @__PURE__ */ new Map();
-      for (const id of live) {
-        const r = store.field(keyOf("theme", id), "parentId");
-        if (r && typeof r.v === "string" && r.v !== id && live.has(r.v)) stored.set(id, { to: r.v, h: r.h || "" });
-      }
-      const shown = new Map(stored);
+      const graph = (live) => {
+        const m = /* @__PURE__ */ new Map();
+        for (const id of live) {
+          const e = parentEdge(id);
+          if (e && live.has(e.to)) m.set(id, e);
+        }
+        return m;
+      };
+      const now = graph(liveNow);
+      const shown = new Map(now);
       breakCycles(shown);
-      const hidden = [...stored.keys()].filter((id) => !shown.has(id) && !wanted.has(id));
-      if (!hidden.length) return [];
-      const after = new Map(stored);
+      const hidden = [...now.keys()].filter((id) => !shown.has(id) && !wanted.has(id));
+      if (!hidden.length) return;
+      const liveAfter = /* @__PURE__ */ new Set([...liveNow, ...restoring, ...created]);
+      for (const id of deleting) liveAfter.delete(id);
+      const after = graph(liveAfter);
       for (const [id, p] of wanted) {
-        if (p && p !== id && live.has(p)) after.set(id, { to: p, h: "￿" });
+        if (p && p !== id && liveAfter.has(id) && liveAfter.has(p)) after.set(id, { to: p, h: "￿" });
         else after.delete(id);
       }
       breakCycles(after);
-      return hidden.filter((id) => after.has(id));
+      const off = hidden.filter((id) => after.has(id) || deleting.has(id));
+      if (off.length) engine.write(off.map((id) => f("theme", id, "parentOff", store.field(keyOf("theme", id), "parentId").h)), { label: "Keep subthemes as they are shown", noUndo: true });
     }
-    function clearRevived(ids2) {
-      if (ids2.length) write(ids2.map((id) => f("theme", id, "parentId", null)), "Keep subthemes as they are shown", { noUndo: true });
+    function parentEdge(id) {
+      const key = keyOf("theme", id);
+      const r = engine.store.field(key, "parentId");
+      if (!r || typeof r.v !== "string" || r.v === id) return null;
+      if (engine.store.value(key, "parentOff") === r.h) return null;
+      return { to: r.v, h: r.h || "" };
+    }
+    function setParentChanges(id, parentId) {
+      const out = [f("theme", id, "parentId", parentId)];
+      if (engine.store.value(keyOf("theme", id), "parentOff") != null) out.push(f("theme", id, "parentOff", null));
+      return out;
+    }
+    function storedPlace(kind, id) {
+      const key = keyOf(kind, id);
+      const pr = engine.store.field(key, "pos"), a = engine.store.value(key, "apos");
+      const ok = (p) => p && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+      let chosen = ok(pr?.v) ? pr.v : null;
+      if (chosen && ok(a) && a.over === pr.h && (a.f || "") === (chosen.f || "")) chosen = a;
+      return { chosen, auto: ok(a) ? a : null, nudged: chosen === a };
     }
     const nextOrder = () => liveCodes().reduce((m, c) => typeof c.order === "number" && c.order > m ? c.order : m, 0) + 1;
     const ops2 = {
@@ -8136,17 +8172,13 @@ ${serializeElement(root)}
         const cur = view().themes.themes.find((t) => t.id === id);
         if (!cur) return null;
         const out = [];
-        let revived = [];
         for (const k of ["name", "description", "color"]) if (k in changes) out.push(f("theme", id, k, changes[k]));
         if ("parentId" in changes && (changes.parentId || null) !== (cur.parentId || null)) {
           const themes = view().themes.themes;
           const p = changes.parentId || null;
           let ok = !p || themes.some((t) => t.id === p);
           for (let x3 = p, n = 0; ok && x3 && n < 1e3; x3 = themes.find((t) => t.id === x3)?.parentId, n++) if (x3 === id) ok = false;
-          if (ok) {
-            out.push(f("theme", id, "parentId", p));
-            revived = revivedParents(/* @__PURE__ */ new Map([[id, p]]));
-          }
+          if (ok) out.push(...setParentChanges(id, p));
         }
         if ("codeIds" in changes) {
           const next = new Set(changes.codeIds.filter((c) => codeById(c)));
@@ -8158,7 +8190,6 @@ ${serializeElement(root)}
             if (!r || !next.has(r)) out.push(f("theme", id, `m.${c}`, false));
           }
         }
-        if (out.length) clearRevived(revived);
         return write(out, "Edit theme");
       },
       addCodesToTheme(id, codeIds) {
@@ -8196,12 +8227,9 @@ ${serializeElement(root)}
         }
         if (!moves) {
           moves = [];
-          const map = v.themeMap || {};
           const placed = (tid, frame2) => {
-            for (const src of [map.themes, map.autoThemes]) {
-              const p = src?.[tid];
-              if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && (p.f || "") === frame2) return p;
-            }
+            const { chosen, auto } = storedPlace("theme", tid);
+            for (const p of [chosen, auto]) if (p && (p.f || "") === frame2) return p;
             return null;
           };
           const frame = t.parentId ? `t:${t.parentId}` : "";
@@ -8226,6 +8254,8 @@ ${serializeElement(root)}
       restoreTheme(id) {
         return write([f("theme", id, "deleted", false)], "Restore theme");
       },
+      /** Before undo/redo writes: keep subtheme loops broken the way they're shown (see guardLoops). */
+      guardLoops,
       /** Make a theme a subtheme of another (null: top level). Refused if it would go inside itself. */
       setThemeParent(id, parentId) {
         const r = ops2.editMap({ parents: [{ themeId: id, parentId: parentId || null }], label: parentId ? "Make subtheme" : "Move theme to top level" });
@@ -8263,7 +8293,6 @@ ${serializeElement(root)}
         const parentOf = new Map(themeList.map((t) => [t.id, t.parentId || null]));
         for (const c of creates) if (created.has(c.id)) parentOf.set(c.id, null);
         const wantParents = [...parents, ...creates.filter((c) => created.has(c.id) && c.parentId).map((c) => ({ themeId: c.id, parentId: c.parentId }))];
-        const parentChanges = /* @__PURE__ */ new Map();
         for (const pc of wantParents) {
           const p = pc.parentId || null;
           if (!liveTheme(pc.themeId) || p && !liveTheme(p)) {
@@ -8280,8 +8309,7 @@ ${serializeElement(root)}
             continue;
           }
           parentOf.set(pc.themeId, p);
-          parentChanges.set(pc.themeId, p);
-          changes.push(f("theme", pc.themeId, "parentId", p));
+          changes.push(...created.has(pc.themeId) ? [f("theme", pc.themeId, "parentId", p)] : setParentChanges(pc.themeId, p));
         }
         for (const t of ties) {
           if (!liveTheme(t.themeId) || !codeById(t.codeId)) {
@@ -8320,7 +8348,13 @@ ${serializeElement(root)}
         }
         for (const id of deleting) changes.push(f("theme", id, "deleted", true));
         if (!changes.length) return { rec: null, dropped };
-        if (parentChanges.size || deleting.size) clearRevived(revivedParents(parentChanges, { deleting, created }));
+        const settled = [];
+        for (const c of changes) {
+          if (c.field !== "pos" || !(c.key.startsWith("code:") || c.key.startsWith("theme:"))) continue;
+          const { chosen, nudged } = storedPlace(c.key.startsWith("code:") ? "code" : "theme", c.key.slice(c.key.indexOf(":") + 1));
+          if (nudged) settled.push({ key: c.key, field: "pos", value: chosen.f ? { x: chosen.x, y: chosen.y, f: chosen.f } : { x: chosen.x, y: chosen.y } });
+        }
+        if (settled.length) engine.write(settled, { label: "Keep nudged places", noUndo: true });
         const rec = write(changes, label, { noUndo });
         return rec ? { rec, dropped } : null;
       },
@@ -8451,7 +8485,8 @@ ${serializeElement(root)}
   // app/js/sync/undo.js
   var SET_FIELD = /^(m|t|l)\./;
   var defaultFor = (field) => field === "deleted" || field === "checked" || SET_FIELD.test(field) ? false : null;
-  function createHistory(engine, { usedByOthers = () => false, limit = 100 } = {}) {
+  function createHistory(engine, { usedByOthers = () => false, beforeWrite = () => {
+  }, limit = 100 } = {}) {
     const undoStack = [];
     const redoStack = [];
     function revert(record, direction) {
@@ -8488,6 +8523,7 @@ ${serializeElement(root)}
           changes.push({ key: c.key, field: c.field, value: c.after });
         }
       }
+      if (changes.length) beforeWrite(changes);
       const applied = changes.length ? engine.write(changes, { label: `${direction === "undo" ? "Undo" : "Redo"}: ${record.label}`, history: true }) : null;
       return { applied, skipped, refused };
     }
@@ -8696,11 +8732,14 @@ ${serializeElement(root)}
       if (kind === "theme") {
         const byOther = (r) => r && r.v != null && r.v !== false && v.canon(r.u) !== me;
         if (engine.store.prefixed(key, "m.").some(([, r]) => r.v === true && byOther(r))) return true;
-        for (const k of engine.store.keys("theme")) if (engine.store.get(k)?.fields.get("parentId")?.v === id && byOther(engine.store.get(k).fields.get("parentId"))) return true;
+        for (const k of engine.store.keys("theme")) {
+          const fs = engine.store.get(k)?.fields, r = fs?.get("parentId");
+          if (r?.v === id && byOther(r) && fs.get("parentOff")?.v !== r.h) return true;
+        }
       }
       return false;
     };
-    const history = createHistory(engine, { usedByOthers });
+    const history = createHistory(engine, { usedByOthers, beforeWrite: (changes) => ops2.guardLoops(changes) });
     const ops2 = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => {
       if (!meta.history && !meta.noUndo) history.push(rec);
     } });
@@ -13798,7 +13837,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (e.target.closest(".tm-ui")) return;
       const hit = h.hit(e.target);
       const p = local(e);
-      press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, t: performance.now(), vx: 0, vy: 0 };
+      press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, pointerType: e.pointerType, t: performance.now(), vx: 0, vy: 0, menu: null };
       document.addEventListener("pointermove", onMove, true);
       document.addEventListener("pointerup", onUp, true);
       document.addEventListener("pointercancel", onCancel, true);
@@ -13839,7 +13878,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const pr = press;
       finish();
       if (!pr.started) {
-        h.click(pr.hit, e);
+        if (pr.menu) h.context(pr.hit, pr.menu);
+        else h.click(pr.hit, e);
         return;
       }
       if (pr.mode === "drag") h.dragEnd(p, e, false);
@@ -13873,6 +13913,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (e.target.closest(".tm-ui")) return;
       e.preventDefault();
       if (press?.started) return;
+      if (press && press.pointerType === "touch") {
+        press.menu = { clientX: e.clientX, clientY: e.clientY };
+        return;
+      }
       if (press) finish();
       h.context(h.hit(e.target), e);
     });
@@ -14076,6 +14120,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (stop) stop.tabIndex = 0;
       if (focusedId && stop?.dataset.codeId === focusedId) stop.focus({ preventScroll: true });
       else if (focusedSection) body.querySelector(`.tm-dock-section[data-section="${focusedSection}"]`)?.focus({ preventScroll: true });
+      else if (focusedId) {
+        const row2 = [...body.querySelectorAll(".tm-dock-row")].find((r) => r.dataset.codeId === focusedId);
+        const heading = row2?.closest(".tm-dock-list")?.previousElementSibling;
+        (heading?.classList.contains("tm-dock-section") ? heading : stop || search).focus({ preventScroll: true });
+      }
     }
     const shownRows = () => [...body.querySelectorAll(".tm-dock-list:not(.hidden) .tm-dock-row")];
     search.addEventListener("input", render);
@@ -14142,6 +14191,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }, 380) : null;
       const move = (ev) => {
         if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
+        if (ev.pointerType === "mouse" && ev.buttons === 0) {
+          cleanup();
+          return;
+        }
         const d = Math.hypot(ev.clientX - sx, ev.clientY - sy);
         if (!armed) {
           if (d > 8) cleanup();
@@ -14159,10 +14212,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         document.removeEventListener("pointermove", move, true);
         document.removeEventListener("pointerup", cleanup, true);
         document.removeEventListener("pointercancel", cleanup, true);
+        window.removeEventListener("blur", cleanup);
+        document.removeEventListener("visibilitychange", cleanup);
       };
       document.addEventListener("pointermove", move, true);
       document.addEventListener("pointerup", cleanup, true);
       document.addEventListener("pointercancel", cleanup, true);
+      window.addEventListener("blur", cleanup);
+      document.addEventListener("visibilitychange", cleanup);
     });
     return {
       update(m) {
@@ -14324,7 +14381,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       wire();
       if (ae) {
         const all = [...root.querySelectorAll(FOCUSABLE)].filter((el2) => !el2.disabled);
-        const back = moving ? root : focusSig && all.find((el2) => sigOf(el2) === focusSig) || all[Math.min(Math.max(focusIdx, 0), all.length - 1)] || root;
+        const same3 = focusSig && all.find((el2) => sigOf(el2) === focusSig);
+        const near = focusIdx >= 0 && all.slice(Math.min(focusIdx, all.length - 1)).concat(all.slice(0, focusIdx).reverse()).find((el2) => el2.tagName === "BUTTON");
+        const back = moving || ae === root ? root : same3 || near || root;
         back.focus({ preventScroll: true });
       }
     }
@@ -15829,6 +15888,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       freshen();
       const t = model.themeById.get(themeId);
       if (!t || readOnly() || (t.parentId || null) === (parentId || null)) return;
+      if (parentId && !model.themeById.has(parentId)) {
+        toast(toasts, "That theme was just removed by a teammate.");
+        return;
+      }
+      if (parentId && familyOf(model, themeId).includes(parentId)) {
+        toast(toasts, "A theme can’t go inside its own subtheme.");
+        return;
+      }
       const ctx = ctxNow();
       ctx.parentOf.set(themeId, parentId || null);
       let p = lay.themes.get(themeId);
@@ -16633,7 +16700,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
   function showHistoryResult(r, verb) {
     if (!r) return;
     const notes = [];
-    const skipped = r.skipped.filter((c) => c.field !== "pos" && c.field !== "apos");
+    const skipped = r.skipped.filter((c) => c.field !== "pos" && c.field !== "apos" && c.field !== "parentOff");
     if (skipped.length) notes.push(`${skipped.length === 1 ? "one change was" : `${skipped.length} changes were`} left as they are because a teammate changed ${skipped.length === 1 ? "it" : "them"} since`);
     if (r.refused.length) notes.push(`${r.refused.length === 1 ? "something you created was" : `${r.refused.length} things you created were`} kept because teammates are using ${r.refused.length === 1 ? "it" : "them"}`);
     state.set("ui.status", `${verb}: ${r.label}${notes.length ? ` — ${notes.join("; ")}` : ""}`, { trackDirty: false });

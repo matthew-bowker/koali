@@ -11,7 +11,7 @@
 const SET_FIELD = /^(m|t|l)\./;
 const defaultFor = (field) => (field === 'deleted' || field === 'checked' || SET_FIELD.test(field) ? false : null);
 
-export function createHistory(engine, { usedByOthers = () => false, limit = 100 } = {}) {
+export function createHistory(engine, { usedByOthers = () => false, beforeWrite = () => {}, limit = 100 } = {}) {
   const undoStack = [];
   const redoStack = [];
 
@@ -44,6 +44,7 @@ export function createHistory(engine, { usedByOthers = () => false, limit = 100 
         changes.push({ key: c.key, field: c.field, value: c.after });
       }
     }
+    if (changes.length) beforeWrite(changes); // e.g. keep subtheme loops broken the way they're shown
     const applied = changes.length ? engine.write(changes, { label: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${record.label}`, history: true }) : null;
     return { applied, skipped, refused };
   }

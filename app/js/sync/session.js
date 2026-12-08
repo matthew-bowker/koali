@@ -67,11 +67,14 @@ export async function openSession({ root, state, format, user, confirmRestore = 
       // Teammates tied codes to it, or hung their own themes under it.
       const byOther = (r) => r && r.v != null && r.v !== false && v.canon(r.u) !== me;
       if (engine.store.prefixed(key, 'm.').some(([, r]) => r.v === true && byOther(r))) return true;
-      for (const k of engine.store.keys('theme')) if (engine.store.get(k)?.fields.get('parentId')?.v === id && byOther(engine.store.get(k).fields.get('parentId'))) return true;
+      for (const k of engine.store.keys('theme')) {
+        const fs = engine.store.get(k)?.fields, r = fs?.get('parentId');
+        if (r?.v === id && byOther(r) && fs.get('parentOff')?.v !== r.h) return true; // a link switched off doesn't count
+      }
     }
     return false;
   };
-  const history = createHistory(engine, { usedByOthers });
+  const history = createHistory(engine, { usedByOthers, beforeWrite: (changes) => ops.guardLoops(changes) });
   // Undo/redo's own writes and housekeeping (meta.noUndo) don't become undo steps.
   const ops = createOps(engine, { view: () => view || project(), onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); } });
 

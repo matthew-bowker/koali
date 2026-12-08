@@ -49,6 +49,12 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     if (stop) stop.tabIndex = 0;
     if (focusedId && stop?.dataset.codeId === focusedId) stop.focus({ preventScroll: true });
     else if (focusedSection) body.querySelector(`.tm-dock-section[data-section="${focusedSection}"]`)?.focus({ preventScroll: true });
+    else if (focusedId) {
+      // The focused code moved into a closed section (or out of the search): its section's heading, or the list.
+      const row = [...body.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === focusedId);
+      const heading = row?.closest('.tm-dock-list')?.previousElementSibling;
+      (heading?.classList.contains('tm-dock-section') ? heading : stop || search).focus({ preventScroll: true });
+    }
   }
   const shownRows = () => [...body.querySelectorAll('.tm-dock-list:not(.hidden) .tm-dock-row')];
 
@@ -105,6 +111,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     const timer = touch ? setTimeout(() => { armed = true; r.classList.add('tm-dock-armed'); }, 380) : null;
     const move = (ev) => {
       if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) { cleanup(); return; } // the button was let go where we couldn't see
       const d = Math.hypot(ev.clientX - sx, ev.clientY - sy);
       if (!armed) { if (d > 8) cleanup(); return; } // a finger moving straight away is scrolling
       if (d < 4) return;
@@ -119,10 +126,14 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
       document.removeEventListener('pointermove', move, true);
       document.removeEventListener('pointerup', cleanup, true);
       document.removeEventListener('pointercancel', cleanup, true);
+      window.removeEventListener('blur', cleanup);
+      document.removeEventListener('visibilitychange', cleanup);
     };
     document.addEventListener('pointermove', move, true);
     document.addEventListener('pointerup', cleanup, true);
     document.addEventListener('pointercancel', cleanup, true);
+    window.addEventListener('blur', cleanup); // leaving the window before the drag starts
+    document.addEventListener('visibilitychange', cleanup);
   });
 
   return {

@@ -45,6 +45,7 @@ const FIELD_TYPES = {
   name: str, title: str, description: str, color: str, type: str, content: str,
   deleted: bool, checked: bool, independentCoding: bool,
   parentId: str, mergedInto: str, lead: str, noteId: str, sameAs: str,
+  parentOff: str, // a theme's parent link switched off: the clock of the parentId it hides
   order: num,
   settings: isObj, def: isObj,
   linkedTo: (v) => isObj(v) && str(v.type) && (v.id == null || str(v.id)),

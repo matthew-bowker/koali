@@ -21,7 +21,9 @@ import { parseHlc } from './hlc.js';
 
 const hlcIso = (h) => { const p = parseHlc(h); return p && p.ms > 0 ? new Date(p.ms).toISOString() : null; };
 // The newest change to an entity (its "modified"). Moving it on the map doesn't count.
-const latest = (e) => { let best = null; for (const [name, r] of e.fields) if (name !== 'pos' && name !== 'apos' && (!best || r.h > best.h)) best = r; return best; };
+// Map places and housekeeping don't count as changing something.
+const HOUSEKEEPING = new Set(['pos', 'apos', 'parentOff']);
+const latest = (e) => { let best = null; for (const [name, r] of e.fields) if (!HOUSEKEEPING.has(name) && (!best || r.h > best.h)) best = r; return best; };
 const isPos = (p) => p != null && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y);
 const val = (e, name, dflt = undefined) => { const r = e.fields.get(name); return r === undefined || r.v === null || r.v === undefined ? dflt : r.v; };
 const fieldH = (e, name) => e.fields.get(name)?.h || '';
@@ -303,6 +305,8 @@ export function createProjector() {
     const themeParent = new Map();
     for (const [id, e] of liveThemes) {
       const p = val(e, 'parentId', null);
+      // `parentOff`: this link was hidden by a loop and switched off (ops.guardLoops), for as long as it's unchanged.
+      if (p && val(e, 'parentOff', null) === fieldH(e, 'parentId')) continue;
       if (p && p !== id && liveThemes.has(p)) themeParent.set(id, { to: p, h: fieldH(e, 'parentId') });
     }
     breakCycles(themeParent);
@@ -339,7 +343,7 @@ export function createProjector() {
     // item since, or at the same time, wins.
     const placed = (e) => {
       const p = val(e, 'pos', null), a = val(e, 'apos', null);
-      if (isPos(p) && isPos(a) && typeof a.over === 'string' && a.over === fieldH(e, 'pos')) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
+      if (isPos(p) && isPos(a) && typeof a.over === 'string' && a.over === fieldH(e, 'pos') && (a.f || '') === (p.f || '')) return a.f ? { x: a.x, y: a.y, f: a.f } : { x: a.x, y: a.y };
       return p;
     };
     const mapThemes = {}, mapCodes = {}, autoThemes = {}, autoCodes = {};

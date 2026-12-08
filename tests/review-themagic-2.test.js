@@ -21,7 +21,8 @@ function replica(user) {
   let cached = null;
   engine.onChange(() => { cached = null; });
   const view = () => cached || (cached = projector.project(engine.store, { me: engine.user }));
-  const history = createHistory(engine);
+  // As the session wires it: undo and redo keep subtheme loops broken the way they're shown.
+  const history = createHistory(engine, { beforeWrite: (changes) => ops.guardLoops(changes) });
   const ops = createOps(engine, { view, onRecord: (rec, meta) => { if (!meta.history && !meta.noUndo) history.push(rec); } });
   return { engine, view, ops, history };
 }
@@ -69,21 +70,6 @@ test('undoing a change that broke a subtheme loop brings back what was shown, no
   a.history.undo();
   assert.equal(parentName(a, child), parent, 'the nesting comes back the way it was shown');
   assert.equal(parentName(a, parent), null, 'not upside down');
-});
-
-test('deleting a middle theme of a loop doesn’t bring a hidden link back', () => {
-  const a = replica(ANN), b = replica(BOB);
-  const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' }), C = a.ops.createTheme({ name: 'C' });
-  share(a, b);
-  a.ops.setThemeParent(A, B);
-  a.ops.setThemeParent(B, C);
-  share(a, b);
-  b.ops.setThemeParent(C, A); // closes the loop A→B→C→A; the newest link (C under A) is hidden
-  share(b, a);
-  assert.equal(parentName(a, 'C'), null);
-  a.ops.deleteTheme(B); // A moves up into C
-  assert.equal(parentName(a, 'A'), 'C');
-  assert.equal(parentName(a, 'C'), null, 'C stays at the top');
 });
 
 test('a chip nudged out of the way never beats a teammate placing it meanwhile', () => {
@@ -174,4 +160,151 @@ test('waking the animation loop from inside a frame never runs two frames at onc
     delete globalThis.requestAnimationFrame;
     delete globalThis.cancelAnimationFrame;
   }
+});
+
+// ── Third round ──
+const tick = () => new Promise(r => setTimeout(r, 3)); // so a later write has a later clock
+const shownTree = (r) => Object.fromEntries(r.view().themes.themes.map(t => [t.name, parentName(r, t.name)]));
+const storedLinks = (r) => r.view().themes.themes.filter(t => r.engine.store.value(`theme:${t.id}`, 'parentId')).length;
+
+test('deleting the middle theme of a three-theme loop keeps the tree the way it was shown', async () => {
+  for (const bobFirst of [false, true]) {
+    const a = replica(ANN), b = replica(BOB);
+    const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' }), C = a.ops.createTheme({ name: 'C' });
+    share(a, b);
+    // Bob closes the loop before Ann's links reach him; either side can be the newer.
+    if (bobFirst) { b.ops.setThemeParent(C, A); await tick(); }
+    assert.ok(a.ops.setThemeParent(A, B) && a.ops.setThemeParent(B, C));
+    if (!bobFirst) { await tick(); assert.ok(b.ops.setThemeParent(C, A)); }
+    share(a, b); share(b, a);
+    assert.equal(storedLinks(a), 3, 'a real loop is stored');
+    const before = shownTree(a);
+    assert.equal(Object.values(before).filter(Boolean).length, 2, 'one link of the loop is hidden');
+    // The middle of the shown chain: has a parent and a child.
+    const mid = Object.keys(before).find(n => before[n] && Object.values(before).includes(n));
+    const child = Object.keys(before).find(n => before[n] === mid);
+    a.ops.deleteTheme(theme(a, mid).id); // keeps its subtheme: it moves up into mid's parent
+    share(a, b);
+    const want = { ...before, [child]: before[mid] };
+    delete want[mid];
+    for (const r of [a, b]) assert.deepEqual(shownTree(r), want, `${bobFirst ? 'Bob' : 'Ann'} wrote first`);
+  }
+});
+
+test('undoing or restoring the deletion of a theme in a loop brings back what was shown', async () => {
+  const a = replica(ANN), b = replica(BOB);
+  const X = a.ops.createTheme({ name: 'X' }), M = a.ops.createTheme({ name: 'M' });
+  share(a, b);
+  a.ops.setThemeParent(X, M);
+  await tick();
+  b.ops.setThemeParent(M, X);
+  share(a, b); share(b, a);
+  const before = shownTree(a);
+  const parent = before.X ? 'M' : 'X', child = before.X ? 'X' : 'M';
+  a.history.clear();
+  a.ops.deleteTheme(theme(a, parent).id);
+  assert.deepEqual(shownTree(a), { [child]: null });
+  a.history.undo();
+  assert.deepEqual(shownTree(a), before, 'undo: as before the delete');
+  a.history.redo();
+  const id = a.view().themes.themes.length === 1 ? null : theme(a, parent)?.id;
+  assert.equal(id, null);
+  a.ops.restoreTheme(parent === 'M' ? M : X);
+  assert.deepEqual(shownTree(a), { [child]: null, [parent]: null }, 'restore: both at the top, nothing upside down');
+});
+
+test('Ctrl+Z on your own nesting that won a loop leaves both at the top, as the menu would', async () => {
+  const a = replica(ANN), b = replica(BOB);
+  const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' });
+  share(a, b);
+  a.history.clear();
+  a.ops.setThemeParent(A, B); // older: wins the loop
+  await tick();
+  b.ops.setThemeParent(B, A); // newer: hidden
+  share(a, b); share(b, a);
+  assert.deepEqual(shownTree(a), { A: 'B', B: null });
+  a.history.undo();
+  share(a, b);
+  for (const r of [a, b]) assert.deepEqual(shownTree(r), { A: null, B: null });
+  a.history.redo();
+  assert.deepEqual(shownTree(a), { A: 'B', B: null }, 'redo nests it again');
+});
+
+test('switching off a hidden link never beats a teammate re-nesting that theme meanwhile', async () => {
+  const a = replica(ANN), b = replica(BOB);
+  const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' }), C = a.ops.createTheme({ name: 'C' });
+  share(a, b);
+  a.ops.setThemeParent(A, B);
+  await tick();
+  b.ops.setThemeParent(B, A); // newer: hidden on Ann's screen
+  share(b, a);
+  assert.deepEqual(shownTree(a), { A: 'B', B: null, C: null });
+  b.ops.setThemeParent(B, C); // Bob (who still sees B under A) moves B under C
+  await tick();
+  a.ops.setThemeParent(A, null); // a moment later Ann breaks the loop: B's hidden link is switched off
+  share(a, b); share(b, a);
+  for (const r of [a, b]) assert.deepEqual(shownTree(r), { A: null, B: 'C', C: null }, 'Bob’s nesting stands');
+});
+
+test('a link that was switched off can be made again on purpose', async () => {
+  const a = replica(ANN), b = replica(BOB);
+  const A = a.ops.createTheme({ name: 'A' }), B = a.ops.createTheme({ name: 'B' });
+  share(a, b);
+  a.ops.setThemeParent(A, B);
+  await tick();
+  b.ops.setThemeParent(B, A);
+  share(b, a);
+  a.ops.setThemeParent(A, null);
+  assert.deepEqual(shownTree(a), { A: null, B: null });
+  assert.ok(a.ops.setThemeParent(B, A), 'B under A again (the same value as the switched-off link)');
+  assert.deepEqual(shownTree(a), { A: null, B: 'A' });
+  assert.ok(a.ops.updateTheme(B, { parentId: null }) && a.ops.updateTheme(B, { parentId: A }));
+  assert.deepEqual(shownTree(a), { A: null, B: 'A' }, 'through the Themes tab too');
+});
+
+test('undoing a move of a nudged chip puts it back where it was shown, not under what pushed it', () => {
+  const a = replica(ANN);
+  const kin = a.ops.createCode({ name: 'Kin' });
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 100, y: 100 } }] });
+  const clock = a.engine.store.field(`code:${kin}`, 'pos').h;
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, auto: true, pos: { x: 100, y: 60, over: clock } }] }); // nudged
+  a.history.clear();
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 500, y: 500 } }] });
+  assert.deepEqual(where(a).codes.get(kin), { x: 500, y: 500 });
+  a.history.undo();
+  assert.deepEqual(where(a).codes.get(kin), { x: 100, y: 60 }, 'back at its nudged place');
+});
+
+test('a chosen place equal to the one a nudge moved away from still takes effect', () => {
+  const a = replica(ANN);
+  const kin = a.ops.createCode({ name: 'Kin' });
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 100, y: 100 } }] }); // say, Arrange
+  const clock = a.engine.store.field(`code:${kin}`, 'pos').h;
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, auto: true, pos: { x: 100, y: 60, over: clock } }] });
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: 100, y: 100 } }] }); // Arrange again: same spot
+  assert.deepEqual(where(a).codes.get(kin), { x: 100, y: 100 });
+});
+
+test('a nudge only stands over a chosen place in the same frame', () => {
+  const a = replica(ANN);
+  const kin = a.ops.createCode({ name: 'Kin' });
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, pos: { x: -300, y: 250 } }] }); // a loose code: no frame
+  const clock = a.engine.store.field(`code:${kin}`, 'pos').h;
+  a.ops.editMap({ moves: [{ kind: 'code', id: kin, auto: true, pos: { x: 118, y: -81, f: 'c:0000beef', over: clock } }] }); // nudged while in themes
+  assert.deepEqual(a.view().themeMap.codes[kin], { x: -300, y: 250 }, 'out of those themes again, its chosen place stands');
+});
+
+test('deleting a theme from the Themes tab keeps a kept subtheme where a teammate just put it', () => {
+  const a = replica(ANN), b = replica(BOB);
+  const M = a.ops.createTheme({ name: 'M' }), S = a.ops.createTheme({ name: 'S' });
+  a.ops.setThemeParent(S, M);
+  a.ops.editMap({ moves: [{ kind: 'theme', id: M, pos: { x: 0, y: 0 } }, { kind: 'theme', id: S, pos: { x: 0, y: 300, f: `t:${M}` } }] });
+  share(a, b);
+  const frozen = a.view(); // Ann's menu is open: her screen is held back
+  const lagging = createOps(a.engine, { view: () => frozen });
+  b.ops.editMap({ moves: [{ kind: 'theme', id: S, pos: { x: 500, y: 300, f: `t:${M}` } }] });
+  share(b, a);
+  lagging.deleteTheme(M);
+  share(a, b);
+  for (const r of [a, b]) assert.deepEqual(where(r).themes.get(S), { x: 500, y: 300 }, 'where Bob put it');
 });
