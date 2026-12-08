@@ -77,6 +77,16 @@ export function vanish(el, reduced) {
   done(inner.animate([{ scale: '1', opacity: 1 }, { scale: '0.3', opacity: 0 }], { duration: 260, easing: 'ease-in' }), () => el.remove());
 }
 
+/** Folded into a collapsed bubble: it flies to the bubble and shrinks away (a quick fade with reduced motion). */
+export function swallow(el, to, reduced) {
+  const inner = el.firstElementChild || el;
+  el.style.pointerEvents = 'none';
+  if (!el.animate) { el.remove(); return; }
+  if (reduced || !to) { done(inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160 }), () => el.remove()); return; }
+  done(el.animate([{ transform: el.style.transform }, { transform: `translate3d(${to.x}px, ${to.y}px, 0)` }], { duration: 360, easing: 'cubic-bezier(.55,0,.8,.2)' }), () => el.remove());
+  inner.animate([{ scale: '1', opacity: 1 }, { scale: '0.25', opacity: 0.15 }], { duration: 360, easing: 'ease-in', fill: 'forwards' });
+}
+
 /** The opening: bubbles bloom out from the middle, then strings draw out and chips pop. */
 export function bloom(renderer, model, lay, reduced) {
   const count = model.themes.length + model.codes.filter(c => c.onMap).length;

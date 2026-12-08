@@ -16,6 +16,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
   const body = root.querySelector('.tm-dock-body');
   const selected = new Set();
   let model = null;
+  let insideOf = () => null; // code id → the collapsed theme it's folded into on the map, if any
   let lastClicked = null;
   let current = null; // the row that's in the Tab order (one stop for the whole list)
   let touchPress = null; // { menu } while a finger is down on a row
@@ -32,9 +33,10 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     const off = rows.filter(r => !r.c.onMap), on = rows.filter(r => r.c.onMap);
     const row = (r) => {
       const dots = r.c.themeIds.slice(0, 4).map(t => `<span class="tm-dock-tdot" style="background:${safeColor(model.themeById.get(t)?.color, '#8B5CF6')}" title="${escapeAttr(model.themeById.get(t)?.name || '')}"></span>`).join('');
-      return `<div class="tm-dock-row${selected.has(r.c.id) ? ' selected' : ''}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="-1" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q ? 0 : r.depth}">
+      const folded = r.c.onMap ? insideOf(r.c.id) : null;
+      return `<div class="tm-dock-row${selected.has(r.c.id) ? ' selected' : ''}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="-1" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q ? 0 : r.depth}"${folded ? ` aria-description="inside the collapsed theme ${escapeAttr(folded)}"` : ''}>
         <span class="tm-chip-dot" style="background:${safeColor(r.c.color)}"></span>
-        <span class="tm-dock-name">${escapeHtml(r.c.name)}</span>
+        <span class="tm-dock-name">${escapeHtml(r.c.name)}${folded ? `<span class="tm-dock-inside">in ${escapeHtml(folded)}</span>` : ''}</span>
         <span class="tm-dock-tdots">${dots}</span>
         <span class="tm-dock-count">${r.c.count || ''}</span>
       </div>`;
@@ -150,7 +152,7 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
   });
 
   return {
-    update(m) { model = m; for (const id of [...selected]) if (!m.codeById.has(id)) selected.delete(id); render(); },
+    update(m, opts = {}) { model = m; if (opts.insideOf) insideOf = opts.insideOf; for (const id of [...selected]) if (!m.codeById.has(id)) selected.delete(id); render(); },
     clearSelection() { selected.clear(); render(); },
     focusSearch() { search.focus(); search.select(); },
     get query() { return search.value.trim().toLowerCase(); },

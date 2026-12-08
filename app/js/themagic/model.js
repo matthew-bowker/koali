@@ -163,3 +163,39 @@ export function pathName(model, themeId) {
   for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) { seen.add(t.id); parts.unshift(t.name); }
   return parts.join(' › ');
 }
+
+/**
+ * What a person's collapsed themes hide (their own view: nothing saved depends on it).
+ * A theme inside a collapsed one is hidden; a code is hidden when every theme it's in is collapsed or hidden
+ * (loose codes never are). Each hidden item has a holder: the visible collapsed bubble it's folded into.
+ * A visible code still in a hidden subtheme hangs a dashed "inside" string on that subtheme's holder.
+ * @param collapsed  Set of theme ids
+ * @returns { collapsed: Set (live ones), hidden: Set of keys, holder: Map key→theme id,
+ *            inside: Map theme id→{ codes, subthemes } (what each collapsed bubble holds),
+ *            insideStrings: Map string id→holder theme id }
+ */
+export function hiddenBy(model, collapsed) {
+  const live = new Set([...(collapsed || [])].filter(id => model.themeById.has(id)));
+  const hidden = new Set(), holder = new Map(), inside = new Map(), insideStrings = new Map();
+  const bump = (id, what) => { if (!inside.has(id)) inside.set(id, { codes: 0, subthemes: 0 }); inside.get(id)[what]++; };
+  for (const id of live) if (!inside.has(id)) inside.set(id, { codes: 0, subthemes: 0 });
+  if (!live.size) return { collapsed: live, hidden, holder, inside, insideStrings };
+  // A theme is hidden under its top-most collapsed ancestor (that one is visible: nothing above it is collapsed).
+  for (const t of model.themes) {
+    let h = null;
+    for (let p = t.parentId, n = 0; p && n < 100; p = model.themeById.get(p)?.parentId, n++) if (live.has(p)) h = p;
+    if (h) { hidden.add(`t:${t.id}`); holder.set(`t:${t.id}`, h); bump(h, 'subthemes'); }
+  }
+  const face = (id) => holder.get(`t:${id}`) || id;
+  for (const c of model.codes) {
+    if (!c.onMap || !c.themeIds.length) continue;
+    if (!c.themeIds.every(t => live.has(t) || hidden.has(`t:${t}`))) continue;
+    const h = face(c.themeIds[0]);
+    hidden.add(`c:${c.id}`); holder.set(`c:${c.id}`, h); bump(h, 'codes');
+  }
+  for (const s of model.strings) {
+    if (hidden.has(`c:${s.codeId}`) || !hidden.has(`t:${s.themeId}`)) continue;
+    insideStrings.set(s.id, holder.get(`t:${s.themeId}`));
+  }
+  return { collapsed: live, hidden, holder, inside, insideStrings };
+}

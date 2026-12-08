@@ -2250,6 +2250,233 @@
       }
     };
   }
+  function pointInPolygon(p, pts) {
+    if (pts.length < 3) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q3 of pts) {
+      if (q3.x < x0) x0 = q3.x;
+      if (q3.x > x1) x1 = q3.x;
+      if (q3.y < y0) y0 = q3.y;
+      if (q3.y > y1) y1 = q3.y;
+    }
+    if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) return false;
+    let inside = false;
+    for (let i2 = 0, j = pts.length - 1; i2 < pts.length; j = i2++) {
+      const a = pts[i2], b = pts[j];
+      if (a.y > p.y !== b.y > p.y && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+
+  // app/js/models/coding.js
+  function countSegmentsByCode(allCodings) {
+    const counts = {};
+    for (const coding of Object.values(allCodings)) {
+      for (const seg of coding.segments || []) {
+        counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  // app/js/themagic/model.js
+  var isPos = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+  function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
+    const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {}, autoThemes: themeMap?.autoThemes || {}, autoCodes: themeMap?.autoCodes || {} };
+    const codeById = new Map(codes.map((c) => [c.id, c]));
+    const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
+    const liveThemeIds = new Set(themes.map((t) => t.id));
+    const parentOf = /* @__PURE__ */ new Map();
+    for (const t of themes) if (t.parentId && t.parentId !== t.id && liveThemeIds.has(t.parentId)) parentOf.set(t.id, t.parentId);
+    for (const t of themes) {
+      const seen2 = /* @__PURE__ */ new Set([t.id]);
+      for (let p = parentOf.get(t.id); p; p = parentOf.get(p)) {
+        if (seen2.has(p)) {
+          parentOf.delete(t.id);
+          break;
+        }
+        seen2.add(p);
+      }
+    }
+    const depthOf = (id) => {
+      let d = 0;
+      for (let p = parentOf.get(id); p && d < 50; p = parentOf.get(p)) d++;
+      return d;
+    };
+    const childIds = new Map(themes.map((t) => [t.id, []]));
+    for (const t of themes) if (parentOf.has(t.id)) childIds.get(parentOf.get(t.id)).push(t.id);
+    const direct = new Map(themes.map((t) => [t.id, (t.codeIds || []).filter((c) => codeById.has(c))]));
+    const allCodes = /* @__PURE__ */ new Map();
+    const collect = (id, seen2 = /* @__PURE__ */ new Set()) => {
+      if (allCodes.has(id)) return allCodes.get(id);
+      if (seen2.has(id)) return /* @__PURE__ */ new Set();
+      seen2.add(id);
+      const s = new Set(direct.get(id));
+      for (const ch of childIds.get(id) || []) for (const c of collect(ch, seen2)) s.add(c);
+      allCodes.set(id, s);
+      return s;
+    };
+    const themeList = themes.map((t, created) => {
+      const parentId = parentOf.get(t.id) || null;
+      const depth = depthOf(t.id);
+      const frame = themeFrame(parentId);
+      const fits = (p) => isPos(p) && (p.f || "") === frame;
+      const s = fits(stored.themes[t.id]) ? stored.themes[t.id] : fits(stored.autoThemes[t.id]) ? stored.autoThemes[t.id] : null;
+      const valid = !!s;
+      return {
+        id: t.id,
+        name: t.name || "Theme",
+        description: t.description || "",
+        color: t.color || "#8B5CF6",
+        parentId,
+        depth,
+        childIds: childIds.get(t.id),
+        codeIds: direct.get(t.id),
+        allCodeIds: [...collect(t.id)],
+        created,
+        // position in creation order (themes.themes is sorted by creation)
+        r: bubbleRadius(t.name, direct.get(t.id).length, depth),
+        stored: valid ? { x: s.x, y: s.y } : null,
+        frame
+      };
+    });
+    const themeById = new Map(themeList.map((t) => [t.id, t]));
+    const themesOfCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.codeIds) {
+      if (!themesOfCode.has(c)) themesOfCode.set(c, []);
+      themesOfCode.get(c).push(t.id);
+    }
+    const counts = countSegmentsByCode(codings || {});
+    const codeList = [];
+    for (const c of codes) {
+      const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
+      const frame = codeFrame(themeIds);
+      let s = stored.codes[c.id];
+      let onMap = themeIds.length > 0, valid = false, loose = false;
+      if (themeIds.length) {
+        if (!(isPos(s) && s.f === frame)) s = stored.autoCodes[c.id];
+        valid = isPos(s) && s.f === frame;
+      } else if (isPos(s) && !s.f) {
+        onMap = true;
+        valid = true;
+        loose = true;
+      }
+      codeList.push({
+        id: c.id,
+        name: c.name || "Unnamed code",
+        color: c.color || "#999999",
+        description: c.description || "",
+        parentId: c.parentId || null,
+        order: codeOrder.get(c.id),
+        w: chipWidth(c.name),
+        h: CHIP_H,
+        themeIds,
+        frame,
+        loose,
+        onMap,
+        stored: valid ? { x: s.x, y: s.y } : null,
+        count: counts[c.id] || 0
+      });
+    }
+    const codeMap = new Map(codeList.map((c) => [c.id, c]));
+    const strings = [];
+    for (const c of codeList) for (const t of c.themeIds) strings.push({ id: `${t}|${c.id}`, codeId: c.id, themeId: t });
+    const branches = themeList.filter((t) => t.parentId).map((t) => ({ id: `${t.parentId}>${t.id}`, parentId: t.parentId, childId: t.id }));
+    const themesByCode = /* @__PURE__ */ new Map();
+    for (const t of themeList) for (const c of t.allCodeIds) {
+      if (!themesByCode.has(c)) themesByCode.set(c, []);
+      themesByCode.get(c).push(t.id);
+    }
+    const passages = new Map(themeList.map((t) => [t.id, 0]));
+    for (const coding of Object.values(codings || {})) {
+      for (const seg of coding?.segments || []) for (const t of themesByCode.get(seg.codeId) || []) passages.set(t, passages.get(t) + 1);
+    }
+    for (const t of themeList) t.passages = passages.get(t.id) || 0;
+    const kids2 = /* @__PURE__ */ new Map();
+    const roots = [];
+    for (const c of codes) {
+      if (c.parentId && codeById.has(c.parentId)) {
+        if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
+        kids2.get(c.parentId).push(c.id);
+      } else roots.push(c.id);
+    }
+    const dock = [];
+    const walk = (id, depth, seen2) => {
+      if (seen2.has(id)) return;
+      seen2.add(id);
+      dock.push({ id, depth });
+      for (const k of kids2.get(id) || []) walk(k, depth + 1, seen2);
+    };
+    const seen = /* @__PURE__ */ new Set();
+    for (const r of roots) walk(r, 0, seen);
+    for (const c of codes) if (!seen.has(c.id)) walk(c.id, 0, seen);
+    return {
+      themes: themeList,
+      themeById,
+      codes: codeList,
+      codeById: codeMap,
+      strings,
+      branches,
+      dock,
+      /** Themes in the order placement handles them: parents before children. */
+      themesByDepth: themeList.slice().sort((a, b) => a.depth - b.depth || a.created - b.created || (a.id < b.id ? -1 : 1))
+    };
+  }
+  function familyOf(model, themeId) {
+    const out = [];
+    const stack = [themeId];
+    const seen = /* @__PURE__ */ new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id) || !model.themeById.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      stack.push(...model.themeById.get(id).childIds);
+    }
+    return out;
+  }
+  function pathName(model, themeId) {
+    const parts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) {
+      seen.add(t.id);
+      parts.unshift(t.name);
+    }
+    return parts.join(" › ");
+  }
+  function hiddenBy(model, collapsed) {
+    const live = new Set([...collapsed || []].filter((id) => model.themeById.has(id)));
+    const hidden = /* @__PURE__ */ new Set(), holder = /* @__PURE__ */ new Map(), inside = /* @__PURE__ */ new Map(), insideStrings = /* @__PURE__ */ new Map();
+    const bump = (id, what) => {
+      if (!inside.has(id)) inside.set(id, { codes: 0, subthemes: 0 });
+      inside.get(id)[what]++;
+    };
+    for (const id of live) if (!inside.has(id)) inside.set(id, { codes: 0, subthemes: 0 });
+    if (!live.size) return { collapsed: live, hidden, holder, inside, insideStrings };
+    for (const t of model.themes) {
+      let h = null;
+      for (let p = t.parentId, n = 0; p && n < 100; p = model.themeById.get(p)?.parentId, n++) if (live.has(p)) h = p;
+      if (h) {
+        hidden.add(`t:${t.id}`);
+        holder.set(`t:${t.id}`, h);
+        bump(h, "subthemes");
+      }
+    }
+    const face = (id) => holder.get(`t:${id}`) || id;
+    for (const c of model.codes) {
+      if (!c.onMap || !c.themeIds.length) continue;
+      if (!c.themeIds.every((t) => live.has(t) || hidden.has(`t:${t}`))) continue;
+      const h = face(c.themeIds[0]);
+      hidden.add(`c:${c.id}`);
+      holder.set(`c:${c.id}`, h);
+      bump(h, "codes");
+    }
+    for (const s of model.strings) {
+      if (hidden.has(`c:${s.codeId}`) || !hidden.has(`t:${s.themeId}`)) continue;
+      insideStrings.set(s.id, holder.get(`t:${s.themeId}`));
+    }
+    return { collapsed: live, hidden, holder, inside, insideStrings };
+  }
 
   // app/js/themagic/placement.js
   var GOLDEN = 2.399963229728653;
@@ -2778,6 +3005,58 @@
       if (fits(q3)) return round(q3);
     }
     return round(want);
+  }
+  function groupPlaces(model, lay, members, delta) {
+    const selThemes = new Set(members.filter((m) => m.key.startsWith("t:")).map((m) => m.key.slice(2)));
+    const fromOf = new Map(members.map((m) => [m.key, m.from]));
+    const hasSelectedAncestor = (id) => {
+      for (let p = model.themeById.get(id)?.parentId, n = 0; p && n < 100; p = model.themeById.get(p)?.parentId, n++) if (selThemes.has(p)) return true;
+      return false;
+    };
+    const tops = [...selThemes].filter((id) => model.themeById.has(id) && !hasSelectedAncestor(id));
+    const themes = new Map(lay.themes);
+    const shift = /* @__PURE__ */ new Map();
+    for (const id of tops) {
+      const f = fromOf.get(`t:${id}`), here = lay.themes.get(id);
+      if (!f || !here) continue;
+      const d = { x: f.x + delta.x - here.x, y: f.y + delta.y - here.y };
+      for (const fid of familyOf(model, id)) {
+        const p = lay.themes.get(fid);
+        if (p && !shift.has(fid)) {
+          themes.set(fid, { x: p.x + d.x, y: p.y + d.y });
+          shift.set(fid, d);
+        }
+      }
+    }
+    const codes = new Map(lay.codes);
+    const selectedCodes = /* @__PURE__ */ new Set();
+    for (const c of model.codes) {
+      const p = lay.codes.get(c.id);
+      if (!c.onMap || !p) continue;
+      const f = fromOf.get(`c:${c.id}`);
+      if (f) {
+        codes.set(c.id, { x: f.x + delta.x, y: f.y + delta.y });
+        selectedCodes.add(c.id);
+        continue;
+      }
+      const q3 = frameImplied(c, lay, themes);
+      if (q3 !== p) codes.set(c.id, q3);
+    }
+    return { themes, codes, tops, moved: new Set(shift.keys()), selectedCodes };
+  }
+  function frameImplied(c, lay, themes) {
+    const p = lay.codes.get(c.id);
+    if (!p || !c.themeIds.length) return p;
+    let dx = 0, dy = 0;
+    for (const t of c.themeIds) {
+      const a = lay.themes.get(t), b = themes.get(t);
+      if (a && b) {
+        dx += b.x - a.x;
+        dy += b.y - a.y;
+      }
+    }
+    if (!dx && !dy) return p;
+    return { x: p.x + dx / c.themeIds.length, y: p.y + dy / c.themeIds.length };
   }
 
   // app/js/text/canonical.js
@@ -4845,183 +5124,6 @@
       placed.push(out);
     }
     return { segments: placed, unplaced, counts };
-  }
-
-  // app/js/models/coding.js
-  function countSegmentsByCode(allCodings) {
-    const counts = {};
-    for (const coding of Object.values(allCodings)) {
-      for (const seg of coding.segments || []) {
-        counts[seg.codeId] = (counts[seg.codeId] || 0) + 1;
-      }
-    }
-    return counts;
-  }
-
-  // app/js/themagic/model.js
-  var isPos = (p) => p != null && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
-  function buildModel({ codes = [], themes = [], themeMap = null, codings = {} } = {}) {
-    const stored = { themes: themeMap?.themes || {}, codes: themeMap?.codes || {}, autoThemes: themeMap?.autoThemes || {}, autoCodes: themeMap?.autoCodes || {} };
-    const codeById = new Map(codes.map((c) => [c.id, c]));
-    const codeOrder = new Map(codes.map((c, k) => [c.id, k]));
-    const liveThemeIds = new Set(themes.map((t) => t.id));
-    const parentOf = /* @__PURE__ */ new Map();
-    for (const t of themes) if (t.parentId && t.parentId !== t.id && liveThemeIds.has(t.parentId)) parentOf.set(t.id, t.parentId);
-    for (const t of themes) {
-      const seen2 = /* @__PURE__ */ new Set([t.id]);
-      for (let p = parentOf.get(t.id); p; p = parentOf.get(p)) {
-        if (seen2.has(p)) {
-          parentOf.delete(t.id);
-          break;
-        }
-        seen2.add(p);
-      }
-    }
-    const depthOf = (id) => {
-      let d = 0;
-      for (let p = parentOf.get(id); p && d < 50; p = parentOf.get(p)) d++;
-      return d;
-    };
-    const childIds = new Map(themes.map((t) => [t.id, []]));
-    for (const t of themes) if (parentOf.has(t.id)) childIds.get(parentOf.get(t.id)).push(t.id);
-    const direct = new Map(themes.map((t) => [t.id, (t.codeIds || []).filter((c) => codeById.has(c))]));
-    const allCodes = /* @__PURE__ */ new Map();
-    const collect = (id, seen2 = /* @__PURE__ */ new Set()) => {
-      if (allCodes.has(id)) return allCodes.get(id);
-      if (seen2.has(id)) return /* @__PURE__ */ new Set();
-      seen2.add(id);
-      const s = new Set(direct.get(id));
-      for (const ch of childIds.get(id) || []) for (const c of collect(ch, seen2)) s.add(c);
-      allCodes.set(id, s);
-      return s;
-    };
-    const themeList = themes.map((t, created) => {
-      const parentId = parentOf.get(t.id) || null;
-      const depth = depthOf(t.id);
-      const frame = themeFrame(parentId);
-      const fits = (p) => isPos(p) && (p.f || "") === frame;
-      const s = fits(stored.themes[t.id]) ? stored.themes[t.id] : fits(stored.autoThemes[t.id]) ? stored.autoThemes[t.id] : null;
-      const valid = !!s;
-      return {
-        id: t.id,
-        name: t.name || "Theme",
-        description: t.description || "",
-        color: t.color || "#8B5CF6",
-        parentId,
-        depth,
-        childIds: childIds.get(t.id),
-        codeIds: direct.get(t.id),
-        allCodeIds: [...collect(t.id)],
-        created,
-        // position in creation order (themes.themes is sorted by creation)
-        r: bubbleRadius(t.name, direct.get(t.id).length, depth),
-        stored: valid ? { x: s.x, y: s.y } : null,
-        frame
-      };
-    });
-    const themeById = new Map(themeList.map((t) => [t.id, t]));
-    const themesOfCode = /* @__PURE__ */ new Map();
-    for (const t of themeList) for (const c of t.codeIds) {
-      if (!themesOfCode.has(c)) themesOfCode.set(c, []);
-      themesOfCode.get(c).push(t.id);
-    }
-    const counts = countSegmentsByCode(codings || {});
-    const codeList = [];
-    for (const c of codes) {
-      const themeIds = (themesOfCode.get(c.id) || []).slice().sort();
-      const frame = codeFrame(themeIds);
-      let s = stored.codes[c.id];
-      let onMap = themeIds.length > 0, valid = false, loose = false;
-      if (themeIds.length) {
-        if (!(isPos(s) && s.f === frame)) s = stored.autoCodes[c.id];
-        valid = isPos(s) && s.f === frame;
-      } else if (isPos(s) && !s.f) {
-        onMap = true;
-        valid = true;
-        loose = true;
-      }
-      codeList.push({
-        id: c.id,
-        name: c.name || "Unnamed code",
-        color: c.color || "#999999",
-        description: c.description || "",
-        parentId: c.parentId || null,
-        order: codeOrder.get(c.id),
-        w: chipWidth(c.name),
-        h: CHIP_H,
-        themeIds,
-        frame,
-        loose,
-        onMap,
-        stored: valid ? { x: s.x, y: s.y } : null,
-        count: counts[c.id] || 0
-      });
-    }
-    const codeMap = new Map(codeList.map((c) => [c.id, c]));
-    const strings = [];
-    for (const c of codeList) for (const t of c.themeIds) strings.push({ id: `${t}|${c.id}`, codeId: c.id, themeId: t });
-    const branches = themeList.filter((t) => t.parentId).map((t) => ({ id: `${t.parentId}>${t.id}`, parentId: t.parentId, childId: t.id }));
-    const themesByCode = /* @__PURE__ */ new Map();
-    for (const t of themeList) for (const c of t.allCodeIds) {
-      if (!themesByCode.has(c)) themesByCode.set(c, []);
-      themesByCode.get(c).push(t.id);
-    }
-    const passages = new Map(themeList.map((t) => [t.id, 0]));
-    for (const coding of Object.values(codings || {})) {
-      for (const seg of coding?.segments || []) for (const t of themesByCode.get(seg.codeId) || []) passages.set(t, passages.get(t) + 1);
-    }
-    for (const t of themeList) t.passages = passages.get(t.id) || 0;
-    const kids2 = /* @__PURE__ */ new Map();
-    const roots = [];
-    for (const c of codes) {
-      if (c.parentId && codeById.has(c.parentId)) {
-        if (!kids2.has(c.parentId)) kids2.set(c.parentId, []);
-        kids2.get(c.parentId).push(c.id);
-      } else roots.push(c.id);
-    }
-    const dock = [];
-    const walk = (id, depth, seen2) => {
-      if (seen2.has(id)) return;
-      seen2.add(id);
-      dock.push({ id, depth });
-      for (const k of kids2.get(id) || []) walk(k, depth + 1, seen2);
-    };
-    const seen = /* @__PURE__ */ new Set();
-    for (const r of roots) walk(r, 0, seen);
-    for (const c of codes) if (!seen.has(c.id)) walk(c.id, 0, seen);
-    return {
-      themes: themeList,
-      themeById,
-      codes: codeList,
-      codeById: codeMap,
-      strings,
-      branches,
-      dock,
-      /** Themes in the order placement handles them: parents before children. */
-      themesByDepth: themeList.slice().sort((a, b) => a.depth - b.depth || a.created - b.created || (a.id < b.id ? -1 : 1))
-    };
-  }
-  function familyOf(model, themeId) {
-    const out = [];
-    const stack = [themeId];
-    const seen = /* @__PURE__ */ new Set();
-    while (stack.length) {
-      const id = stack.pop();
-      if (seen.has(id) || !model.themeById.has(id)) continue;
-      seen.add(id);
-      out.push(id);
-      stack.push(...model.themeById.get(id).childIds);
-    }
-    return out;
-  }
-  function pathName(model, themeId) {
-    const parts = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (let t = model.themeById.get(themeId); t && !seen.has(t.id); t = model.themeById.get(t.parentId)) {
-      seen.add(t.id);
-      parts.unshift(t.name);
-    }
-    return parts.join(" › ");
   }
 
   // app/js/refi/xml-writer.js
@@ -13844,24 +13946,45 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
   }
   var q = (s) => `“${s}”`;
   function codeDrop(ctx) {
-    const { code, from, at, pointer, themes, shift = false, partner = null, nameOf = (id) => id } = ctx;
+    const { code, from, at, pointer, themes, move = false, partner = null, nameOf = (id) => id } = ctx;
     const none = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "none", label: "" };
     if (dist(from, at) < RULES.smallMove) return none;
     const hover = themeUnder(themes, pointer);
     const current = code.themeIds;
     if (hover) {
       const member = current.includes(hover.id);
-      if (shift) {
+      if (move) {
         const untie = current.filter((id) => id !== hover.id);
         if (member && !untie.length) return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
-        return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: "move", label: `Move to ${q(nameOf(hover.id))}` };
+        return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: "move", label: `Move to ${q(nameOf(hover.id))}${untie.length ? ` · out of ${untie.map((id) => q(nameOf(id))).join(", ")}` : ""}` };
       }
       if (member) return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
-      const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map((id) => q(nameOf(id))).join(", ")}` : ""}`;
+      const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map((id) => q(nameOf(id))).join(", ")} (Alt: move)` : ""}`;
       return { tie: hover.id, untie: [], snapped: [], newThemeWith: null, outcome: "add", label };
     }
     if (partner && code.loose && !current.length) return { ...none, newThemeWith: partner, outcome: "new-theme", label: "Start a new theme" };
     return none;
+  }
+  function groupDrop(ctx) {
+    const { codes, themeCount = 0, from, at, pointer, themes, move = false, nameOf = (id) => id } = ctx;
+    const n = codes.length + themeCount;
+    const what = [codes.length ? `${codes.length} ${codes.length === 1 ? "code" : "codes"}` : "", themeCount ? `${themeCount} ${themeCount === 1 ? "theme" : "themes"}` : ""].filter(Boolean).join(" and ");
+    const none = { tie: null, adds: [], unties: [], outcome: "none", label: "" };
+    if (dist(from, at) < RULES.smallMove) return none;
+    const under = bubbleUnder(themes, pointer);
+    if (!under || themeCount || !codes.length) {
+      return { ...none, outcome: "move", label: `Move ${what || `${n} items`}${under && themeCount && codes.length ? " (select only codes to add them to a theme)" : ""}` };
+    }
+    const adds = codes.filter((c) => !c.themeIds.includes(under.id)).map((c) => c.id);
+    const unties = move ? codes.flatMap((c) => c.themeIds.filter((t) => t !== under.id).map((t) => ({ themeId: t, codeId: c.id }))) : [];
+    const already = codes.length - adds.length;
+    if (!adds.length && !unties.length) return { ...none, outcome: "already", label: `Already in ${q(nameOf(under.id))}` };
+    if (move) {
+      const left = [...new Set(unties.map((u) => u.themeId))];
+      return { tie: under.id, adds, unties, outcome: "regroup", label: `Move ${what} to ${q(nameOf(under.id))}${left.length ? ` · out of ${left.map((id) => q(nameOf(id))).join(", ")}` : ""}` };
+    }
+    const label = already ? `Add ${adds.length} of ${codes.length} codes to ${q(nameOf(under.id))} (${already} already in it)` : `Add ${what} to ${q(nameOf(under.id))}`;
+    return { tie: under.id, adds, unties: [], outcome: "add", label: `${label}${codes.some((c) => c.themeIds.length) ? " (Alt: move)" : ""}` };
   }
   function themeDrop(ctx) {
     const { theme, from, at, pointer, themes, family, parent = null, branchInReach = true, nestOn = null, alt = false, nameOf = (id) => id } = ctx;
@@ -14050,14 +14173,16 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const strings = /* @__PURE__ */ new Map();
     const hits = /* @__PURE__ */ new Map();
     const branches = /* @__PURE__ */ new Map();
-    function bubbleHtml(t) {
+    function bubbleHtml(t, folded) {
       const meta = [plural7(t.codeIds.length, "code", "codes")];
       if (t.childIds.length) meta.push(plural7(t.childIds.length, "subtheme", "subthemes"));
+      const n = folded ? folded.codes + folded.subthemes : 0;
       return `<div class="tm-bubble-gloss"></div>
       <div class="tm-bubble-name">${escapeHtml(t.name)}</div>
       <div class="tm-bubble-meta">${escapeHtml(meta.join(" · "))}<br>${escapeHtml(plural7(t.passages || 0, "passage", "passages"))}</div>
-      <div class="tm-bubble-ring"></div>`;
+      <div class="tm-bubble-ring"></div>${n ? `<div class="tm-bubble-badge" aria-hidden="true">+${n}</div>` : ""}`;
     }
+    const foldedText = (f) => [f.codes ? plural7(f.codes, "code", "codes") : "", f.subthemes ? plural7(f.subthemes, "subtheme", "subthemes") : ""].filter(Boolean).join(" and ");
     function chipHtml(c) {
       return `<span class="tm-chip-dot" style="background:${safeColor(c.color)}"></span><span class="tm-chip-name">${escapeHtml(c.name)}</span><span class="tm-chip-count">${c.count || ""}</span>`;
     }
@@ -14085,15 +14210,19 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       branches,
       hits,
       /**
-       * Make the DOM match the model. Returns what appeared and disappeared, so
-       * the caller can animate it.
+       * Make the DOM match the model (less what `view` hides: a person's
+       * collapsed themes). Returns what appeared and disappeared, so the caller
+       * can animate it.
        */
-      sync(model) {
+      sync(model, view = null) {
+        const hidden = view?.hidden || /* @__PURE__ */ new Set();
+        const folded = (id) => view?.collapsed?.has(id) ? view.inside.get(id) || { codes: 0, subthemes: 0 } : null;
         const added = { themes: [], codes: [], strings: [], branches: [] };
         const removed = { themes: [], codes: [], strings: [], branches: [] };
         const want = /* @__PURE__ */ new Set();
         for (const t of model.themes) {
           const key = `t:${t.id}`;
+          if (hidden.has(key)) continue;
           want.add(key);
           let n = nodes.get(key);
           if (!n) {
@@ -14102,10 +14231,25 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
             added.themes.push(t.id);
           }
           const color2 = safeColor(t.color, "#8B5CF6");
-          const sig = `${t.name}|${color2}|${t.r}|${t.codeIds.length}|${t.childIds.length}|${t.passages}|${t.depth}`;
+          const f = folded(t.id);
+          const sig = `${t.name}|${color2}|${t.r}|${t.codeIds.length}|${t.childIds.length}|${t.passages}|${t.depth}|${f ? `${f.codes}/${f.subthemes}` : ""}`;
+          if (!n.toggle) {
+            n.toggle = document.createElement("button");
+            n.toggle.type = "button";
+            n.toggle.className = "tm-collapse-btn tm-ui";
+            n.toggle.tabIndex = -1;
+            n.toggle.setAttribute("aria-hidden", "true");
+            n.toggle.dataset.themeId = t.id;
+            n.el.appendChild(n.toggle);
+          }
           if (n.sig !== sig) {
             n.sig = sig;
-            n.inner.innerHTML = bubbleHtml(t);
+            n.el.classList.toggle("tm-collapsed", !!f);
+            n.el.classList.toggle("tm-can-collapse", !!(t.codeIds.length || t.childIds.length));
+            n.toggle.textContent = f ? "+" : "−";
+            n.toggle.title = f ? `Expand “${t.name}”` : `Collapse “${t.name}”`;
+            n.toggle.style.setProperty("--r", `${t.r}px`);
+            n.inner.innerHTML = bubbleHtml(t, f);
             const paint = bubblePaint(color2);
             n.inner.style.setProperty("--c", color2);
             n.inner.style.setProperty("--fill", paint.fill);
@@ -14113,12 +14257,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
             n.inner.style.width = n.inner.style.height = `${2 * t.r}px`;
             n.inner.style.margin = `${-t.r}px 0 0 ${-t.r}px`;
             n.inner.classList.toggle("tm-sub", t.depth > 0);
-            n.inner.setAttribute("aria-label", `Theme ${t.name}: ${plural7(t.codeIds.length, "code", "codes")}, ${plural7(t.passages || 0, "passage", "passages")}${t.childIds.length ? `, ${plural7(t.childIds.length, "subtheme", "subthemes")}` : ""}`);
+            n.inner.setAttribute("aria-label", `Theme ${t.name}: ${plural7(t.codeIds.length, "code", "codes")}, ${plural7(t.passages || 0, "passage", "passages")}${t.childIds.length ? `, ${plural7(t.childIds.length, "subtheme", "subthemes")}` : ""}${f ? `; collapsed${foldedText(f) ? `, ${foldedText(f)} hidden` : ""}; press C to expand` : ""}`);
           }
         }
         for (const c of model.codes) {
           if (!c.onMap) continue;
           const key = `c:${c.id}`;
+          if (hidden.has(key)) continue;
           want.add(key);
           let n = nodes.get(key);
           if (!n) {
@@ -14145,11 +14290,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         }
         const wantS = /* @__PURE__ */ new Set();
         for (const s of model.strings) {
+          if (hidden.has(`c:${s.codeId}`) || hidden.has(`t:${s.themeId}`) && !view?.insideStrings.has(s.id)) continue;
           wantS.add(s.id);
+          strings.get(s.id)?.classList.toggle("tm-string-inside", !!view?.insideStrings.has(s.id));
           if (strings.has(s.id)) continue;
           const p = svgPath("tm-string", gStrings);
           p.dataset.theme = s.themeId;
           p.dataset.code = s.codeId;
+          p.classList.toggle("tm-string-inside", !!view?.insideStrings.has(s.id));
           strings.set(s.id, p);
           const h = document.createElementNS(SVG, "path");
           h.setAttribute("class", "tm-string-hit");
@@ -14168,6 +14316,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         }
         const wantB = /* @__PURE__ */ new Set();
         for (const b of model.branches) {
+          if (hidden.has(`t:${b.childId}`)) continue;
           wantB.add(b.id);
           if (branches.has(b.id)) continue;
           const p = svgPath("tm-branch", gBranches);
@@ -14180,8 +14329,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           branches.delete(id);
           removed.branches.push({ id, el: p });
         }
-        for (const s of model.strings) strings.get(s.id).style.stroke = safeColor(model.themeById.get(s.themeId)?.color, "#8B5CF6");
-        for (const b of model.branches) branches.get(b.id).style.stroke = safeColor(model.themeById.get(b.parentId)?.color, "#8B5CF6");
+        for (const s of model.strings) {
+          const p = strings.get(s.id);
+          if (p) p.style.stroke = safeColor(model.themeById.get(s.themeId)?.color, "#8B5CF6");
+        }
+        for (const b of model.branches) {
+          const p = branches.get(b.id);
+          if (p) p.style.stroke = safeColor(model.themeById.get(b.parentId)?.color, "#8B5CF6");
+        }
         return { added, removed };
       },
       move(key, x3, y) {
@@ -14205,6 +14360,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
   // app/js/themagic/gestures.js
   var THRESHOLD = 4;
   var TOUCH_SLOP = 12;
+  var MOD_SLOP = 12;
+  var LONG_PRESS_MS = 500;
   function attachGestures(stage, h) {
     let press = null;
     const local = (e) => {
@@ -14220,25 +14377,43 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (e.target.closest(".tm-ui")) return;
       const hit = h.hit(e.target);
       const p = local(e);
-      press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, pointerType: e.pointerType, t: performance.now(), vx: 0, vy: 0, menu: null };
+      const mods = { shift: e.shiftKey, alt: e.altKey, meta: e.metaKey || e.ctrlKey };
+      press = { hit, sx: p.x, sy: p.y, started: false, mode: null, last: p, pointerId: e.pointerId, pointerType: e.pointerType, t: performance.now(), vx: 0, vy: 0, menu: null, mods, timer: null };
+      if (e.pointerType === "touch") {
+        const pr = press;
+        pr.timer = setTimeout(() => {
+          if (press === pr && !pr.started && !pr.menu) {
+            pr.menu = { clientX: p.cx, clientY: p.cy };
+            h.armed?.(pr.hit, true);
+          }
+        }, LONG_PRESS_MS);
+      }
       document.addEventListener("pointermove", onMove, true);
       document.addEventListener("pointerup", onUp, true);
       document.addEventListener("pointercancel", onCancel, true);
       document.addEventListener("keydown", onKey, true);
-      if (hit.kind !== "empty") e.preventDefault();
+      if (hit.kind !== "empty" || mods.shift || h.lassoWanted?.(hit, mods)) e.preventDefault();
     }
     function onMove(e) {
       if (!press || press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId) return;
       const p = local(e);
       if (!press.started) {
-        if (Math.hypot(p.x - press.sx, p.y - press.sy) < (press.menu ? TOUCH_SLOP : THRESHOLD)) return;
+        const slop = press.menu ? TOUCH_SLOP : press.mods.shift || press.mods.meta ? MOD_SLOP : THRESHOLD;
+        if (Math.hypot(p.x - press.sx, p.y - press.sy) < slop) return;
+        clearTimeout(press.timer);
         if (press.menu) {
           h.armed?.(press.hit, false);
           press.menu = null;
         }
         press.started = true;
-        const wantsDrag = press.hit.kind === "chip" || press.hit.kind === "bubble";
-        press.mode = wantsDrag && h.dragStart(press.hit, { x: press.sx, y: press.sy }, e) ? "drag" : "pan";
+        const start = { x: press.sx, y: press.sy };
+        if (h.lassoWanted?.(press.hit, press.mods)) {
+          press.mode = "lasso";
+          h.lassoStart(start, press.mods);
+        } else {
+          const wantsDrag = press.hit.kind === "chip" || press.hit.kind === "bubble";
+          press.mode = wantsDrag && h.dragStart(press.hit, start, e, press.mods) ? "drag" : "pan";
+        }
         if (press.mode === "pan") stage.classList.add("tm-panning");
       }
       const now = performance.now();
@@ -14247,11 +14422,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       press.vy = 0.7 * press.vy + 0.3 * ((p.y - press.last.y) / dt);
       press.t = now;
       if (press.mode === "drag") h.dragMove(p, e);
+      else if (press.mode === "lasso") h.lassoMove(p, e);
       else h.pan(p.x - press.last.x, p.y - press.last.y);
       press.last = p;
     }
     function finish() {
       if (press?.menu) h.armed?.(press.hit, false);
+      clearTimeout(press?.timer);
       document.removeEventListener("pointermove", onMove, true);
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onCancel, true);
@@ -14271,6 +14448,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         return;
       }
       if (pr.mode === "drag") h.dragEnd(p, e, false);
+      else if (pr.mode === "lasso") h.lassoEnd(p, false);
       else h.panEnd(pr.vx * 16, pr.vy * 16);
     }
     function onCancel(e) {
@@ -14278,6 +14456,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const pr = press;
       finish();
       if (pr.started && pr.mode === "drag") h.dragEnd(pr.last, null, true);
+      else if (pr.started && pr.mode === "lasso") h.lassoEnd(pr.last, true);
     }
     function onKey(e) {
       if (e.key === "Escape" && press) {
@@ -14302,8 +14481,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       e.preventDefault();
       if (press?.started) return;
       if (press && press.pointerType === "touch") {
-        press.menu = { clientX: e.clientX, clientY: e.clientY };
-        h.armed?.(press.hit, true);
+        if (!press.menu) {
+          press.menu = { clientX: e.clientX, clientY: e.clientY };
+          h.armed?.(press.hit, true);
+        }
         return;
       }
       if (press) finish();
@@ -14312,6 +14493,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     return {
       get active() {
         return !!press?.started;
+      },
+      get mode() {
+        return press?.started ? press.mode : null;
       },
       /** End whatever is in progress, as if cancelled (the window lost focus mid-drag). */
       cancel: () => onCancel()
@@ -14388,6 +14572,20 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     el2.style.pointerEvents = "none";
     done(inner.animate([{ scale: "1", opacity: 1 }, { scale: "0.3", opacity: 0 }], { duration: 260, easing: "ease-in" }), () => el2.remove());
+  }
+  function swallow(el2, to, reduced) {
+    const inner = el2.firstElementChild || el2;
+    el2.style.pointerEvents = "none";
+    if (!el2.animate) {
+      el2.remove();
+      return;
+    }
+    if (reduced || !to) {
+      done(inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160 }), () => el2.remove());
+      return;
+    }
+    done(el2.animate([{ transform: el2.style.transform }, { transform: `translate3d(${to.x}px, ${to.y}px, 0)` }], { duration: 360, easing: "cubic-bezier(.55,0,.8,.2)" }), () => el2.remove());
+    inner.animate([{ scale: "1", opacity: 1 }, { scale: "0.25", opacity: 0.15 }], { duration: 360, easing: "ease-in", fill: "forwards" });
   }
   function bloom(renderer, model, lay, reduced) {
     const count = model.themes.length + model.codes.filter((c) => c.onMap).length;
@@ -14480,6 +14678,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const body = root.querySelector(".tm-dock-body");
     const selected = /* @__PURE__ */ new Set();
     let model = null;
+    let insideOf = () => null;
     let lastClicked = null;
     let current = null;
     let touchPress = null;
@@ -14494,9 +14693,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const off = rows.filter((r) => !r.c.onMap), on = rows.filter((r) => r.c.onMap);
       const row = (r) => {
         const dots = r.c.themeIds.slice(0, 4).map((t) => `<span class="tm-dock-tdot" style="background:${safeColor(model.themeById.get(t)?.color, "#8B5CF6")}" title="${escapeAttr(model.themeById.get(t)?.name || "")}"></span>`).join("");
-        return `<div class="tm-dock-row${selected.has(r.c.id) ? " selected" : ""}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="-1" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q3 ? 0 : r.depth}">
+        const folded = r.c.onMap ? insideOf(r.c.id) : null;
+        return `<div class="tm-dock-row${selected.has(r.c.id) ? " selected" : ""}" role="option" aria-selected="${selected.has(r.c.id)}" tabindex="-1" data-code-id="${escapeAttr(r.c.id)}" style="--d:${q3 ? 0 : r.depth}"${folded ? ` aria-description="inside the collapsed theme ${escapeAttr(folded)}"` : ""}>
         <span class="tm-chip-dot" style="background:${safeColor(r.c.color)}"></span>
-        <span class="tm-dock-name">${escapeHtml(r.c.name)}</span>
+        <span class="tm-dock-name">${escapeHtml(r.c.name)}${folded ? `<span class="tm-dock-inside">in ${escapeHtml(folded)}</span>` : ""}</span>
         <span class="tm-dock-tdots">${dots}</span>
         <span class="tm-dock-count">${r.c.count || ""}</span>
       </div>`;
@@ -14626,8 +14826,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       document.addEventListener("visibilitychange", cleanup);
     });
     return {
-      update(m) {
+      update(m, opts = {}) {
         model = m;
+        if (opts.insideOf) insideOf = opts.insideOf;
         for (const id of [...selected]) if (!m.codeById.has(id)) selected.delete(id);
         render();
       },
@@ -14710,6 +14911,35 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const list3 = palette.includes(c) ? palette : [...palette, c];
       return `<div class="tm-insp-swatches" role="radiogroup" aria-label="Colour">${list3.map((x3) => `<button type="button" class="color-swatch${x3 === c ? " selected" : ""}" data-color="${x3}" style="background:${x3}" role="radio" aria-checked="${x3 === c}" aria-label="Colour ${x3}"></button>`).join("")}</div>`;
     };
+    function groupHtml() {
+      const g = actions.group();
+      const ro = readOnly();
+      const n = g.codes.length;
+      const btn = (act, label) => `<button type="button" class="btn btn-small tm-insp-act" data-group-act="${act}">${escapeHtml(label)}</button>`;
+      const acts = [];
+      if (!ro && n) {
+        acts.push(btn("add", `Add ${n === 1 ? "the code" : `the ${n} codes`} to a theme…`));
+        if (g.tied) acts.push(btn("move", `Move ${n === 1 ? "it" : "them"} to a theme…`));
+        acts.push(btn("new-theme", `Make a theme from ${n === 1 ? "it" : "them"}`));
+        if (g.loose) acts.push(btn("off", `Take ${g.loose === 1 ? "the loose code" : `${g.loose} loose codes`} off the map`));
+      }
+      if (g.themes.length) {
+        const open2 = g.themes.length - actions.collapsedCount();
+        acts.push(btn("collapse", open2 ? `Collapse ${open2 === 1 ? "the theme" : `${open2} themes`} on my map` : `Expand ${g.themes.length === 1 ? "the theme" : `the ${g.themes.length} themes`}`));
+      }
+      acts.push(btn("clear", "Clear selection"));
+      return `
+      <div class="tm-insp-head tm-insp-group">
+        <span class="tm-insp-title">${escapeHtml(g.summary)} selected</span>
+        <button type="button" class="tm-insp-close" aria-label="Close">×</button>
+      </div>
+      <div class="tm-insp-body">
+        <div class="tm-insp-acts">${acts.join("")}</div>
+        ${n ? `<label class="tm-insp-label">Codes <span>${n}</span></label><div class="tm-insp-chips">${g.codes.map((c) => `<button type="button" class="tm-insp-link" data-inspect-code="${escapeAttr(c.id)}"><span class="tm-chip-dot" style="background:${safeColor(c.color)}"></span>${escapeHtml(c.name)}</button>`).join("")}</div>` : ""}
+        ${g.themes.length ? `<label class="tm-insp-label">Themes <span>${g.themes.length}</span></label><div class="tm-insp-chips">${g.themes.map((t) => `<button type="button" class="tm-insp-link tm-insp-sub" data-inspect-theme="${escapeAttr(t.id)}" style="--c:${safeColor(t.color)}">${escapeHtml(pathName(model, t.id))}</button>`).join("")}</div>` : ""}
+        <p class="tm-insp-empty">Shift-click or ⌘/Ctrl-click to add or take away; Shift-drag round things to add more.</p>
+      </div>`;
+    }
     function render() {
       if (!current || !model) {
         root.classList.add("hidden");
@@ -14723,7 +14953,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const ro = readOnly();
       const dis = ro ? "disabled" : "";
       const moved = movedBy(current.kind, current.id);
-      if (current.kind === "theme") {
+      if (current.kind === "group") {
+        root.innerHTML = groupHtml();
+      } else if (current.kind === "theme") {
         const t = model.themeById.get(current.id);
         if (!t) {
           close2();
@@ -14739,6 +14971,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         </div>
         <div class="tm-insp-body">
           ${t.parentId ? `<p class="tm-insp-path">${escapeHtml(pathName(model, t.id))}</p>` : ""}
+          ${t.codeIds.length || t.childIds.length || actions.isCollapsed(t.id) ? `<button type="button" class="btn btn-small tm-insp-fold">${actions.isCollapsed(t.id) ? "Expand on my map" : "Collapse on my map"}</button>` : ""}
           <label class="tm-insp-label">Definition</label>
           <textarea class="tm-insp-desc" rows="3" placeholder="What this theme is about, and what belongs in it…" ${dis}>${escapeHtml(t.description)}</textarea>
           <label class="tm-insp-label">Colour</label>
@@ -14801,6 +15034,12 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     function wire() {
       const { kind, id } = current;
       root.querySelector(".tm-insp-close").addEventListener("click", close2);
+      if (kind === "group") {
+        root.querySelectorAll("[data-group-act]").forEach((b) => b.addEventListener("click", () => actions.groupAction(b.dataset.groupAct, b)));
+        root.querySelectorAll("[data-inspect-code]").forEach((b) => b.addEventListener("click", () => show2("code", b.dataset.inspectCode)));
+        root.querySelectorAll("[data-inspect-theme]").forEach((b) => b.addEventListener("click", () => show2("theme", b.dataset.inspectTheme)));
+        return;
+      }
       const name = root.querySelector(".tm-insp-name");
       const commitName = () => {
         const v = name.value.trim();
@@ -14849,6 +15088,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       root.querySelectorAll("[data-inspect-code]").forEach((b) => b.addEventListener("click", () => show2("code", b.dataset.inspectCode)));
       root.querySelectorAll("[data-inspect-theme]").forEach((b) => b.addEventListener("click", () => show2("theme", b.dataset.inspectTheme)));
       root.querySelector(".tm-insp-add")?.addEventListener("click", (e) => actions.pickTheme(id, e.currentTarget));
+      root.querySelector(".tm-insp-fold")?.addEventListener("click", () => actions.toggleCollapse(id));
       root.querySelectorAll(".tm-passage").forEach((b) => b.addEventListener("click", () => actions.openPassage(b.dataset)));
     }
     function show2(kind, id) {
@@ -14865,8 +15105,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       root.innerHTML = "";
       actions.closed?.();
     }
+    function showGroup() {
+      arriving = root.contains(document.activeElement) && current?.kind !== "group";
+      current = { kind: "group", id: null };
+      render();
+    }
     return {
       show: show2,
+      showGroup,
       close: close2,
       get current() {
         return current;
@@ -14907,7 +15153,36 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     return fit2.length ? fit2 : [""];
   }
-  function mapToSvg(model, pos2, { area = null, background = "white", counts = true, title = "Thematic map" } = {}) {
+  function foldModel(model, vis) {
+    const hid = (k) => vis.hidden.has(k);
+    const themes = model.themes.filter((t) => !hid(`t:${t.id}`)).map((t) => {
+      const f = vis.inside.get(t.id);
+      const n = f ? [f.codes ? `${f.codes} code${f.codes === 1 ? "" : "s"}` : "", f.subthemes ? `${f.subthemes} subtheme${f.subthemes === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ") : "";
+      return vis.collapsed.has(t.id) && n ? { ...t, note: `${n} not shown` } : t;
+    });
+    const themeById = new Map(themes.map((t) => [t.id, t]));
+    const codes = model.codes.map((c) => hid(`c:${c.id}`) ? { ...c, onMap: false } : c);
+    const seen = /* @__PURE__ */ new Set();
+    const strings = [];
+    for (const s0 of model.strings) {
+      if (hid(`c:${s0.codeId}`)) continue;
+      const themeId = vis.insideStrings.get(s0.id) || s0.themeId;
+      if (!themeById.has(themeId) || seen.has(`${themeId}|${s0.codeId}`)) continue;
+      seen.add(`${themeId}|${s0.codeId}`);
+      strings.push({ ...s0, themeId });
+    }
+    return {
+      ...model,
+      themes,
+      themeById,
+      codes,
+      codeById: new Map(codes.map((c) => [c.id, c])),
+      strings,
+      branches: model.branches.filter((b) => !hid(`t:${b.childId}`)),
+      themesByDepth: model.themesByDepth.filter((t) => themeById.has(t.id)).map((t) => themeById.get(t.id))
+    };
+  }
+  function mapToSvg(model, pos2, { area = null, background = "white", counts = true, title = "Thematic map", desc = "" } = {}) {
     let b = area;
     if (!b) {
       b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -14968,14 +15243,18 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const per = Math.max(6, Math.floor(t.r * 1.5 / (fs * 0.56)));
       const lines = wrap(t.name, per, 3);
       const meta = counts ? `${t.codeIds.length} code${t.codeIds.length === 1 ? "" : "s"} · ${t.passages || 0} passage${t.passages === 1 ? "" : "s"}` : "";
-      const total = lines.length * fs * 1.2 + (meta ? 16 : 0);
+      const total = lines.length * fs * 1.2 + (meta ? 16 : 0) + (t.note ? 15 : 0);
       let ty = p.y - total / 2 + fs * 0.95;
       parts.push(`<g><circle cx="${p.x}" cy="${p.y + 4}" r="${t.r}" fill="#000" fill-opacity="0.08"/><circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(fill)})" stroke="${color2}" stroke-width="1.5"/>`);
       for (const l of lines) {
         parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x2(l)}</text>`);
         ty += fs * 1.2;
       }
-      if (meta) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
+      if (meta) {
+        parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
+        ty += 15;
+      }
+      if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="10.5" font-style="italic" fill="${ink}" fill-opacity="0.8">${x2(`(${t.note})`)}</text>`);
       parts.push("</g>");
     }
     for (const c of model.codes) {
@@ -14989,7 +15268,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const defs = [...grads].map(([color2, id]) => `<radialGradient id="${id}" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.3" stop-color="${color2}"/><stop offset="1" stop-color="${color2}"/></radialGradient>`).join("");
     const bg = background === "transparent" ? "" : `<rect x="${vx}" y="${vy}" width="${width}" height="${height}" fill="#ffffff"/>`;
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x2(title)}</title><defs>${defs}</defs>${bg}${parts.join("")}</svg>`;
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x2(title)}</title>${desc ? `<desc>${x2(desc)}</desc>` : ""}<defs>${defs}</defs>${bg}${parts.join("")}</svg>`;
     return { svg, width, height };
   }
   async function svgToPng(svg, width, height, scale = 2) {
@@ -15015,7 +15294,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       URL.revokeObjectURL(url);
     }
   }
-  function exportMapImage({ state: state2, model, lay, project, toast: toast2, view = null }) {
+  function exportMapImage({ state: state2, model, lay, project, toast: toast2, view = null, folded = null }) {
+    const anyFolded = !!folded?.collapsed?.size;
     const modal = document.getElementById("modal-content");
     modal.innerHTML = `
     <div class="modal-header"><h2>Save the map as an image</h2><button class="modal-close" id="tm-img-close">&times;</button></div>
@@ -15030,6 +15310,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       </fieldset>
       <label class="tm-img-check"><input type="checkbox" id="tm-img-counts" checked> Show passage counts</label>
       ${view ? '<label class="tm-img-check"><input type="checkbox" id="tm-img-view"> Only what’s on screen now</label>' : ""}
+      ${anyFolded ? `<fieldset><legend>Collapsed themes</legend>
+        <label><input type="radio" name="tm-img-fold" value="open" checked> Show everything <span>as if no theme were collapsed</span></label>
+        <label><input type="radio" name="tm-img-fold" value="folded"> As on my map <span>${folded.collapsed.size} collapsed: what they hold isn’t shown (each says so)</span></label>
+      </fieldset>` : ""}
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" id="tm-img-cancel">Cancel</button><button class="btn btn-primary" id="tm-img-save">Save image</button></div>`;
     const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
@@ -15043,7 +15327,14 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const area = modal.querySelector("#tm-img-view")?.checked ? view : null;
       const pos2 = (key) => (key.startsWith("t:") ? lay.themes.get(key.slice(2)) : lay.codes.get(key.slice(2))) || null;
       const name = `${safeName(project?.name)} thematic map`;
-      const { svg, width, height } = mapToSvg(model, pos2, { area, background, counts, title: `${project?.name || "Project"}: thematic map` });
+      const asFolded = anyFolded && modal.querySelector('input[name="tm-img-fold"]:checked')?.value === "folded";
+      const { svg, width, height } = mapToSvg(asFolded ? foldModel(model, folded) : model, pos2, {
+        area,
+        background,
+        counts,
+        title: `${project?.name || "Project"}: thematic map`,
+        desc: asFolded ? `${folded.collapsed.size} theme${folded.collapsed.size === 1 ? " is" : "s are"} shown collapsed; what they hold isn’t drawn.` : ""
+      });
       close2();
       try {
         if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
@@ -15057,14 +15348,15 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
 
   // app/js/themagic/index.js
   var q2 = (s) => `“${s}”`;
+  var IS_MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || "");
   var SKELETON = `
 <div class="tm-root">
   <aside class="tm-dock" aria-label="Codes"></aside>
   <div class="tm-stage" tabindex="0" role="application" aria-roledescription="thematic map"
-       aria-label="Themagic map. Arrow keys move between themes and codes; Space picks one up, Enter puts it down; A adds a code to a theme.">
+       aria-label="Themagic map. Arrow keys move between themes and codes; Space picks one up, Enter puts it down; A adds a code to a theme; S selects, Ctrl or Command A selects everything, Escape clears.">
     <div class="tm-world">
       <svg class="tm-ink" aria-hidden="true" width="1" height="1">
-        <g class="tm-branches"></g><g class="tm-strings"></g><g class="tm-hits"></g>
+        <g class="tm-footprints"></g><g class="tm-branches"></g><g class="tm-strings"></g><g class="tm-hits"></g>
         <g class="tm-preview"><path class="tm-ghost-string"></path></g>
         <g class="tm-fx"></g>
       </svg>
@@ -15077,12 +15369,16 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       <button type="button" data-act="fit" class="tm-zoom" title="Fit the whole map">100%</button>
       <button type="button" data-act="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
       <span class="tm-tb-sep"></span>
+      <button type="button" data-act="select" aria-pressed="false" title="Select: drag to draw round things, tap to pick them (Shift-drag works any time)">Select</button>
       <button type="button" data-act="arrange" title="Lay the map out tidily (you can undo it)">Arrange</button>
       <button type="button" data-act="image" title="Save the map as an image">Image</button>
       <button type="button" data-act="help" title="How Themagic works" aria-label="How Themagic works">?</button>
       <span class="tm-lock hidden" title="This tab can’t change the project">Read-only</span>
     </div>
     <div class="tm-label tm-ui hidden" aria-hidden="true"></div>
+    <svg class="tm-lasso hidden" aria-hidden="true"><path></path></svg>
+    <div class="tm-lasso-count hidden" aria-hidden="true"></div>
+    <span id="tm-sel-desc" hidden>selected</span>
     <div class="tm-empty hidden"><div><strong>Your thematic map</strong><p>Drag a code from the left onto the map to begin, or double-click anywhere to start a theme.</p></div></div>
     <div class="tm-hint tm-ui hidden" role="note">
       <strong>Codes on strings</strong>
@@ -15091,6 +15387,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         <li>Drop a code on a theme to <b>tie it on</b> (it keeps its other themes); right-click a string to <b>untie</b> it.</li>
         <li>Drop one loose code on another to <b>start a theme</b>.</li>
         <li>Rest a theme inside another to make it a <b>subtheme</b>.</li>
+        <li><b>Shift-drag</b> round things (or use <b>Select</b>) to pick several, then drag them together.</li>
+        <li><b>Collapse</b> a theme with its <b>−</b> button (or <kbd>C</kbd>) to tidy it away on your screen.</li>
         <li>Right-click anything for more; every change can be undone.</li>
       </ul>
       <button type="button" class="btn btn-small btn-primary tm-hint-ok">Got it</button>
@@ -15115,6 +15413,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const toasts = root.querySelector(".tm-toasts");
     const live = root.querySelector(".tm-live");
     const hintEl = root.querySelector(".tm-hint");
+    const lassoEl = root.querySelector(".tm-lasso");
+    const lassoCount = root.querySelector(".tm-lasso-count");
     const emptyEl = root.querySelector(".tm-empty");
     const lockEl = root.querySelector(".tm-lock");
     const dockEl = root.querySelector(".tm-dock");
@@ -15142,10 +15442,15 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const spawn = /* @__PURE__ */ new Map();
     let pending = null;
     let dockDragging = false;
+    const selected = /* @__PURE__ */ new Set();
+    let selectMode = false;
+    let lasso = null;
+    let collapsed = /* @__PURE__ */ new Set();
+    let vis = null;
     let queued = false;
     const visible = () => state2.get("ui.activeTab") === "themagic" && document.getElementById("tab-themagic")?.classList.contains("active");
     const disp = (key) => springs.get(key) || null;
-    const themesDisplay = () => model.themes.map((t) => ({ id: t.id, r: t.r, codeIds: t.codeIds, p: disp(`t:${t.id}`) || lay.themes.get(t.id) })).filter((t) => t.p);
+    const themesDisplay = () => model.themes.filter((t) => !vis?.hidden.has(`t:${t.id}`)).map((t) => ({ id: t.id, r: t.r, codeIds: t.codeIds, p: disp(`t:${t.id}`) || lay.themes.get(t.id) })).filter((t) => t.p);
     const nameOf = (id) => model?.themeById.get(id)?.name || "Theme";
     const far = () => cam.k < 0.55;
     const chipW = (c) => far() ? Math.min(18, c.w) : c.w;
@@ -15172,9 +15477,22 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       });
       lay = layout(model);
       pins.clear();
+      const was = vis;
+      vis = hiddenBy(model, collapsed);
+      if (vis.collapsed.size !== collapsed.size) {
+        collapsed = new Set(vis.collapsed);
+        saveCollapsed();
+      }
+      if (drag) for (const k of drag.kind === "group" ? drag.members.map((m) => m.key) : [`${drag.kind === "code" ? "c" : "t"}:${drag.id}`]) vis.hidden.delete(k);
       const focusGone = layer.contains(document.activeElement) ? document.activeElement.closest(".tm-node")?.dataset.key || null : null;
       const focusAt = focusGone ? disp(focusGone) : null;
-      const { added, removed } = renderer.sync(model);
+      if (was) {
+        for (const k of was.hidden) if (!vis.hidden.has(k)) {
+          const h = disp(`t:${was.holder.get(k)}`);
+          if (h) spawn.set(k, h);
+        }
+      }
+      const { added, removed } = renderer.sync(model, vis);
       const now = performance.now();
       for (const id of added.themes) {
         const key = `t:${id}`;
@@ -15192,11 +15510,16 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
       spawn.clear();
       for (const r of [...removed.themes, ...removed.codes]) {
-        springs.remove(`${removed.themes.includes(r) ? "t" : "c"}:${r.id}`);
+        const key = `${removed.themes.includes(r) ? "t" : "c"}:${r.id}`;
+        springs.remove(key);
         r.el.inert = true;
-        vanish(r.el, reduced());
+        if (vis.hidden.has(key)) swallow(r.el, disp(`t:${vis.holder.get(key)}`), reduced());
+        else vanish(r.el, reduced());
       }
-      if (focusGone && !renderer.nodes.has(focusGone)) {
+      if (focusGone && !renderer.nodes.has(focusGone) && vis.hidden.has(focusGone) && renderer.nodes.has(`t:${vis.holder.get(focusGone)}`)) {
+        renderer.inner(`t:${vis.holder.get(focusGone)}`).focus({ preventScroll: true });
+        say(`${nameOfKey(focusGone)} is inside the collapsed theme ${q2(nameOf(vis.holder.get(focusGone)))}`);
+      } else if (focusGone && !renderer.nodes.has(focusGone)) {
         let best = null, bestD = Infinity;
         if (focusAt) for (const [k] of renderer.nodes) {
           const it = springs.get(k);
@@ -15212,7 +15535,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       for (const b of removed.branches) b.el.remove();
       if (!firstPaint) {
         for (const id of added.strings) {
-          plucks.set(id, { amp: 16, t0: now });
+          const back = was && (was.hidden.has(`c:${id.split("|")[1]}`) || was.hidden.has(`t:${id.split("|")[0]}`) || was.insideStrings.has(id));
+          if (back) continue;
+          if (!reduced()) plucks.set(id, { amp: 16, t0: now });
           drawOn(renderer.strings.get(id), reduced());
         }
         for (const id of added.branches) drawOn(renderer.branches.get(id), reduced());
@@ -15233,22 +15558,55 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         bloom(renderer, model, lay, reduced());
         maybeHint();
       }
-      dock.update(model);
+      let pruned = 0;
+      for (const k of [...selected]) if (!renderer.nodes.has(k)) {
+        selected.delete(k);
+        pruned++;
+      }
+      if (pruned) say(`${pruned === 1 ? "One selected item" : `${pruned} selected items`} left the selection; ${selected.size} selected`);
+      applySelection();
+      dock.update(model, { insideOf: (id) => {
+        const h = vis?.holder.get(`c:${id}`);
+        return h ? nameOf(h) : null;
+      } });
       inspector.update(model);
       emptyEl.classList.toggle("hidden", model.themes.length > 0 || model.codes.some((c) => c.onMap));
       updateReadOnly();
       applyFocus();
       if (drag) {
-        const gone = drag.kind === "code" ? !model.codeById.get(drag.id)?.onMap : !model.themeById.has(drag.id);
-        if (gone) {
-          cancelDrag();
-          toast(toasts, "What you were moving was just removed.");
-        } else preview(performance.now());
+        if (drag.kind === "group") {
+          const before = drag.members.length;
+          drag.members = drag.members.filter((m) => renderer.nodes.has(m.key));
+          if (!drag.members.length) {
+            cancelDrag();
+            toast(toasts, "What you were moving was just removed.");
+          } else {
+            if (drag.members.length < before) toast(toasts, `${before - drag.members.length === 1 ? "One of the things" : `${before - drag.members.length} of the things`} you were moving went (a teammate's change); the rest carry on.`);
+            if (!drag.members.some((m) => m.key === drag.id)) {
+              const a = drag.members[0], dx = drag.at.x - drag.from.x, dy = drag.at.y - drag.from.y;
+              drag.id = a.key;
+              drag.from = { ...a.from };
+              drag.at = { x: a.from.x + dx, y: a.from.y + dy };
+              drag.grab = { x: drag.pointer.x - drag.at.x, y: drag.pointer.y - drag.at.y };
+            }
+            preview(performance.now());
+          }
+        } else {
+          const gone = drag.kind === "code" ? !model.codeById.get(drag.id)?.onMap : !model.themeById.has(drag.id);
+          if (gone) {
+            cancelDrag();
+            toast(toasts, "What you were moving was just removed.");
+          } else preview(performance.now());
+        }
       }
       loop.wake();
     }
     function resetForProject(pid) {
       if (drag) cancelDrag();
+      selected.clear();
+      lasso = null;
+      collapsed = loadCollapsed(pid);
+      vis = null;
       renderer.clear();
       springs.clear();
       plucks.clear();
@@ -15262,9 +15620,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       firstPaint = true;
     }
     function computeTargets() {
+      const carried = drag?.kind === "group" ? new Set(drag.members.map((m) => m.key)) : null;
       for (const t of model.themesByDepth) {
         const key = `t:${t.id}`;
         if (drag?.kind === "theme" && drag.id === t.id) continue;
+        if (carried?.has(key)) continue;
         if (pins.has(key)) {
           const p2 = pins.get(key);
           springs.target(key, p2.x, p2.y);
@@ -15283,6 +15643,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       for (const c of model.codes) {
         if (!c.onMap || c.id === dragged) continue;
         const key = `c:${c.id}`;
+        if (carried?.has(key)) continue;
         if (pins.has(key)) {
           const p2 = pins.get(key);
           springs.target(key, p2.x, p2.y);
@@ -15333,6 +15694,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         dragMoveAt(drag.screen);
         camMoving = true;
       }
+      if (lasso?.edge) {
+        const e = lasso.edge;
+        cam = panBy(cam, e.x, e.y);
+        applyCamera();
+        lassoAt(lasso.screen);
+        camMoving = true;
+      }
       if (drag && !drag.keyboard) updateDwell(now);
       computeTargets();
       const moved = springs.step(dt);
@@ -15346,13 +15714,15 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         else plucking = true;
       }
       if (moved.length || plucking || drag || camMoving) drawStrings(now);
-      return springs.busy() || plucking || camMoving || !!drag && !drag.keyboard;
+      return springs.busy() || plucking || camMoving || !!drag && !drag.keyboard || !!lasso?.edge;
     }
     function drawStrings(now) {
+      drawFootprints();
       for (const s of model.strings) {
         const path = renderer.strings.get(s.id);
-        const t2 = model.themeById.get(s.themeId), c2 = model.codeById.get(s.codeId);
-        const tp2 = disp(`t:${s.themeId}`), cp2 = disp(`c:${s.codeId}`);
+        const tid = vis?.insideStrings.get(s.id) || s.themeId;
+        const t2 = model.themeById.get(tid), c2 = model.codeById.get(s.codeId);
+        const tp2 = disp(`t:${tid}`), cp2 = disp(`c:${s.codeId}`);
         if (!path || !tp2 || !cp2) continue;
         const d = dist(tp2, cp2) || 1;
         const a = { x: tp2.x + (cp2.x - tp2.x) / d * t2.r, y: tp2.y + (cp2.y - tp2.y) / d * t2.r };
@@ -15362,7 +15732,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         path.setAttribute("d", shape);
         renderer.hits.get(s.id)?.setAttribute("d", shape);
         path.style.strokeWidth = String(Math.max(0.8, Math.min(2.2, 2.2 * rest / Math.max(L, 1))));
-        const snapping = drag?.kind === "code" && drag.id === s.codeId && drag.result?.untie?.includes(s.themeId);
+        const snapping = drag?.kind === "code" && drag.id === s.codeId && drag.result?.untie?.includes(s.themeId) || drag?.kind === "group" && drag.result?.unties?.some((u) => u.codeId === s.codeId && u.themeId === s.themeId);
         path.classList.toggle("tm-breaking", !!snapping);
       }
       for (const b of model.branches) {
@@ -15386,6 +15756,78 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         ghost.style.stroke = safeColor(t.color, "#8B5CF6");
         ghost.style.display = "";
       } else ghost.style.display = "none";
+    }
+    function loadCollapsed(pid) {
+      try {
+        const a = JSON.parse(storeGet(`koali-themagic-collapsed:${pid}`) || "[]");
+        return new Set(Array.isArray(a) ? a.filter((x3) => typeof x3 === "string") : []);
+      } catch {
+        return /* @__PURE__ */ new Set();
+      }
+    }
+    function saveCollapsed() {
+      if (projectId) storeSet(`koali-themagic-collapsed:${projectId}`, JSON.stringify([...collapsed]));
+    }
+    const foldedText = (f) => [f?.codes ? plural9(f.codes, "code", "codes") : "", f?.subthemes ? plural9(f.subthemes, "subtheme", "subthemes") : ""].filter(Boolean).join(" and ");
+    function setCollapsed(ids2, on) {
+      if (!model) return;
+      const changed = [];
+      for (const id of ids2) {
+        const t = model.themeById.get(id);
+        if (!t || on === collapsed.has(id)) continue;
+        if (on && !t.codeIds.length && !t.childIds.length) continue;
+        if (on) collapsed.add(id);
+        else collapsed.delete(id);
+        changed.push(t);
+      }
+      if (!changed.length) {
+        say(on ? "Nothing to collapse" : "Nothing to expand");
+        return;
+      }
+      saveCollapsed();
+      rebuildNow();
+      if (on) for (const t of changed) pop(renderer.inner(`t:${t.id}`), reduced(), true);
+      const one = changed.length === 1 ? changed[0] : null;
+      if (on) say(one ? `Collapsed ${q2(one.name)}${foldedText(vis?.inside.get(one.id)) ? `: ${foldedText(vis.inside.get(one.id))} hidden` : ""}` : `Collapsed ${changed.length} themes`);
+      else say(one ? `Expanded ${q2(one.name)}` : `Expanded ${changed.length} themes`);
+      inspector.update(model);
+    }
+    function collapseAll(on) {
+      const ids2 = model.themes.filter((t) => !t.parentId || on === false).map((t) => t.id);
+      setCollapsed(on ? ids2.filter((id) => !vis?.hidden.has(`t:${id}`)) : [...collapsed], on);
+    }
+    const footprints = /* @__PURE__ */ new Map();
+    function drawFootprints() {
+      const g = ink.querySelector(".tm-footprints");
+      const want = /* @__PURE__ */ new Set();
+      for (const id of vis?.collapsed || []) {
+        const tp = disp(`t:${id}`), base = lay.themes.get(id), T = model.themeById.get(id);
+        if (!tp || !base || !T) continue;
+        let r = 0;
+        for (const [k, h] of vis.holder) {
+          if (h !== id) continue;
+          const it = k.startsWith("t:") ? model.themeById.get(k.slice(2)) : model.codeById.get(k.slice(2));
+          const p = k.startsWith("t:") ? lay.themes.get(k.slice(2)) : lay.codes.get(k.slice(2));
+          if (it && p) r = Math.max(r, dist(p, base) + (k.startsWith("t:") ? it.r : Math.max(it.w, it.h) / 2));
+        }
+        if (r <= T.r + 4) continue;
+        want.add(id);
+        let c = footprints.get(id);
+        if (!c) {
+          c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+          c.setAttribute("class", "tm-footprint");
+          g.appendChild(c);
+          footprints.set(id, c);
+        }
+        c.setAttribute("cx", tp.x.toFixed(1));
+        c.setAttribute("cy", tp.y.toFixed(1));
+        c.setAttribute("r", r.toFixed(1));
+        c.style.stroke = safeColor(T.color, "#8B5CF6");
+      }
+      for (const [id, c] of footprints) if (!want.has(id)) {
+        c.remove();
+        footprints.delete(id);
+      }
     }
     let camSaveTimer = null;
     function applyCamera() {
@@ -15552,10 +15994,17 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (b && b.dataset.themeId) return { kind: "bubble", id: b.dataset.themeId };
       return { kind: "empty" };
     }
-    function beginDrag(hit, startLocal, mods, keyboard = false) {
+    function beginDrag(hit, startLocal, mods, keyboard = false, pressMods = null) {
       if (readOnly() || !model || pending) return false;
       if (keyboard && (gestures.active || drag && !drag.keyboard || dockDragging)) return false;
       if (drag) cancelDrag();
+      const key = keyOfHit(hit);
+      if (key && !selected.has(key) && selected.size && (pressMods?.shift || pressMods?.meta)) {
+        selected.add(key);
+        applySelection();
+        syncInspector();
+      }
+      if (inGroup(key)) return beginGroupDrag(key, startLocal, mods, keyboard);
       const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
       if (hit.kind === "chip") {
         const c = model.codeById.get(hit.id);
@@ -15614,6 +16063,46 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       loop.wake();
       return true;
     }
+    function beginGroupDrag(anchorKey, startLocal, mods, keyboard) {
+      const keys = [...selected].filter((k) => renderer.nodes.has(k));
+      computeTargets();
+      for (const k of keys) {
+        springs.settle(k);
+        const it = springs.get(k);
+        if (it) renderer.move(k, it.x, it.y);
+      }
+      const store = session()?.engine.store;
+      const members = keys.map((k) => {
+        const kind = k.startsWith("t:") ? "theme" : "code", id = k.slice(2);
+        const item = kind === "theme" ? model.themeById.get(id) : model.codeById.get(id);
+        return { key: k, kind, id, from: { ...disp(k) }, posH: store?.field(`${kind}:${id}`, "pos")?.h || null, parent: kind === "theme" ? item?.parentId || null : null, frame: item?.frame };
+      }).filter((m) => Number.isFinite(m.from.x));
+      const a = members.find((m) => m.key === anchorKey);
+      if (!a) return false;
+      const w = keyboard ? null : toWorld(cam, startLocal.x, startLocal.y);
+      drag = {
+        kind: "group",
+        id: anchorKey,
+        keyboard,
+        members,
+        from: { ...a.from },
+        at: { ...a.from },
+        grab: w ? { x: w.x - a.from.x, y: w.y - a.from.y } : { x: 0, y: 0 },
+        pointer: w || { ...a.from },
+        mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
+        result: null,
+        release: hold(),
+        screen: startLocal
+      };
+      document.body.classList.add("tm-gesture");
+      stage.classList.add("tm-dragging");
+      for (const m of members) renderer.nodes.get(m.key)?.el.classList.add("tm-held");
+      hoverKey = null;
+      applyFocus();
+      hintEl.classList.add("hidden");
+      loop.wake();
+      return true;
+    }
     function dragMoveAt(local, mods) {
       if (!drag) return;
       drag.screen = local;
@@ -15626,13 +16115,17 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     function preview(now) {
       const d = drag;
       if (!d) return;
+      if (d.kind === "group") {
+        previewGroup(d);
+        return;
+      }
       const key = `${d.kind === "code" ? "c" : "t"}:${d.id}`;
       let shown = d.at;
       const overDock = !d.keyboard && d.client && isOverDock(d.client);
       if (d.kind === "code") {
         const c = model.codeById.get(d.id);
         if (!c) return;
-        d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
+        d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, partner: d.partner, nameOf });
         if (overDock) d.result = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "dock", label: c.themeIds.length ? "Right-click it to take it out of its themes first" : "Take it off the map" };
         if (d.result.tie && !reduced()) {
           const tp = disp(`t:${d.result.tie}`);
@@ -15672,8 +16165,34 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       labelEl.style.transform = `translate(${Math.round(sp.x + 16)}px, ${Math.round(sp.y + 20)}px)`;
       loop.wake();
     }
+    const groupCodes = (d) => d.members.filter((m) => m.kind === "code").map((m) => model.codeById.get(m.id)).filter(Boolean);
+    function previewGroup(d) {
+      const codes = groupCodes(d), themeCount = d.members.filter((m) => m.kind === "theme").length;
+      const overDock = !d.keyboard && d.client && isOverDock(d.client);
+      if (overDock) {
+        const ok = !themeCount && codes.length && codes.every((c) => !c.themeIds.length);
+        d.result = { tie: null, adds: [], unties: [], outcome: ok ? "dock" : "refused", label: ok ? `Take ${codes.length === 1 ? "it" : `the ${codes.length} codes`} off the map` : "Only codes that aren’t in a theme can go back to the list" };
+      } else {
+        d.result = groupDrop({ codes, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, nameOf });
+      }
+      for (const t of model.themes) renderer.nodes.get(`t:${t.id}`)?.el.classList.toggle("tm-target", t.id === d.result.tie);
+      const dx = d.at.x - d.from.x, dy = d.at.y - d.from.y;
+      for (const m of d.members) {
+        const x3 = m.from.x + dx, y = m.from.y + dy;
+        springs.hold(m.key, x3, y);
+        renderer.move(m.key, x3, y);
+      }
+      const label = d.result.label || "";
+      labelEl.textContent = label;
+      labelEl.classList.toggle("hidden", !label);
+      labelEl.classList.toggle("tm-label-warn", ["refused", "regroup"].includes(d.result.outcome));
+      const sp = d.keyboard ? toScreen(cam, d.at.x, d.at.y) : d.screen;
+      labelEl.style.transform = `translate(${Math.round(sp.x + 16)}px, ${Math.round(sp.y + 20)}px)`;
+      loop.wake();
+    }
     function updateDwell(now) {
       const d = drag;
+      if (d.kind === "group") return;
       if (d.kind === "code") {
         const c = model.codeById.get(d.id);
         let cand = null;
@@ -15743,6 +16262,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           rebuildNow();
         }
         if (d.kind === "code") dropCode(d);
+        else if (d.kind === "group") dropGroup(d);
         else dropTheme(d);
       } finally {
         d.release?.();
@@ -15785,7 +16305,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         commit({ moves: [{ kind: "code", id: c.id, pos: null }], label: `Take ${q2(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
         return;
       }
-      const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
+      const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, partner: d.partner, nameOf });
       const meant = d.result?.tie;
       if (meant && !model.themeById.has(meant)) {
         toast(toasts, "That theme was just removed by a teammate, so the code wasn’t added to it.");
@@ -15914,6 +16434,138 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         rebuildNow();
         pop(renderer.inner(`t:${t.id}`), reduced());
         ripple(renderer.inner(`t:${r.nest}`), reduced());
+      }
+    }
+    function dropGroup(d) {
+      const store = session()?.engine.store;
+      const live2 = [], changed = [];
+      for (const m of d.members) {
+        const item = m.kind === "theme" ? model.themeById.get(m.id) : model.codeById.get(m.id);
+        if (!item || !renderer.nodes.has(m.key)) {
+          changed.push(m);
+          continue;
+        }
+        const posH = store?.field(`${m.kind}:${m.id}`, "pos")?.h || null;
+        if (posH !== m.posH || m.kind === "theme" && (item.parentId || null) !== m.parent || item.frame !== m.frame) {
+          changed.push(m);
+          continue;
+        }
+        live2.push(m);
+      }
+      if (changed.length) toast(toasts, `${changed.length === 1 ? "One thing was" : `${changed.length} things were`} changed by a teammate meanwhile, so ${changed.length === 1 ? "it stays" : "they stay"} where they put ${changed.length === 1 ? "it" : "them"}.`);
+      if (!live2.length) return;
+      const codesM = live2.filter((m) => m.kind === "code").map((m) => model.codeById.get(m.id));
+      const themeCount = live2.length - codesM.length;
+      if (!d.keyboard && d.client && isOverDock(d.client)) {
+        if (themeCount || codesM.some((c) => c.themeIds.length)) {
+          toast(toasts, "Only codes that aren’t in a theme can go back to the list: take them out of their themes first.");
+          return;
+        }
+        takeOffMapMany(codesM.map((c) => c.id));
+        return;
+      }
+      const delta = { x: d.at.x - d.from.x, y: d.at.y - d.from.y };
+      const r = groupDrop({ codes: codesM, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, nameOf });
+      const g = groupPlaces(model, lay, live2.map((m) => ({ key: m.key, from: m.from })), delta);
+      const tie = r.tie;
+      const themesOf = new Map(model.codes.map((c) => [c.id, c.themeIds]));
+      if (tie) for (const c of codesM) {
+        const after = new Set(c.themeIds);
+        for (const u of r.unties) if (u.codeId === c.id) after.delete(u.themeId);
+        after.add(tie);
+        themesOf.set(c.id, [...after].sort());
+      }
+      if (tie && codesM.length) {
+        const tp = g.themes.get(tie), T = model.themeById.get(tie);
+        let cx = 0, cy = 0;
+        for (const c of codesM) {
+          const p = g.codes.get(c.id);
+          cx += p.x;
+          cy += p.y;
+        }
+        cx /= codesM.length;
+        cy /= codesM.length;
+        let ux = cx - tp.x, uy = cy - tp.y;
+        const ud = Math.hypot(ux, uy);
+        if (ud < 1) {
+          ux = 0;
+          uy = 1;
+        } else {
+          ux /= ud;
+          uy /= ud;
+        }
+        const clear = () => codesM.every((c) => !circleRectPush(tp, T.r, g.codes.get(c.id), c.w, c.h, 24));
+        for (let i2 = 0; i2 < 80 && !clear(); i2++) for (const c of codesM) {
+          const p = g.codes.get(c.id);
+          g.codes.set(c.id, { x: p.x + ux * 12, y: p.y + uy * 12 });
+        }
+      }
+      for (const c of codesM) {
+        let p = g.codes.get(c.id);
+        for (const t of model.themes) {
+          if ((themesOf.get(c.id) || []).includes(t.id)) continue;
+          const tp = g.themes.get(t.id);
+          if (tp && dist(tp, p) < t.r + Math.min(c.w, c.h) / 2 + 6) p = restOutside(tp, t.r, p, c.w, c.h);
+        }
+        g.codes.set(c.id, p);
+      }
+      const nudges = /* @__PURE__ */ new Map();
+      for (const top of g.tops) {
+        const fam = new Set(familyOf(model, top));
+        const st = settle(model, { themes: g.themes, codes: g.codes }, { movedThemes: fam, fixedCodes: g.selectedCodes, near: 220 });
+        const np = st.themes.get(top);
+        if (np) {
+          const old = g.themes.get(top), v = { x: np.x - old.x, y: np.y - old.y };
+          for (const fid of fam) {
+            const q22 = g.themes.get(fid);
+            if (q22) g.themes.set(fid, { x: q22.x + v.x, y: q22.y + v.y });
+          }
+          for (const c of codesM) {
+            const ts = themesOf.get(c.id) || [];
+            if (ts.length && ts.every((t) => fam.has(t))) {
+              const q22 = g.codes.get(c.id);
+              g.codes.set(c.id, { x: q22.x + v.x, y: q22.y + v.y });
+            }
+          }
+        }
+        for (const [id, q22] of st.codes) nudges.set(id, q22);
+      }
+      if (!g.tops.length) {
+        const st = settle(model, { themes: g.themes, codes: g.codes }, { fixedCodes: g.selectedCodes, near: 220 });
+        for (const [id, q22] of st.codes) nudges.set(id, q22);
+      }
+      const ctx = { themePos: g.themes, parentOf: new Map(model.themes.map((t) => [t.id, t.parentId])), themesOf };
+      const moves = [];
+      for (const id of g.tops) {
+        moves.push({ kind: "theme", id, pos: storedPos("theme", id, g.themes.get(id), ctx) });
+        pins.set(`t:${id}`, g.themes.get(id));
+      }
+      for (const c of codesM) {
+        const want = g.codes.get(c.id);
+        pins.set(`c:${c.id}`, want);
+        const same3 = (themesOf.get(c.id) || []).join() === c.themeIds.slice().sort().join();
+        if (same3 && c.themeIds.length) {
+          const implied = frameImplied(c, lay, g.themes);
+          if (implied && Math.abs(implied.x - want.x) < 0.5 && Math.abs(implied.y - want.y) < 0.5) continue;
+        }
+        moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, want, ctx) });
+      }
+      for (const [id, q22] of nudges) if (!g.selectedCodes.has(id)) {
+        moves.push(nudge(id, q22, ctx));
+        pins.set(`c:${id}`, q22);
+      }
+      const ties = tie ? r.adds.map((codeId) => ({ themeId: tie, codeId })) : [];
+      const label = tie || r.unties.length ? r.label.replace(/ \(Alt: move\)$/, "") : `Move ${describeSel({ codes: codesM.map((c) => c.id), themes: g.tops })}`;
+      const res = commit({ moves, ties, unties: r.unties, label }, {
+        toastText: tie ? label.replace(/^Add/, "Added").replace(/^Move/, "Moved") : null,
+        // A big move can change where automatically placed codes anywhere would go: fix them all in place first.
+        freezeThemes: model.themes.map((t) => t.id),
+        skipCodes: /* @__PURE__ */ new Set([...g.selectedCodes, ...nudges.keys()])
+      });
+      if (res?.rec && tie) {
+        rebuildNow();
+        ripple(renderer.inner(`t:${tie}`), reduced());
+        for (const c of codesM) pop(renderer.inner(`c:${c.id}`), reduced());
       }
     }
     function startNewTheme({ at = null, codes = [], parentId = null, dropAt = null } = {}) {
@@ -16274,6 +16926,8 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const t = model.themeById.get(hit.id);
         if (!t) return;
         const items = [{ label: "Inspect", run: () => inspector.show("theme", t.id) }];
+        if (collapsed.has(t.id)) items.push({ label: "Expand", run: () => setCollapsed([t.id], false) });
+        else if (t.codeIds.length || t.childIds.length) items.push({ label: "Collapse", run: () => setCollapsed([t.id], true) });
         if (!ro) {
           items.push(
             { sep: true },
@@ -16290,6 +16944,8 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const items = [];
         if (!ro) items.push({ label: "New theme here", run: () => startNewTheme({ at: toWorld(cam, local.x, local.y) }) }, { label: "Arrange the map", run: arrange });
         items.push({ label: "Fit the whole map", run: () => fitAll() });
+        if (model.themes.some((t) => !t.parentId && !collapsed.has(t.id) && (t.codeIds.length || t.childIds.length))) items.push({ label: "Collapse all themes", run: () => collapseAll(true) });
+        if (collapsed.size) items.push({ label: "Expand all themes", run: () => collapseAll(false) });
         openMenu(items, x3, y, { returnFocus: stage });
       }
     }
@@ -16417,13 +17073,20 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       document.addEventListener("visibilitychange", cancel);
       move(startEvent);
     }
-    function flyToCode(codeId) {
+    function flyToCode(codeId, { open: open2 = false } = {}) {
       const c = model?.codeById.get(codeId);
       if (!c?.onMap) return;
-      const p = disp(`c:${codeId}`) || lay.codes.get(codeId);
+      const holder = vis?.holder.get(`c:${codeId}`);
+      if (holder && open2) {
+        setCollapsed([holder], false);
+        if (vis?.hidden.has(`c:${codeId}`)) return flyToCode(codeId, { open: true });
+      }
+      const key = vis?.hidden.has(`c:${codeId}`) ? `t:${vis.holder.get(`c:${codeId}`)}` : `c:${codeId}`;
+      const p = disp(key) || lay.codes.get(codeId);
       const { w, h } = viewSize();
       flyTo(centreOn({ ...cam, k: Math.max(cam.k, 0.8) }, p, w, h));
-      setTimeout(() => shake(renderer.inner(`c:${codeId}`), reduced()), reduced() ? 0 : 480);
+      if (key.startsWith("t:")) say(`${c.name} is inside the collapsed theme ${q2(nameOf(key.slice(2)))}`);
+      setTimeout(() => shake(renderer.inner(key), reduced()), reduced() ? 0 : 480);
     }
     const dock = createDock(dockEl, {
       onDragStart: dockDrag,
@@ -16431,7 +17094,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const c = model?.codeById.get(id);
         if (!c) return;
         if (c.onMap) {
-          flyToCode(id);
+          flyToCode(id, { open: !!keyboard });
           if (keyboard) renderer.inner(`c:${id}`)?.focus({ preventScroll: true });
         } else if (keyboard) pickAndTie([id], { x: dockEl.getBoundingClientRect().right, y: 120 });
       },
@@ -16440,7 +17103,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (!c) return;
         const items = [];
         if (!readOnly()) items.push({ label: "Add to theme…", run: () => pickAndTie(dock.selected.includes(id) ? dock.selected : [id], { x: e.clientX, y: e.clientY }) });
-        if (c.onMap) items.push({ label: "Show on the map", run: () => flyToCode(id) });
+        if (c.onMap) items.push({ label: "Show on the map", run: () => flyToCode(id, { open: true }) });
         items.push({ label: "Inspect", run: () => inspector.show("code", id) });
         openMenu(items, e.clientX, e.clientY);
       }
@@ -16471,13 +17134,34 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         },
         openPassage: ({ sourceId, segmentId, codeId }) => openPassage(state2, { sourceId, segmentId, codeId }),
         focusItem: (kind, id) => {
-          focusLock = `${kind === "theme" ? "t" : "c"}:${id}`;
+          const key = `${kind === "theme" ? "t" : "c"}:${id}`;
+          focusLock = key;
           applyFocus();
+          if (!(selected.size === 1 && selected.has(key))) {
+            selected.clear();
+            if (renderer.nodes.has(key)) selected.add(key);
+            applySelection();
+          }
         },
         closed: () => {
           focusLock = null;
           applyFocus();
-        }
+          clearSelection({ announce: false });
+        },
+        group: () => {
+          const { codes, themes } = selection();
+          return {
+            codes: codes.map((id) => model.codeById.get(id)).filter(Boolean),
+            themes: themes.map((id) => model.themeById.get(id)).filter(Boolean),
+            loose: codes.filter((id) => !model.codeById.get(id)?.themeIds.length).length,
+            tied: codes.filter((id) => model.codeById.get(id)?.themeIds.length).length,
+            summary: describeSel({ codes, themes })
+          };
+        },
+        groupAction: (act, anchor) => groupAction(act, anchor),
+        isCollapsed: (id) => collapsed.has(id),
+        toggleCollapse: (id) => setCollapsed([id], !collapsed.has(id)),
+        collapsedCount: () => selection().themes.filter((id) => collapsed.has(id)).length
       }
     });
     function arrange() {
@@ -16511,10 +17195,13 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         case "arrange":
           arrange();
           break;
+        case "select":
+          setSelectMode(!selectMode);
+          break;
         case "image":
           if (model) {
             const a = toWorld(cam, 0, 0), z = toWorld(cam, w, h);
-            exportMapImage({ state: state2, model, lay, project: state2.get("project"), toast: (t) => toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y } });
+            exportMapImage({ state: state2, model, lay, project: state2.get("project"), toast: (t) => toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y }, folded: vis });
           }
           break;
         case "help":
@@ -16545,9 +17232,178 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       root.classList.toggle("tm-readonly", ro);
       for (const act of ["new-theme", "arrange"]) root.querySelector(`[data-act="${act}"]`).disabled = ro;
     }
+    const keyOfHit = (hit) => hit?.kind === "chip" ? `c:${hit.id}` : hit?.kind === "bubble" ? `t:${hit.id}` : null;
+    const nameOfKey = (k) => k.startsWith("t:") ? nameOf(k.slice(2)) : model?.codeById.get(k.slice(2))?.name || "Code";
+    const plural9 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    function selection() {
+      const codes = [], themes = [];
+      for (const k of selected) (k.startsWith("c:") ? codes : themes).push(k.slice(2));
+      return { codes, themes };
+    }
+    const describeSel = ({ codes, themes }) => [codes.length ? plural9(codes.length, "code", "codes") : "", themes.length ? plural9(themes.length, "theme", "themes") : ""].filter(Boolean).join(", ") || "nothing";
+    function applySelection() {
+      for (const [k, n] of renderer.nodes) {
+        const on = selected.has(k);
+        n.el.classList.toggle("tm-selected", on);
+        if (on) n.inner.setAttribute("aria-describedby", "tm-sel-desc");
+        else n.inner.removeAttribute("aria-describedby");
+      }
+    }
+    function syncInspector() {
+      const cur = inspector.current;
+      if (selected.size >= 2) inspector.showGroup();
+      else if (cur?.kind === "group") {
+        if (selected.size === 1) {
+          const k = [...selected][0];
+          inspector.show(k.startsWith("t:") ? "theme" : "code", k.slice(2));
+        } else inspector.close();
+      }
+    }
+    function setSelection(keys, { announce: announce2 = null } = {}) {
+      selected.clear();
+      for (const k of keys) if (renderer.nodes.has(k)) selected.add(k);
+      applySelection();
+      syncInspector();
+      if (announce2) say(announce2);
+    }
+    function toggleSelect(key) {
+      if (!renderer.nodes.has(key)) return;
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      applySelection();
+      syncInspector();
+      say(`${nameOfKey(key)} ${selected.has(key) ? "selected" : "deselected"}; ${selected.size} selected`);
+    }
+    function clearSelection({ announce: announce2 = true } = {}) {
+      if (!selected.size) return false;
+      selected.clear();
+      applySelection();
+      syncInspector();
+      if (announce2) say("Selection cleared");
+      return true;
+    }
+    const inGroup = (key) => !!key && selected.has(key) && selected.size > 1;
+    function lassoStart(start, mods) {
+      hoverKey = null;
+      applyFocus();
+      lasso = { base: new Set(selected), subtract: !!mods.alt, pts: [toWorld(cam, start.x, start.y)], screen: start, edge: null, raf: 0, inside: 0 };
+      document.body.classList.add("tm-gesture");
+      stage.classList.add("tm-lassoing");
+      lassoEl.classList.remove("hidden");
+      lassoCount.classList.remove("hidden");
+      hintEl.classList.add("hidden");
+      drawLasso();
+    }
+    function lassoAt(local, client) {
+      if (!lasso) return;
+      lasso.screen = local;
+      if (client) lasso.edge = isOverStage(client) ? edgePan(local) : null;
+      const w = toWorld(cam, local.x, local.y), last = lasso.pts[lasso.pts.length - 1];
+      if (Math.hypot(w.x - last.x, w.y - last.y) * cam.k >= 4) lasso.pts.push(w);
+      if (!lasso.raf) lasso.raf = requestAnimationFrame(() => {
+        if (lasso) {
+          lasso.raf = 0;
+          drawLasso();
+        }
+      });
+      if (lasso.edge) loop.wake();
+    }
+    function drawLasso() {
+      const pts = lasso.pts.map((p) => toScreen(cam, p.x, p.y));
+      lassoEl.querySelector("path").setAttribute("d", pts.length ? `M${pts.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L")} Z` : "");
+      const inside = /* @__PURE__ */ new Set();
+      for (const [k] of renderer.nodes) {
+        const p = disp(k);
+        if (p && pointInPolygon(p, lasso.pts)) inside.add(k);
+      }
+      selected.clear();
+      for (const k of lasso.base) if (!(lasso.subtract && inside.has(k))) selected.add(k);
+      if (!lasso.subtract) for (const k of inside) selected.add(k);
+      lasso.inside = inside.size;
+      applySelection();
+      const s2 = lasso.screen;
+      lassoCount.textContent = `${lasso.subtract ? "−" : "+"}${inside.size}`;
+      lassoCount.style.transform = `translate(${Math.round(s2.x + 14)}px, ${Math.round(s2.y - 30)}px)`;
+    }
+    function lassoEnd(cancelled) {
+      if (!lasso) return;
+      if (lasso.raf) cancelAnimationFrame(lasso.raf);
+      if (cancelled) {
+        selected.clear();
+        for (const k of lasso.base) selected.add(k);
+        applySelection();
+      } else drawLasso();
+      lasso = null;
+      document.body.classList.remove("tm-gesture");
+      stage.classList.remove("tm-lassoing");
+      lassoEl.classList.add("hidden");
+      lassoCount.classList.add("hidden");
+      syncInspector();
+      say(cancelled ? "Lasso cancelled" : selected.size ? `Selected ${describeSel(selection())}` : "Nothing selected");
+    }
+    function setSelectMode(on) {
+      selectMode = !!on;
+      const b = root.querySelector('[data-act="select"]');
+      b.setAttribute("aria-pressed", String(selectMode));
+      root.classList.toggle("tm-select-mode", selectMode);
+      say(selectMode ? "Select is on: drag to draw round things, tap to pick them" : "Select is off");
+    }
+    function groupMenu(x3, y, returnFocus = stage) {
+      const { codes, themes } = selection();
+      const ro = readOnly();
+      const items = [];
+      const nC = plural9(codes.length, "code", "codes");
+      const loose = codes.filter((id) => !model.codeById.get(id)?.themeIds.length);
+      if (!ro && codes.length) {
+        items.push({ label: `Add ${nC} to theme…`, run: () => pickAndTie(codes, { x: x3, y }) });
+        if (codes.some((id) => model.codeById.get(id)?.themeIds.length)) items.push({ label: `Move ${nC} to theme…`, run: () => pickAndTie(codes, { move: true, x: x3, y }) });
+        items.push({ label: `Make a theme from ${codes.length === 1 ? "it" : `these ${codes.length} codes`}`, run: () => startNewTheme({ codes }) });
+        if (loose.length) items.push({ label: `Take ${plural9(loose.length, "loose code", "loose codes")} off the map`, run: () => takeOffMapMany(loose) });
+      }
+      if (themes.length) {
+        const open2 = themes.filter((id) => !collapsed.has(id));
+        if (open2.length) items.push({ label: `Collapse ${plural9(open2.length, "theme", "themes")}`, run: () => setCollapsed(open2, true) });
+        else items.push({ label: `Expand ${plural9(themes.length, "theme", "themes")}`, run: () => setCollapsed(themes, false) });
+      }
+      if (items.length) items.push({ sep: true });
+      items.push({ label: "Clear selection", run: () => clearSelection() });
+      openMenu(items, x3, y, { returnFocus });
+    }
+    function groupAction(act, anchor) {
+      const r = anchor?.getBoundingClientRect?.() || { left: 200, bottom: 120 };
+      const { codes } = selection();
+      const loose = codes.filter((id) => !model.codeById.get(id)?.themeIds.length);
+      if (act === "add") pickAndTie(codes, { x: r.left, y: r.bottom + 4 });
+      else if (act === "move") pickAndTie(codes, { move: true, x: r.left, y: r.bottom + 4 });
+      else if (act === "new-theme") startNewTheme({ codes });
+      else if (act === "off") takeOffMapMany(loose);
+      else if (act === "collapse") {
+        const { themes } = selection();
+        const open2 = themes.filter((id) => !collapsed.has(id));
+        setCollapsed(open2.length ? open2 : themes, !!open2.length);
+      } else if (act === "clear") clearSelection();
+    }
+    function takeOffMapMany(ids2) {
+      if (readOnly() || !ids2.length) return;
+      freshen();
+      const list3 = ids2.map((id) => model.codeById.get(id)).filter((c) => c && c.onMap && !c.themeIds.length);
+      const skipped = ids2.length - list3.length;
+      if (!list3.length) {
+        toast(toasts, "Only codes that aren’t in a theme can go back to the list.");
+        return;
+      }
+      const label = list3.length === 1 ? `Take ${q2(list3[0].name)} off the map` : `Take ${list3.length} codes off the map`;
+      commit({ moves: list3.map((c) => ({ kind: "code", id: c.id, pos: null })), label }, { toastText: `${label.replace(/^Take/, "Took")}${skipped ? ` (${skipped} in themes stayed)` : ""}` });
+    }
+    stage.addEventListener("click", (e) => {
+      const b = e.target.closest(".tm-collapse-btn");
+      if (!b) return;
+      e.stopPropagation();
+      setCollapsed([b.dataset.themeId], !collapsed.has(b.dataset.themeId));
+    });
     const gestures = attachGestures(stage, {
       hit: hitOf,
-      dragStart: (hit, start, e) => beginDrag(hit, start, e),
+      dragStart: (hit, start, e, pressMods) => beginDrag(hit, start, e, false, pressMods),
       dragMove: (local, e) => {
         if (drag) {
           drag.client = { x: e.clientX, y: e.clientY };
@@ -16591,20 +17447,45 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         cam = wheel(cam, e, sx, sy);
         applyCamera();
       },
-      click: (hit) => {
+      click: (hit, e) => {
+        const key = keyOfHit(hit);
+        if (selectMode || e?.shiftKey || e?.metaKey || e?.ctrlKey && !IS_MAC) {
+          if (key) toggleSelect(key);
+          return;
+        }
         if (hit.kind === "chip") inspector.show("code", hit.id);
         else if (hit.kind === "bubble") inspector.show("theme", hit.id);
         else {
+          clearSelection({ announce: false });
           inspector.close();
           focusLock = null;
           applyFocus();
         }
       },
+      lassoWanted: (hit, mods) => {
+        if (!model) return false;
+        if (selectMode) {
+          const k = keyOfHit(hit);
+          return !(k && selected.has(k));
+        }
+        return !!mods?.shift && (hit.kind === "empty" || hit.kind === "string" || hit.kind === "bubble");
+      },
+      lassoStart: (start, mods) => lassoStart(start, mods),
+      lassoMove: (local, e) => lassoAt(local, { x: e.clientX, y: e.clientY }),
+      lassoEnd: (local, cancelled) => lassoEnd(cancelled),
       dblclick: (hit, local) => {
         if (hit.kind === "empty") startNewTheme({ at: toWorld(cam, local.x, local.y) });
         else if (hit.kind === "bubble") renameInPlace(hit.id);
       },
-      context: (hit, e) => menuFor(hit, e.clientX, e.clientY),
+      context: (hit, e) => {
+        const key = keyOfHit(hit);
+        if (inGroup(key)) {
+          groupMenu(e.clientX, e.clientY, renderer.inner(key));
+          return;
+        }
+        if (key && !(selected.size === 1 && selected.has(key))) setSelection([key]);
+        menuFor(hit, e.clientX, e.clientY);
+      },
       armed: (hit, on) => {
         const key = hit.kind === "chip" ? `c:${hit.id}` : hit.kind === "bubble" ? `t:${hit.id}` : null;
         (key ? renderer.nodes.get(key)?.el : stage)?.classList.toggle("tm-menu-armed", on);
@@ -16656,7 +17537,13 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (drag?.keyboard) cancelDrag();
     }, true);
     stage.addEventListener("keydown", (e) => {
-      if (e.target.closest(".tm-ui") || e.metaKey || e.ctrlKey) return;
+      if (e.target.closest(".tm-ui")) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "a" || e.key === "A") && !drag) {
+        e.preventDefault();
+        setSelection([...renderer.nodes.keys()], { announce: `Selected everything: ${describeSel(selection())}` });
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) return;
       if (gestures.active || drag && !drag.keyboard || dockDragging) return;
       const key = focusedKey();
       if (key && !renderer.inner(key)) {
@@ -16703,7 +17590,8 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         e.preventDefault();
         const [dx, dy] = arrows[e.key];
         if (!key) {
-          const first = model?.themes[0] ? `t:${model.themes[0].id}` : [...renderer.nodes.keys()][0];
+          const keys = [...renderer.nodes.keys()];
+          const first = keys.find((k) => k.startsWith("t:")) || keys[0];
           if (first) focusKey(first);
           return;
         }
@@ -16711,7 +17599,31 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (next) focusKey(next);
         return;
       }
+      if (e.key === "Escape") {
+        if (clearSelection()) {
+          e.preventDefault();
+          return;
+        }
+        if (inspector.current) {
+          inspector.close();
+          focusLock = null;
+          applyFocus();
+          say("Details closed");
+        }
+        return;
+      }
+      if (e.key === "C" && e.shiftKey) {
+        e.preventDefault();
+        collapseAll(model.themes.some((t) => !t.parentId && !collapsed.has(t.id) && (t.codeIds.length || t.childIds.length)));
+        return;
+      }
       if (!key) {
+        if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") {
+          e.preventDefault();
+          const r2 = stage.getBoundingClientRect();
+          menuFor({ kind: "empty" }, r2.left + r2.width / 2, r2.top + r2.height / 2);
+          return;
+        }
         if (e.key === "+" || e.key === "=") {
           const { w, h } = viewSize();
           flyTo(zoomAt(cam, 1.25, w / 2, h / 2), 200);
@@ -16731,7 +17643,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (e.key === " ") {
         e.preventDefault();
         if (beginDrag({ kind, id }, null, e, true)) {
-          say(`Picked up ${kind === "chip" ? model.codeById.get(id)?.name : nameOf(id)}. Arrow keys move it; Enter puts it down; Escape cancels.`);
+          say(drag.kind === "group" ? `Picked up ${describeSel(selection())}. Arrow keys move them; Enter puts them down (inside a theme, codes join it); Escape cancels.` : `Picked up ${kind === "chip" ? model.codeById.get(id)?.name : nameOf(id)}. Arrow keys move it; Enter puts it down; Escape cancels.`);
           preview(performance.now());
         }
       } else if (e.key === "Enter") {
@@ -16741,25 +17653,35 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       } else if (e.key === "F2" && kind === "bubble") {
         e.preventDefault();
         renameInPlace(id);
-      } else if ((e.key === "a" || e.key === "A") && kind === "chip") {
+      } else if (e.key === "s" || e.key === "S") {
         e.preventDefault();
-        pickAndTie([id], { x: r.right, y: r.top });
-      } else if ((e.key === "m" || e.key === "M") && kind === "chip") {
+        toggleSelect(key);
+      } else if (e.key === "c" && (inGroup(key) || kind === "bubble")) {
         e.preventDefault();
-        pickAndTie([id], { move: true, x: r.right, y: r.top });
+        const ids2 = inGroup(key) ? selection().themes : [id];
+        const open2 = ids2.filter((x3) => !collapsed.has(x3));
+        setCollapsed(open2.length ? open2 : ids2, !!open2.length);
+      } else if ((e.key === "a" || e.key === "A") && (inGroup(key) || kind === "chip")) {
+        e.preventDefault();
+        const ids2 = inGroup(key) ? selection().codes : [id];
+        if (ids2.length) pickAndTie(ids2, { x: r.right, y: r.top });
+      } else if ((e.key === "m" || e.key === "M") && (inGroup(key) || kind === "chip")) {
+        e.preventDefault();
+        const ids2 = inGroup(key) ? selection().codes : [id];
+        if (ids2.length) pickAndTie(ids2, { move: true, x: r.right, y: r.top });
       } else if ((e.key === "p" || e.key === "P") && kind === "bubble") {
         e.preventDefault();
         pickParent(id, { x: r.right, y: r.top });
+      } else if ((e.key === "Delete" || e.key === "Backspace") && inGroup(key)) {
+        e.preventDefault();
+        takeOffMapMany(selection().codes);
       } else if ((e.key === "Delete" || e.key === "Backspace") && kind === "chip") {
         e.preventDefault();
         takeOffMap(id);
       } else if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") {
         e.preventDefault();
-        menuFor({ kind, id }, r.right, r.top);
-      } else if (e.key === "Escape") {
-        inspector.close();
-        focusLock = null;
-        applyFocus();
+        if (inGroup(key)) groupMenu(r.right, r.top, renderer.inner(key));
+        else menuFor({ kind, id }, r.right, r.top);
       }
     });
     for (const p of ["codebook.codes", "themes", "themeMap", "codings", "sources.manifest"]) state2.subscribe(p, schedule);
@@ -16802,8 +17724,10 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         flight = null;
         camVel = null;
         if (model) {
-          computeTargets();
-          for (const k of springs.keys()) springs.settle(k);
+          for (let i2 = 0; i2 < 6; i2++) {
+            computeTargets();
+            for (const k of springs.keys()) springs.settle(k);
+          }
           for (const [k] of renderer.nodes) {
             const it = springs.get(k);
             if (it) renderer.move(k, it.x, it.y);

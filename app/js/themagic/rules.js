@@ -7,7 +7,8 @@
  *    keeping every string it already has (a code can be in several themes);
  *  - dragging never unties a string, however far: that's done on purpose
  *    (right-click the string, the code's menu, the details panel), or by
- *    Shift-dropping on a theme, which moves the code there (untying the others);
+ *    Alt/Option-dropping on a theme, which moves the code there (untying the
+ *    others). Shift only ever selects;
  *  - a move of under 20px never changes anything;
  *  - a theme becomes a subtheme only after resting inside another bubble,
  *    and leaves its parent only when its branch is pulled far.
@@ -65,31 +66,62 @@ const q = (s) => `“${s}”`;
  * @param ctx.code      { id, themeIds, loose, w, h }
  * @param ctx.from      chip centre at pickup;  ctx.at: chip centre now;  ctx.pointer: world pointer
  * @param ctx.themes    [{ id, r, p, codeIds }] with display positions
- * @param ctx.shift     Shift held: move to the theme under the pointer (untie the others)
+ * @param ctx.move      Alt/Option held: move to the theme under the pointer (untie the others)
  * @param ctx.partner   a loose code the pointer has rested on (only for loose codes), or null
  * @param ctx.nameOf    theme id → name
  * @returns { tie, untie, snapped, newThemeWith, outcome, label }
  *   outcome: 'none' | 'add' | 'move' | 'already' | 'new-theme'
  */
 export function codeDrop(ctx) {
-  const { code, from, at, pointer, themes, shift = false, partner = null, nameOf = (id) => id } = ctx;
+  const { code, from, at, pointer, themes, move = false, partner = null, nameOf = (id) => id } = ctx;
   const none = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: 'none', label: '' };
   if (dist(from, at) < RULES.smallMove) return none;
   const hover = themeUnder(themes, pointer);
   const current = code.themeIds;
   if (hover) {
     const member = current.includes(hover.id);
-    if (shift) {
+    if (move) {
       const untie = current.filter(id => id !== hover.id);
       if (member && !untie.length) return { ...none, outcome: 'already', label: `Already in ${q(nameOf(hover.id))}` };
-      return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: 'move', label: `Move to ${q(nameOf(hover.id))}` };
+      return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: 'move', label: `Move to ${q(nameOf(hover.id))}${untie.length ? ` · out of ${untie.map(id => q(nameOf(id))).join(', ')}` : ''}` };
     }
     if (member) return { ...none, outcome: 'already', label: `Already in ${q(nameOf(hover.id))}` };
-    const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map(id => q(nameOf(id))).join(', ')}` : ''}`;
+    const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map(id => q(nameOf(id))).join(', ')} (Alt: move)` : ''}`;
     return { tie: hover.id, untie: [], snapped: [], newThemeWith: null, outcome: 'add', label };
   }
   if (partner && code.loose && !current.length) return { ...none, newThemeWith: partner, outcome: 'new-theme', label: 'Start a new theme' };
   return none;
+}
+
+/**
+ * Dropping (or hovering) a group of selected items. Only a selection of codes
+ * can join a theme, and only when the pointer is inside its bubble (the change
+ * is N times bigger than a single drop, so no catch margin); Alt moves them
+ * there. Anything else only moves things. Under 20px nothing changes.
+ * @param ctx.codes   [{ id, themeIds }] selected codes;  ctx.themeCount: selected themes
+ * @returns { tie, adds, unties: [{ themeId, codeId }], outcome, label }
+ *   outcome: 'none' | 'move' | 'add' | 'regroup' (Alt) | 'already'
+ */
+export function groupDrop(ctx) {
+  const { codes, themeCount = 0, from, at, pointer, themes, move = false, nameOf = (id) => id } = ctx;
+  const n = codes.length + themeCount;
+  const what = [codes.length ? `${codes.length} ${codes.length === 1 ? 'code' : 'codes'}` : '', themeCount ? `${themeCount} ${themeCount === 1 ? 'theme' : 'themes'}` : ''].filter(Boolean).join(' and ');
+  const none = { tie: null, adds: [], unties: [], outcome: 'none', label: '' };
+  if (dist(from, at) < RULES.smallMove) return none;
+  const under = bubbleUnder(themes, pointer);
+  if (!under || themeCount || !codes.length) {
+    return { ...none, outcome: 'move', label: `Move ${what || `${n} items`}${under && themeCount && codes.length ? ' (select only codes to add them to a theme)' : ''}` };
+  }
+  const adds = codes.filter(c => !c.themeIds.includes(under.id)).map(c => c.id);
+  const unties = move ? codes.flatMap(c => c.themeIds.filter(t => t !== under.id).map(t => ({ themeId: t, codeId: c.id }))) : [];
+  const already = codes.length - adds.length;
+  if (!adds.length && !unties.length) return { ...none, outcome: 'already', label: `Already in ${q(nameOf(under.id))}` };
+  if (move) {
+    const left = [...new Set(unties.map(u => u.themeId))];
+    return { tie: under.id, adds, unties, outcome: 'regroup', label: `Move ${what} to ${q(nameOf(under.id))}${left.length ? ` · out of ${left.map(id => q(nameOf(id))).join(', ')}` : ''}` };
+  }
+  const label = already ? `Add ${adds.length} of ${codes.length} codes to ${q(nameOf(under.id))} (${already} already in it)` : `Add ${what} to ${q(nameOf(under.id))}`;
+  return { tie: under.id, adds, unties: [], outcome: 'add', label: `${label}${codes.some(c => c.themeIds.length) ? ' (Alt: move)' : ''}` };
 }
 
 /**

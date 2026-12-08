@@ -243,7 +243,7 @@ test('rules: dragging never unties a code, however far it goes', () => {
   }
 });
 
-test('rules: dropping on another theme adds it there and keeps the others, near or far; Shift moves', () => {
+test('rules: dropping on another theme adds it there and keeps the others, near or far; Alt moves', () => {
   const a = T('a', 0, 0), b = T('b', 1400, 0), c = T('c', 300, 0);
   const code = chip(['a']);
   const from = { x: 150, y: 0 };
@@ -251,7 +251,7 @@ test('rules: dropping on another theme adds it there and keeps the others, near 
   assert.equal(far.outcome, 'add'); assert.equal(far.tie, 'b'); assert.deepEqual(far.untie, []); assert.match(far.label, /also in/);
   const close = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c] });
   assert.equal(close.outcome, 'add'); assert.deepEqual(close.untie, []);
-  const shift = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c], shift: true });
+  const shift = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c], move: true });
   assert.equal(shift.outcome, 'move'); assert.deepEqual(shift.untie, ['a']); assert.equal(shift.tie, 'c');
   const same = codeDrop({ code, from, at: { x: 40, y: 90 }, pointer: { x: 40, y: 50 }, themes: [a, b, c] });
   assert.equal(same.outcome, 'already');
@@ -267,7 +267,7 @@ test('rules: a move of under 20px never changes membership, whatever the state (
     const from = { x: rand() * 2000 - 1000, y: rand() * 2000 - 1000 };
     const a = rand() * 6.28, d = rand() * 19.9;
     const at = { x: from.x + d * Math.cos(a), y: from.y + d * Math.sin(a) };
-    const r = codeDrop({ code, from, at, pointer: at, themes, inReach: new Set(ids), alt: rand() < 0.2, shift: rand() < 0.3, partner: rand() < 0.3 ? 'p' : null });
+    const r = codeDrop({ code, from, at, pointer: at, themes, move: rand() < 0.3, partner: rand() < 0.3 ? 'p' : null });
     assert.equal(r.tie, null); assert.deepEqual(r.untie, []); assert.equal(r.newThemeWith, null);
     const tr = themeDrop({ theme: { id: 'x', parentId: rand() < 0.5 ? 't0' : null, r: 60 }, from, at, pointer: at, themes, family: new Set(['x']), parent: themes[0], nestOn: rand() < 0.5 ? 't1' : null });
     assert.equal(tr.nest, null); assert.equal(tr.unnest, false);

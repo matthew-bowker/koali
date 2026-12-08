@@ -12,6 +12,7 @@
  * runs in a fixed order.
  */
 import { dsin, dcos, codeFrame, themeFrame, circleRectPush, rectPush, circlePush, createGrid } from './geometry.js';
+import { familyOf } from './model.js';
 
 const GOLDEN = 2.399963229728653; // radians
 const SPIRAL = 92;
@@ -503,4 +504,56 @@ export function clearSpot(want, r, others, { gap = 28, around = null } = {}) {
     if (fits(q)) return round(q);
   }
   return round(want);
+}
+
+/**
+ * A group of selected items moved by `delta`: where everything ends up before
+ * any tidying. Each selected theme with no selected ancestor goes where it was
+ * shown plus `delta`, its subthemes with it; each selected code likewise; an
+ * unselected code on strings follows its themes (part of the way when only
+ * some of them move).
+ * @param members  [{ key: 't:id' | 'c:id', from: {x,y} }]  where each was shown at pickup
+ * @returns { themes, codes: Maps id→world (layout positions with the move applied), tops: theme ids written,
+ *            moved: Set of theme ids that moved, selectedCodes: Set }
+ */
+export function groupPlaces(model, lay, members, delta) {
+  const selThemes = new Set(members.filter(m => m.key.startsWith('t:')).map(m => m.key.slice(2)));
+  const fromOf = new Map(members.map(m => [m.key, m.from]));
+  const hasSelectedAncestor = (id) => {
+    for (let p = model.themeById.get(id)?.parentId, n = 0; p && n < 100; p = model.themeById.get(p)?.parentId, n++) if (selThemes.has(p)) return true;
+    return false;
+  };
+  const tops = [...selThemes].filter(id => model.themeById.has(id) && !hasSelectedAncestor(id));
+  const themes = new Map(lay.themes);
+  const shift = new Map(); // theme id → how far it moved
+  for (const id of tops) {
+    const f = fromOf.get(`t:${id}`), here = lay.themes.get(id);
+    if (!f || !here) continue;
+    const d = { x: f.x + delta.x - here.x, y: f.y + delta.y - here.y };
+    for (const fid of familyOf(model, id)) {
+      const p = lay.themes.get(fid);
+      if (p && !shift.has(fid)) { themes.set(fid, { x: p.x + d.x, y: p.y + d.y }); shift.set(fid, d); }
+    }
+  }
+  const codes = new Map(lay.codes);
+  const selectedCodes = new Set();
+  for (const c of model.codes) {
+    const p = lay.codes.get(c.id);
+    if (!c.onMap || !p) continue;
+    const f = fromOf.get(`c:${c.id}`);
+    if (f) { codes.set(c.id, { x: f.x + delta.x, y: f.y + delta.y }); selectedCodes.add(c.id); continue; }
+    const q = frameImplied(c, lay, themes);
+    if (q !== p) codes.set(c.id, q);
+  }
+  return { themes, codes, tops, moved: new Set(shift.keys()), selectedCodes };
+}
+
+/** Where a code on strings is after its themes moved (its offset from their middle kept); a loose code stays put. */
+export function frameImplied(c, lay, themes) {
+  const p = lay.codes.get(c.id);
+  if (!p || !c.themeIds.length) return p;
+  let dx = 0, dy = 0;
+  for (const t of c.themeIds) { const a = lay.themes.get(t), b = themes.get(t); if (a && b) { dx += b.x - a.x; dy += b.y - a.y; } }
+  if (!dx && !dy) return p;
+  return { x: p.x + dx / c.themeIds.length, y: p.y + dy / c.themeIds.length };
 }

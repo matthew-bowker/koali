@@ -64,6 +64,37 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     return `<div class="tm-insp-swatches" role="radiogroup" aria-label="Colour">${list.map(x => `<button type="button" class="color-swatch${x === c ? ' selected' : ''}" data-color="${x}" style="background:${x}" role="radio" aria-checked="${x === c}" aria-label="Colour ${x}"></button>`).join('')}</div>`;
   };
 
+  /** Several things selected: what they are, and what can be done with them all (tappable: the way in on a tablet). */
+  function groupHtml() {
+    const g = actions.group();
+    const ro = readOnly();
+    const n = g.codes.length;
+    const btn = (act, label) => `<button type="button" class="btn btn-small tm-insp-act" data-group-act="${act}">${escapeHtml(label)}</button>`;
+    const acts = [];
+    if (!ro && n) {
+      acts.push(btn('add', `Add ${n === 1 ? 'the code' : `the ${n} codes`} to a theme…`));
+      if (g.tied) acts.push(btn('move', `Move ${n === 1 ? 'it' : 'them'} to a theme…`));
+      acts.push(btn('new-theme', `Make a theme from ${n === 1 ? 'it' : 'them'}`));
+      if (g.loose) acts.push(btn('off', `Take ${g.loose === 1 ? 'the loose code' : `${g.loose} loose codes`} off the map`));
+    }
+    if (g.themes.length) {
+      const open = g.themes.length - actions.collapsedCount();
+      acts.push(btn('collapse', open ? `Collapse ${open === 1 ? 'the theme' : `${open} themes`} on my map` : `Expand ${g.themes.length === 1 ? 'the theme' : `the ${g.themes.length} themes`}`));
+    }
+    acts.push(btn('clear', 'Clear selection'));
+    return `
+      <div class="tm-insp-head tm-insp-group">
+        <span class="tm-insp-title">${escapeHtml(g.summary)} selected</span>
+        <button type="button" class="tm-insp-close" aria-label="Close">×</button>
+      </div>
+      <div class="tm-insp-body">
+        <div class="tm-insp-acts">${acts.join('')}</div>
+        ${n ? `<label class="tm-insp-label">Codes <span>${n}</span></label><div class="tm-insp-chips">${g.codes.map(c => `<button type="button" class="tm-insp-link" data-inspect-code="${escapeAttr(c.id)}"><span class="tm-chip-dot" style="background:${safeColor(c.color)}"></span>${escapeHtml(c.name)}</button>`).join('')}</div>` : ''}
+        ${g.themes.length ? `<label class="tm-insp-label">Themes <span>${g.themes.length}</span></label><div class="tm-insp-chips">${g.themes.map(t => `<button type="button" class="tm-insp-link tm-insp-sub" data-inspect-theme="${escapeAttr(t.id)}" style="--c:${safeColor(t.color)}">${escapeHtml(pathName(model, t.id))}</button>`).join('')}</div>` : ''}
+        <p class="tm-insp-empty">Shift-click or ⌘/Ctrl-click to add or take away; Shift-drag round things to add more.</p>
+      </div>`;
+  }
+
   function render() {
     if (!current || !model) { root.classList.add('hidden'); return; }
     // Which control had focus, so it can have it back after the redraw.
@@ -75,7 +106,9 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     const ro = readOnly();
     const dis = ro ? 'disabled' : '';
     const moved = movedBy(current.kind, current.id);
-    if (current.kind === 'theme') {
+    if (current.kind === 'group') {
+      root.innerHTML = groupHtml();
+    } else if (current.kind === 'theme') {
       const t = model.themeById.get(current.id);
       if (!t) { close(); return; }
       const family = new Set(familyOf(model, t.id));
@@ -88,6 +121,7 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
         </div>
         <div class="tm-insp-body">
           ${t.parentId ? `<p class="tm-insp-path">${escapeHtml(pathName(model, t.id))}</p>` : ''}
+          ${t.codeIds.length || t.childIds.length || actions.isCollapsed(t.id) ? `<button type="button" class="btn btn-small tm-insp-fold">${actions.isCollapsed(t.id) ? 'Expand on my map' : 'Collapse on my map'}</button>` : ''}
           <label class="tm-insp-label">Definition</label>
           <textarea class="tm-insp-desc" rows="3" placeholder="What this theme is about, and what belongs in it…" ${dis}>${escapeHtml(t.description)}</textarea>
           <label class="tm-insp-label">Colour</label>
@@ -146,6 +180,12 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
   function wire() {
     const { kind, id } = current;
     root.querySelector('.tm-insp-close').addEventListener('click', close);
+    if (kind === 'group') {
+      root.querySelectorAll('[data-group-act]').forEach(b => b.addEventListener('click', () => actions.groupAction(b.dataset.groupAct, b)));
+      root.querySelectorAll('[data-inspect-code]').forEach(b => b.addEventListener('click', () => show('code', b.dataset.inspectCode)));
+      root.querySelectorAll('[data-inspect-theme]').forEach(b => b.addEventListener('click', () => show('theme', b.dataset.inspectTheme)));
+      return;
+    }
     const name = root.querySelector('.tm-insp-name');
     const commitName = () => { const v = name.value.trim(); if (v && v !== (kind === 'theme' ? model.themeById.get(id)?.name : model.codeById.get(id)?.name)) actions.rename(kind, id, v); };
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } if (e.key === 'Escape') { e.preventDefault(); close(); } });
@@ -167,6 +207,7 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     root.querySelectorAll('[data-inspect-code]').forEach(b => b.addEventListener('click', () => show('code', b.dataset.inspectCode)));
     root.querySelectorAll('[data-inspect-theme]').forEach(b => b.addEventListener('click', () => show('theme', b.dataset.inspectTheme)));
     root.querySelector('.tm-insp-add')?.addEventListener('click', (e) => actions.pickTheme(id, e.currentTarget));
+    root.querySelector('.tm-insp-fold')?.addEventListener('click', () => actions.toggleCollapse(id));
     root.querySelectorAll('.tm-passage').forEach(b => b.addEventListener('click', () => actions.openPassage(b.dataset)));
   }
 
@@ -184,8 +225,15 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
     actions.closed?.();
   }
 
+  function showGroup() {
+    arriving = root.contains(document.activeElement) && current?.kind !== 'group';
+    current = { kind: 'group', id: null };
+    render();
+  }
+
   return {
     show,
+    showGroup,
     close,
     get current() { return current; },
     /** The map changed: redraw, unless something is being typed here. */

@@ -145,3 +145,17 @@ export function createGrid(cell = 96) {
     },
   };
 }
+
+/** Whether point p is inside the polygon pts (even-odd rule; a bounding-box check first). */
+export function pointInPolygon(p, pts) {
+  if (pts.length < 3) return false;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const q of pts) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; }
+  if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) return false;
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}

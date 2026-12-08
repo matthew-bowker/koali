@@ -1217,6 +1217,45 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 .tm-chip-count { flex: none; font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .tm-node:hover > .tm-chip { translate: 0 -2px; box-shadow: 0 2px 4px rgba(30, 43, 31, 0.08), 0 10px 22px -6px rgba(30, 43, 31, 0.24); }
 .tm-held > .tm-chip { cursor: grabbing; scale: 1.07; box-shadow: 0 6px 10px rgba(30, 43, 31, 0.1), 0 22px 40px -10px rgba(30, 43, 31, 0.35); }
+/* Selected: a tinted fill and a check badge (not the focus outline), sized for the screen at any zoom, never dimmed. */
+.tm-selected > .tm-chip { background: color-mix(in srgb, var(--primary) 13%, #fff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 65%, #fff), 0 4px 12px -4px rgba(30, 43, 31, 0.25); }
+.tm-selected > .tm-bubble { box-shadow: 0 0 0 4px #fff, 0 0 0 7px color-mix(in srgb, var(--primary) 75%, #fff), 0 18px 40px -14px color-mix(in srgb, var(--c) 70%, transparent); }
+.tm-selected > .tm-chip::after, .tm-selected > .tm-bubble::after {
+  content: ''; position: absolute; top: -8px; right: -8px; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
+  background: var(--primary) url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012.5l4.5%204.5L19%207.5%22%2F%3E%3C%2Fsvg%3E") center / 12px no-repeat;
+  box-shadow: 0 0 0 2px #fff; scale: calc(1 / max(var(--k, 1), 0.3)); z-index: 3;
+}
+.tm-selected > .tm-bubble::after { top: 4%; right: 4%; }
+.tm-dim .tm-node.tm-selected { opacity: 1; }
+/* The lasso (drawn in screen pixels) and the Select tool. */
+.tm-lasso { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 7; }
+.tm-lasso path { fill: color-mix(in srgb, var(--primary) 8%, transparent); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 6 4; stroke-linejoin: round; }
+.tm-lasso-count { position: absolute; left: 0; top: 0; z-index: 8; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--primary); color: #fff; pointer-events: none; }
+.tm-select-mode .tm-stage, .tm-lassoing { cursor: crosshair; }
+.tm-toolbar button[aria-pressed="true"] { background: var(--primary-light); color: var(--primary); }
+.tm-insp-title { flex: 1; font-weight: 600; font-size: 14px; padding: 4px 0; }
+.tm-insp-acts { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 10px; }
+.tm-insp-acts .btn { text-align: left; }
+/* Collapsed themes (this person's view): a stack of cards behind the bubble, a badge of what's inside,
+   dashed strings into it from codes still shown, and a faint ring where its family sits. */
+.tm-collapsed > .tm-bubble {
+  box-shadow: 7px 7px 0 -3px #fff, 7px 7px 0 -1px color-mix(in srgb, var(--c) 55%, #fff), 13px 13px 0 -6px #fff, 13px 13px 0 -4px color-mix(in srgb, var(--c) 35%, #fff),
+    0 16px 32px -14px color-mix(in srgb, var(--c) 70%, transparent);
+}
+.tm-bubble-badge { position: absolute; left: 50%; bottom: -7px; translate: -50% 0; padding: 1px 9px; border-radius: 999px; background: #fff; color: var(--text); font-size: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(30, 43, 31, 0.2); scale: calc(1 / max(var(--k, 1), 0.3)); pointer-events: none; }
+.tm-string-inside { stroke-dasharray: 2 5; }
+.tm-footprint { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 7; opacity: 0.35; }
+.tm-collapse-btn {
+  position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(30, 43, 31, 0.15); background: #fff; color: var(--text); font: 600 15px/1 system-ui, sans-serif; cursor: pointer;
+  translate: calc(var(--r, 40px) * 0.74) calc(var(--r, 40px) * -0.74); scale: calc(1 / max(var(--k, 1), 0.3));
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-fast); box-shadow: 0 2px 6px rgba(30, 43, 31, 0.18); z-index: 4;
+}
+.tm-node.tm-can-collapse:hover > .tm-collapse-btn, .tm-node.tm-can-collapse:focus-within > .tm-collapse-btn,
+.tm-node.tm-can-collapse.tm-selected > .tm-collapse-btn, .tm-node.tm-collapsed > .tm-collapse-btn { opacity: 1; pointer-events: auto; }
+.tm-dragging .tm-collapse-btn { display: none; }
+.tm-collapse-btn:hover { background: var(--bg-hover); }
+.tm-dock-inside { margin-left: 6px; font-size: 11px; color: var(--text-secondary); font-style: italic; }
 /* A long touch: the menu opens when the finger lifts. */
 .tm-menu-armed > .tm-chip, .tm-menu-armed > .tm-bubble { box-shadow: 0 0 0 3px #fff, 0 0 0 6px color-mix(in srgb, var(--primary) 55%, transparent); transition: box-shadow var(--dur-fast); }
 .tm-merge > .tm-chip { box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(139, 92, 246, 0.35); }
@@ -1367,7 +1406,7 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 
 /* Read-only and reduced motion */
 .tm-readonly .tm-chip, .tm-readonly .tm-bubble { cursor: pointer; }
-.tm-reduced .tm-node, .tm-reduced .tm-bubble, .tm-reduced .tm-chip, .tm-reduced .tm-string, .tm-reduced .tm-branch { transition: none !important; }
+.tm-reduced .tm-node, .tm-reduced .tm-bubble, .tm-reduced .tm-chip, .tm-reduced .tm-string, .tm-reduced .tm-branch, .tm-reduced .tm-collapse-btn { transition: none !important; }
 .tm-reduced .tm-ghost-string, .tm-reduced .tm-breaking, .tm-reduced .tm-provisional > .tm-bubble, .tm-reduced .tm-merge-ready > .tm-chip { animation: none !important; }
 .tm-reduced .tm-node:hover > .tm-bubble, .tm-reduced .tm-node:hover > .tm-chip { scale: none; translate: none; }
 @media (max-width: 900px) { .tm-root { grid-template-columns: 200px minmax(0, 1fr) auto; } .tm-inspector { width: 280px; } }

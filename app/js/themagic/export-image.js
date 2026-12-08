@@ -47,7 +47,35 @@ function wrap(text, per, lines) {
  * @param opts.counts      show passage counts
  * @returns { svg, width, height }
  */
-export function mapToSvg(model, pos, { area = null, background = 'white', counts = true, title = 'Thematic map' } = {}) {
+/**
+ * The map as one person sees it with their collapsed themes (`vis` from hiddenBy): hidden items left out, codes
+ * still shown hang a string on the bubble that holds the rest, and each collapsed bubble says what isn't shown.
+ */
+export function foldModel(model, vis) {
+  const hid = (k) => vis.hidden.has(k);
+  const themes = model.themes.filter(t => !hid(`t:${t.id}`)).map(t => {
+    const f = vis.inside.get(t.id);
+    const n = f ? [f.codes ? `${f.codes} code${f.codes === 1 ? '' : 's'}` : '', f.subthemes ? `${f.subthemes} subtheme${f.subthemes === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ') : '';
+    return vis.collapsed.has(t.id) && n ? { ...t, note: `${n} not shown` } : t;
+  });
+  const themeById = new Map(themes.map(t => [t.id, t]));
+  const codes = model.codes.map(c => (hid(`c:${c.id}`) ? { ...c, onMap: false } : c));
+  const seen = new Set();
+  const strings = [];
+  for (const s0 of model.strings) {
+    if (hid(`c:${s0.codeId}`)) continue;
+    const themeId = vis.insideStrings.get(s0.id) || s0.themeId;
+    if (!themeById.has(themeId) || seen.has(`${themeId}|${s0.codeId}`)) continue;
+    seen.add(`${themeId}|${s0.codeId}`);
+    strings.push({ ...s0, themeId });
+  }
+  return {
+    ...model, themes, themeById, codes, codeById: new Map(codes.map(c => [c.id, c])), strings,
+    branches: model.branches.filter(b => !hid(`t:${b.childId}`)), themesByDepth: model.themesByDepth.filter(t => themeById.has(t.id)).map(t => themeById.get(t.id)),
+  };
+}
+
+export function mapToSvg(model, pos, { area = null, background = 'white', counts = true, title = 'Thematic map', desc = '' } = {}) {
   let b = area;
   if (!b) {
     b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -95,12 +123,13 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
     const per = Math.max(6, Math.floor((t.r * 1.5) / (fs * 0.56)));
     const lines = wrap(t.name, per, 3);
     const meta = counts ? `${t.codeIds.length} code${t.codeIds.length === 1 ? '' : 's'} · ${t.passages || 0} passage${t.passages === 1 ? '' : 's'}` : '';
-    const total = lines.length * fs * 1.2 + (meta ? 16 : 0);
+    const total = lines.length * fs * 1.2 + (meta ? 16 : 0) + (t.note ? 15 : 0);
     let ty = p.y - total / 2 + fs * 0.95;
     parts.push(`<g><circle cx="${p.x}" cy="${p.y + 4}" r="${t.r}" fill="#000" fill-opacity="0.08"/>`
       + `<circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(fill)})" stroke="${color}" stroke-width="1.5"/>`);
     for (const l of lines) { parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x(l)}</text>`); ty += fs * 1.2; }
-    if (meta) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x(meta)}</text>`);
+    if (meta) { parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x(meta)}</text>`); ty += 15; }
+    if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="10.5" font-style="italic" fill="${ink}" fill-opacity="0.8">${x(`(${t.note})`)}</text>`);
     parts.push('</g>');
   }
   // Chips.
@@ -118,7 +147,7 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
   }
   const defs = [...grads].map(([color, id]) => `<radialGradient id="${id}" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.3" stop-color="${color}"/><stop offset="1" stop-color="${color}"/></radialGradient>`).join('');
   const bg = background === 'transparent' ? '' : `<rect x="${vx}" y="${vy}" width="${width}" height="${height}" fill="#ffffff"/>`;
-  const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x(title)}</title><defs>${defs}</defs>${bg}${parts.join('')}</svg>`;
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}"><title>${x(title)}</title>${desc ? `<desc>${x(desc)}</desc>` : ''}<defs>${defs}</defs>${bg}${parts.join('')}</svg>`;
   return { svg, width, height };
 }
 
@@ -142,7 +171,8 @@ export async function svgToPng(svg, width, height, scale = 2) {
 }
 
 /** The "Save the map as an image" dialog. */
-export function exportMapImage({ state, model, lay, project, toast, view = null }) {
+export function exportMapImage({ state, model, lay, project, toast, view = null, folded = null }) {
+  const anyFolded = !!folded?.collapsed?.size;
   const modal = document.getElementById('modal-content');
   modal.innerHTML = `
     <div class="modal-header"><h2>Save the map as an image</h2><button class="modal-close" id="tm-img-close">&times;</button></div>
@@ -157,6 +187,10 @@ export function exportMapImage({ state, model, lay, project, toast, view = null 
       </fieldset>
       <label class="tm-img-check"><input type="checkbox" id="tm-img-counts" checked> Show passage counts</label>
       ${view ? '<label class="tm-img-check"><input type="checkbox" id="tm-img-view"> Only what’s on screen now</label>' : ''}
+      ${anyFolded ? `<fieldset><legend>Collapsed themes</legend>
+        <label><input type="radio" name="tm-img-fold" value="open" checked> Show everything <span>as if no theme were collapsed</span></label>
+        <label><input type="radio" name="tm-img-fold" value="folded"> As on my map <span>${folded.collapsed.size} collapsed: what they hold isn’t shown (each says so)</span></label>
+      </fieldset>` : ''}
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" id="tm-img-cancel">Cancel</button><button class="btn btn-primary" id="tm-img-save">Save image</button></div>`;
   const close = () => state.set('ui.modal', null, { trackDirty: false });
@@ -170,7 +204,11 @@ export function exportMapImage({ state, model, lay, project, toast, view = null 
     const area = modal.querySelector('#tm-img-view')?.checked ? view : null;
     const pos = (key) => (key.startsWith('t:') ? lay.themes.get(key.slice(2)) : lay.codes.get(key.slice(2))) || null;
     const name = `${safeName(project?.name)} thematic map`;
-    const { svg, width, height } = mapToSvg(model, pos, { area, background, counts, title: `${project?.name || 'Project'}: thematic map` });
+    const asFolded = anyFolded && modal.querySelector('input[name="tm-img-fold"]:checked')?.value === 'folded';
+    const { svg, width, height } = mapToSvg(asFolded ? foldModel(model, folded) : model, pos, {
+      area, background, counts, title: `${project?.name || 'Project'}: thematic map`,
+      desc: asFolded ? `${folded.collapsed.size} theme${folded.collapsed.size === 1 ? ' is' : 's are'} shown collapsed; what they hold isn’t drawn.` : '',
+    });
     close();
     try {
       if (format === 'svg') downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`);

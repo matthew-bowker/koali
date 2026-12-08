@@ -228,11 +228,11 @@ async function run() {
     check('undo ties it back', t0('Money worries').codeIds.includes(ids.debt));
   }
 
-  // ── Shift moves between themes ──
+  // ── Alt/Option moves between themes ──
   const time = t0('Time pressure');
-  label = await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { shift: true });
-  check('Shift-dropping on another theme moves the code there', t0('Time pressure').codeIds.includes(ids.rent) && !t0('Money worries').codeIds.includes(ids.rent), label);
-  check('…and said "Move to"', /Move to/.test(label), label);
+  label = await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { alt: true });
+  check('Alt-dropping on another theme moves the code there', t0('Time pressure').codeIds.includes(ids.rent) && !t0('Money worries').codeIds.includes(ids.rent), label);
+  check('…and said what it leaves', /Move to .*out of “Money worries”/.test(label), label);
   undo(ann); await settle(ann);
 
   // ── Dragging a theme moves just the theme (its codes follow) ──
@@ -753,8 +753,8 @@ async function run() {
     ann.w.dispatchEvent(new ann.w.Event('blur')); // the button is let go in another app
     await settle(ann);
     const time = themeNamed(ann, 'Never enough time') || themeNamed(ann, 'Time pressure');
-    await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { shift: true });
-    check('after leaving the window mid-drag, the next drag works', themeNamed(ann, time.name).codeIds.includes(ids.rent));
+    await drag(ann, at(ann, `c:${ids.rent}`), off(at(ann, `t:${time.id}`), 5, 5), { alt: true });
+    check('after leaving the window mid-drag, the next drag works', themeNamed(ann, time.name).codeIds.includes(ids.rent) && !themeNamed(ann, 'Money worries and debt').codeIds.includes(ids.rent));
     undo(ann); await settle(ann);
   }
   {
@@ -993,6 +993,215 @@ async function run() {
   ann.ops().deleteCode(holidays);
   await settle(ann);
   check('no errors in the second review’s checks', !ann.errors.length, ann.errors.join(' | '));
+
+  // ── Selection, group moves and collapsing ──
+  clearUi(ann);
+  ann.d.querySelector('.tm-insp-close')?.click();
+  ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  const stageEl = ann.d.querySelector('.tm-stage');
+  const sel = () => [...ann.d.querySelectorAll('.tm-node.tm-selected')].map(n => n.dataset.key).sort();
+  const tap = (k, o = {}) => { const p = at(ann, k); ptr(ann, 'pointerdown', p.x, p.y, o); ptr(ann, 'pointerup', p.x, p.y, o); };
+  const moneyT = () => themeNamed(ann, 'Money worries and debt');
+  const supT = () => themeNamed(ann, 'Support at work');
+  const timeT = () => themeNamed(ann, 'Time pressure');
+  const esc = () => press(ann, ann.d.activeElement?.closest('.tm-stage') ? ann.d.activeElement : stageEl, 'Escape');
+  {
+    await centre(ann, `c:${ids.pay}`);
+    tap(`c:${ids.pay}`); await settle(ann);
+    check('a plain click selects one thing and shows its details', JSON.stringify(sel()) === JSON.stringify([`c:${ids.pay}`]) && /Pay/.test(ann.d.querySelector('.tm-inspector .tm-insp-name')?.value || ''));
+    await centre(ann, `c:${ids.rent}`);
+    tap(`c:${ids.rent}`, { shift: true }); await settle(ann);
+    check('Shift-click adds to the selection, and the panel lists what’s picked', sel().length === 2 && /2 codes selected/.test(ann.d.querySelector('.tm-inspector .tm-insp-title')?.textContent || ''), `${sel().join(',')} | ${ann.d.querySelector('.tm-inspector .tm-insp-title')?.textContent}`);
+    tap(`c:${ids.rent}`, { shift: true }); await settle(ann);
+    check('…and Shift-click again takes it away', JSON.stringify(sel()) === JSON.stringify([`c:${ids.pay}`]));
+    stageEl.focus();
+    press(ann, stageEl, 'Escape');
+    const afterOne = sel().length, panelOpen = !ann.d.querySelector('.tm-inspector').classList.contains('hidden');
+    press(ann, stageEl, 'Escape');
+    check('Escape clears the selection first, then closes the details', afterOne === 0 && ann.d.querySelector('.tm-inspector').classList.contains('hidden'), `${afterOne} ${panelOpen}`);
+  }
+  {
+    // Shift-drag on the empty map draws a lasso; Escape mid-lasso puts things back.
+    await centre(ann, `t:${moneyT().id}`);
+    const c0 = at(ann, `t:${moneyT().id}`), R = 190;
+    let a0 = 0;
+    for (let k = 0; k < 36; k++) { const a = Math.PI / 2 + k * Math.PI / 18; const q2 = { x: c0.x + R * Math.cos(a), y: c0.y + R * 0.7 * Math.sin(a) }; if (ann.d.elementFromPoint(q2.x, q2.y) === stageEl) { a0 = a; break; } }
+    const ring = Array.from({ length: 30 }, (_, i) => { const a = a0 + i / 29 * Math.PI * 2; return { x: c0.x + R * Math.cos(a), y: c0.y + R * 0.7 * Math.sin(a) }; });
+    ptr(ann, 'pointerdown', ring[0].x, ring[0].y, { shift: true });
+    for (const q2 of ring.slice(1)) { ptr(ann, 'pointermove', q2.x, q2.y, { shift: true }); await sleep(8); }
+    const count = ann.d.querySelector('.tm-lasso-count')?.textContent;
+    ptr(ann, 'pointerup', ring[29].x, ring[29].y, { shift: true });
+    await settle(ann);
+    const got = sel();
+    check('Shift-dragging round things on the map selects them', got.includes(`t:${moneyT().id}`) && got.includes(`c:${ids.rent}`) && /^\+\d+$/.test(count || ''), `${count} ${got.join(',')}`);
+    ptr(ann, 'pointerdown', ring[0].x, ring[0].y, { shift: true, alt: true });
+    for (const q2 of ring.slice(1, 15)) { ptr(ann, 'pointermove', q2.x, q2.y, { shift: true, alt: true }); await sleep(8); }
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', ring[14].x, ring[14].y);
+    await settle(ann);
+    check('Escape in the middle of a lasso puts the selection back', JSON.stringify(sel()) === JSON.stringify(got) && !ann.d.querySelector('.tm-lasso:not(.hidden)'));
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+  }
+  {
+    // ⌘/Ctrl+A selects everything on the map (not the page's text); S adds or takes away the item you're on.
+    const ch = chip(ids.pay);
+    ch.focus();
+    const ev = new ann.w.KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true });
+    ch.dispatchEvent(ev);
+    check('Ctrl+A selects everything on the map, not the page', ev.defaultPrevented && sel().length === ann.d.querySelectorAll('.tm-node:not([inert])').length);
+    press(ann, ch, 'Escape');
+    press(ann, ch, 's');
+    chip(ids.rent).focus(); press(ann, chip(ids.rent), 's');
+    const two = sel().length;
+    press(ann, chip(ids.rent), 's');
+    check('S adds and takes away the item you’re on', two === 2 && JSON.stringify(sel()) === JSON.stringify([`c:${ids.pay}`]));
+    press(ann, chip(ids.rent), 'Escape');
+  }
+  {
+    // Dragging one of several selected things moves them all, in one step; a theme's subtheme and codes come along.
+    const ident = themeNamed(ann, 'Identity');
+    // Put the loose code Weekends lost near Support at work, so both are on screen.
+    const sp0 = ann.tm().layout.themes.get(supT().id);
+    await ann.ops().editMap({ moves: [{ kind: 'code', id: ids.weekend, pos: { x: Math.round(sp0.x + 330), y: Math.round(sp0.y - 60) } }] });
+    await settle(ann);
+    await centre(ann, `t:${supT().id}`);
+    tap(`t:${supT().id}`); await settle(ann);
+    tap(`c:${ids.weekend}`, { shift: true });
+    await settle(ann);
+    await centre(ann, `t:${supT().id}`);
+    const keys = [`t:${supT().id}`, `t:${ident.id}`, `c:${ids.colleagues}`, `c:${ids.weekend}`];
+    const before = keys.map(k => ann.tm().displayOf(k));
+    const rec0 = lastRec(ann);
+    await drag(ann, at(ann, `t:${supT().id}`), off(at(ann, `t:${supT().id}`), 60, 40));
+    const after = keys.map(k => ann.tm().displayOf(k));
+    const moved = after.map((q2, i) => Math.hypot(q2.x - before[i].x - 60 / ann.tm().camera.k, q2.y - before[i].y - 40 / ann.tm().camera.k) < 3);
+    check('dragging one of several selected things moves them all, the theme’s subtheme and codes too', moved.every(Boolean), `${JSON.stringify(moved)} selected ${sel().join(',')} ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+    check('…as one undo step', lastRec(ann) !== rec0 && ann.s().history.last === lastRec(ann) && /Move/.test(lastRec(ann).label), lastRec(ann)?.label);
+    undo(ann); await settle(ann);
+    check('…and undo puts them all back', keys.every((k, i) => Math.hypot(ann.tm().displayOf(k).x - before[i].x, ann.tm().displayOf(k).y - before[i].y) < 2), `${JSON.stringify(keys.map((k, i) => [Math.round(ann.tm().displayOf(k).x - before[i].x), Math.round(ann.tm().displayOf(k).y - before[i].y)]))} undo: ${ann.s().history.last?.label}`);
+    press(ann, stageEl, 'Escape');
+  }
+  {
+    // Codes let go inside a theme's bubble join it and keep their other themes; with Alt they move there.
+    await centre(ann, `c:${ids.pay}`); tap(`c:${ids.pay}`); await settle(ann);
+    await centre(ann, `c:${ids.colleagues}`); tap(`c:${ids.colleagues}`, { shift: true });
+    await settle(ann);
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+    const label = await drag(ann, at(ann, `c:${ids.pay}`), at(ann, `t:${supT().id}`));
+    check('a group of codes let go in a bubble joins it, keeping its other themes', supT().codeIds.includes(ids.pay) && moneyT().codeIds.includes(ids.pay) && timeT().codeIds.includes(ids.pay) && /Add 1 of 2 codes .*1 already in it/.test(label), label);
+    undo(ann); await settle(ann);
+    await centre(ann, `c:${ids.pay}`); tap(`c:${ids.pay}`); await settle(ann);
+    await centre(ann, `c:${ids.rent}`); tap(`c:${ids.rent}`, { shift: true });
+    await settle(ann);
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+    const label2 = await drag(ann, at(ann, `c:${ids.pay}`), at(ann, `t:${supT().id}`), { alt: true });
+    check('…and with Alt they move there', supT().codeIds.includes(ids.pay) && supT().codeIds.includes(ids.rent) && !moneyT().codeIds.includes(ids.rent) && !timeT().codeIds.includes(ids.pay) && /Move 2 codes .*out of/.test(label2), label2);
+    undo(ann); await settle(ann);
+    const before = JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds));
+    await centre(ann, `c:${ids.pay}`); tap(`c:${ids.pay}`); await settle(ann);
+    await centre(ann, `c:${ids.rent}`); tap(`c:${ids.rent}`, { shift: true }); await settle(ann);
+    await centre(ann, `c:${ids.pay}`);
+    const pp = at(ann, `c:${ids.pay}`);
+    await drag(ann, pp, off(pp, 9, 6), { steps: 3 });
+    check('a small wiggle of a group changes no theme', JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds)) === before);
+    press(ann, stageEl, 'Escape');
+  }
+  {
+    // Right-click one of several selected: the group menu. "Make a theme from these codes".
+    await centre(ann, `c:${ids.pay}`); tap(`c:${ids.pay}`); await settle(ann);
+    await centre(ann, `c:${ids.rent}`); tap(`c:${ids.rent}`, { shift: true }); await settle(ann);
+    const pp = at(ann, `c:${ids.pay}`);
+    chip(ids.pay).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: pp.x, clientY: pp.y }));
+    const item = [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Make a theme from these 2 codes/.test(i.textContent));
+    check('right-clicking one of several selected opens the menu for all of them', !!item, [...ann.d.querySelectorAll('#context-menu .context-menu-item')].map(i => i.textContent).join(' | '));
+    item?.click(); await sleep(40);
+    const f = ann.d.querySelector('.tm-name-field input');
+    if (f) { f.value = 'Costs'; press(ann, f, 'Enter'); }
+    await settle(ann);
+    const costs = themeNamed(ann, 'Costs');
+    check('…“Make a theme from these codes” makes it with them, and they keep their other themes', !!costs && costs.codeIds.includes(ids.pay) && costs.codeIds.includes(ids.rent) && moneyT().codeIds.includes(ids.pay));
+    undo(ann); await settle(ann);
+  }
+  {
+    // Collapsing: only this screen changes. The − button folds a theme's own codes into it; C and Shift+C toggle.
+    clearUi(ann);
+    const mt = moneyT();
+    await centre(ann, `t:${mt.id}`);
+    const rentAt = ann.tm().displayOf(`c:${ids.rent}`);
+    const rec0 = lastRec(ann), data0 = JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds));
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).click();
+    await settle(ann);
+    const badge = ann.d.querySelector(`.tm-node[data-key="t:${mt.id}"] .tm-bubble-badge`)?.textContent;
+    check('collapsing a theme folds its own codes into the bubble, with a badge; shared codes stay out', !chip(ids.rent) && !chip(ids.debt) && !!chip(ids.pay) && /^\+\d+$/.test(badge || ''), badge);
+    check('…changing nothing in the project, and no undo step', lastRec(ann) === rec0 && JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds)) === data0);
+    check('…and the list says where a hidden code is', /in Money worries and debt/.test([...ann.d.querySelectorAll('.tm-dock-row')].find(r => r.dataset.codeId === ids.rent)?.textContent || ''));
+    bubble(mt.id).focus(); press(ann, bubble(mt.id), 'c');
+    await settle(ann);
+    const back = ann.tm().displayOf(`c:${ids.rent}`);
+    check('C expands it again, everything back where it was', !!back && Math.hypot(back.x - rentAt.x, back.y - rentAt.y) < 2);
+    chip(ids.rent).focus();
+    press(ann, chip(ids.rent), 'C', { shiftKey: true });
+    await settle(ann);
+    check('Shift+C collapses every theme; the focused code’s bubble takes focus', !chip(ids.rent) && ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+    press(ann, bubble(mt.id), 'C', { shiftKey: true });
+    await settle(ann);
+    check('…and Shift+C again expands them all', !!chip(ids.rent) && !ann.d.querySelector('.tm-node.tm-collapsed'));
+  }
+  {
+    // A code dropped on a collapsed theme joins it and folds in.
+    const st0 = supT();
+    press(ann, stageEl, 'Escape'); press(ann, stageEl, 'Escape');
+    await centre(ann, `t:${st0.id}`);
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${st0.id}"]`).click();
+    await settle(ann);
+    const lbl = await drag(ann, at(ann, `c:${ids.weekend}`), at(ann, `t:${st0.id}`));
+    check('a code dropped on a collapsed theme joins it and folds in', supT().codeIds.includes(ids.weekend) && !chip(ids.weekend), `${lbl} | in ${supT().codeIds.includes(ids.weekend)} | chip ${!!chip(ids.weekend)} | hit ${ann.lastHit}`);
+    undo(ann); await settle(ann);
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${st0.id}"]`).click();
+    await settle(ann);
+    check('…and is back out after undo', !supT().codeIds.includes(ids.weekend) && !!chip(ids.weekend));
+  }
+  {
+    // The image can show everything, or the map as on this screen.
+    const mt = moneyT();
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).click();
+    await settle(ann);
+    const n0 = blobs.length;
+    ann.d.querySelector('[data-act="image"]').click();
+    await waitFor(() => ann.d.getElementById('tm-img-save'));
+    const folded = ann.d.querySelector('input[name="tm-img-fold"][value="folded"]');
+    if (folded) folded.checked = true;
+    ann.d.querySelector('input[name="tm-img-format"][value="svg"]').checked = true;
+    ann.d.getElementById('tm-img-save').click();
+    await waitFor(() => blobs.length > n0, 4000);
+    const txt = blobs.length > n0 ? await blobs[blobs.length - 1].text() : '';
+    check('the image can match the screen, saying what collapsed themes hold', !!folded && /not shown/.test(txt) && !/>Rent</.test(txt), txt.slice(0, 120));
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).click();
+    await settle(ann);
+  }
+  {
+    // A long touch with no menu event from the browser (as on an iPad) still opens the menu on lift.
+    await centre(ann, `c:${ids.head}`);
+    const p0 = at(ann, `c:${ids.head}`);
+    ptr(ann, 'pointerdown', p0.x, p0.y, { type: 'touch' });
+    await sleep(580);
+    ptr(ann, 'pointerup', p0.x, p0.y, { type: 'touch' });
+    await settle(ann);
+    check('a long touch opens the menu even where the browser sends no menu event', menuOpen());
+    closeMenu();
+  }
+  {
+    // The Select tool: a tap picks or unpicks.
+    ann.d.querySelector('.tm-insp-close')?.click();
+    stageEl.focus(); press(ann, stageEl, 'Escape'); // (opening its menu selected it)
+    await centre(ann, `c:${ids.head}`);
+    ann.d.querySelector('[data-act="select"]').click();
+    tap(`c:${ids.head}`); const one = sel().length;
+    tap(`c:${ids.head}`); const none = sel().length;
+    ann.d.querySelector('[data-act="select"]').click();
+    check('with Select on, a tap picks and unpicks', one === 1 && none === 0 && ann.d.querySelector('[data-act="select"]').getAttribute('aria-pressed') === 'false', `${one} ${none} ${ann.d.querySelector('[data-act="select"]').getAttribute('aria-pressed')} hit ${what(ann, at(ann, `c:${ids.head}`))}`);
+  }
+  check('no errors in the selection and collapse checks', !ann.errors.length, ann.errors.join(' | '));
 
   // ── Read-only tab ──
   const ann2 = await computer('ann', 'Ann', folder, { reduced: true });
