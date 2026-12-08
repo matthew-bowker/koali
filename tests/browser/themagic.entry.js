@@ -198,32 +198,35 @@ async function run() {
   await drag(ann, lv, off(lv, 12, 9), { steps: 3 });
   check('a small nudge changes no theme', JSON.stringify(ann.state.get('themes.themes').map(t => t.codeIds)) === before);
 
-  // ── Snap off ──
-  const debtP = at(ann, `c:${ids.debt}`);
-  const farAway = { x: stageRect.left + 120, y: stageRect.top + 80 };
-  const debtFrom = ann.tm().displayOf(`c:${ids.debt}`);
-  const moneyP = ann.tm().displayOf(`t:${money.id}`);
-  void debtFrom; void moneyP;
-  // Zoom out so "far" is far in world terms.
+  // ── Dragging never unties; dropping on a second theme adds it there too ──
   ann.tm().setCamera({ ...ann.tm().camera, k: 0.4 });
   await settle(ann);
   const d2 = at(ann, `c:${ids.debt}`);
   label = await drag(ann, d2, { x: d2.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 60 : stageRect.left + 60, y: stageRect.bottom - 60 });
-  check('pulling a code far away snaps its string', !t0('Money worries').codeIds.includes(ids.debt), label);
-  check('the label warned first', /Take out of/.test(label), label);
-  undo(ann); await settle(ann);
-  check('undo ties it back', t0('Money worries').codeIds.includes(ids.debt));
-  void debtP; void farAway;
-
-  // ── Alt keeps strings ──
-  const d3 = at(ann, `c:${ids.debt}`);
-  await drag(ann, d3, { x: d3.x < stageRect.left + stageRect.width / 2 ? stageRect.right - 60 : stageRect.left + 60, y: stageRect.bottom - 60 }, { alt: true });
-  check('Alt-dragging keeps every string', t0('Money worries').codeIds.includes(ids.debt));
+  check('pulling a code far away keeps its string', t0('Money worries').codeIds.includes(ids.debt) && !/Take out/.test(label), label);
   undo(ann); await settle(ann);
   ann.tm().setCamera({ ...ann.tm().camera, k: 1 });
   await settle(ann);
-  // Fit everything in view for the rest.
   ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  {
+    const time0 = t0('Time pressure');
+    label = await drag(ann, at(ann, `c:${ids.debt}`), off(at(ann, `t:${time0.id}`), 5, 5));
+    check('dropping a code on a second theme adds it there and keeps the first', t0('Time pressure').codeIds.includes(ids.debt) && t0('Money worries').codeIds.includes(ids.debt) && /Add to .*also in/.test(label), label);
+    undo(ann); await settle(ann);
+  }
+  {
+    // Right-click a string: take the code out of that theme.
+    const hit = ann.d.querySelector(`.tm-string-hit[data-theme="${money.id}"][data-code="${ids.debt}"]`);
+    const L = hit.getTotalLength(), pt = hit.getPointAtLength(L / 2), m = hit.getScreenCTM();
+    const x = pt.x * m.a + pt.y * m.c + m.e, y = pt.x * m.b + pt.y * m.d + m.f;
+    hit.dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+    const item = [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Remove “Debt” from “Money worries”/.test(i.textContent));
+    check('right-clicking a string offers to remove that tie', !!item, [...ann.d.querySelectorAll('#context-menu .context-menu-item')].map(i => i.textContent).join(' | '));
+    item?.click(); await settle(ann);
+    check('…and removes it', !t0('Money worries').codeIds.includes(ids.debt));
+    undo(ann); await settle(ann);
+    check('undo ties it back', t0('Money worries').codeIds.includes(ids.debt));
+  }
 
   // ── Shift moves between themes ──
   const time = t0('Time pressure');

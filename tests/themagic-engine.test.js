@@ -5,7 +5,7 @@ import { dsin, dcos, hashIds, codeFrame, chipWidth, bubbleRadius, circleRectPush
 import { toWorld, toScreen, zoomAt, fit } from '../app/js/themagic/camera.js';
 import { buildModel, familyOf, pathName } from '../app/js/themagic/model.js';
 import { layout, settle, storedPos, restOutside, bounds } from '../app/js/themagic/placement.js';
-import { codeDrop, themeDrop, stringsInReach, breakLength, stringGap, RULES } from '../app/js/themagic/rules.js';
+import { codeDrop, themeDrop, stringGap, RULES } from '../app/js/themagic/rules.js';
 import { createSprings, sag } from '../app/js/themagic/motion.js';
 
 const g = (n) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -150,6 +150,32 @@ test('subthemes hang below their parent and move with it', () => {
   assert.ok(l2.themes.get(g(11)).y > l2.themes.get(g(10)).y, 'placed below');
 });
 
+test('arranging: themes that share codes sit closer than unrelated ones, the map is wide, nothing overlaps', () => {
+  const cs = Array.from({ length: 40 }, (_, i) => code(i + 1, `A code called ${i + 1}`));
+  const ids = (from, to) => cs.slice(from, to).map(c => c.id);
+  const ts = [
+    theme(101, 'Money', [...ids(0, 5), g(36)]), theme(102, 'Time', [...ids(5, 10), g(36), g(37)]), theme(103, 'Rules', [...ids(10, 14), g(37)]),
+    theme(104, 'Home', [...ids(14, 18), g(38)]), theme(105, 'Family', [...ids(18, 22), g(38)]),
+    theme(106, 'Growth', ids(22, 26)), theme(107, 'Voice', ids(26, 29), { parentId: g(106) }), theme(108, 'Alone', ids(29, 33)), theme(109, 'Also alone', ids(33, 36)),
+  ];
+  const m = buildModel({ codes: cs, themes: ts });
+  const l = layout(m, { held: false });
+  const d = (a, b) => Math.hypot(l.themes.get(g(a)).x - l.themes.get(g(b)).x, l.themes.get(g(a)).y - l.themes.get(g(b)).y);
+  assert.ok(d(101, 102) < d(101, 108) && d(101, 102) < d(101, 109), 'Money is next to Time, not the unrelated ones');
+  assert.ok(d(104, 105) < d(104, 108) && d(104, 105) < d(104, 106), 'Home is next to Family');
+  const b = bounds(m, l);
+  assert.ok(b.x1 - b.x0 > b.y1 - b.y0, `wider than tall: ${Math.round(b.x1 - b.x0)} x ${Math.round(b.y1 - b.y0)}`);
+  // Compact: on a typical map area (1190 x 700, 80 px margins) Fit shows it at 43% or more (the old layout: 36%).
+  const fitK = Math.min((1190 - 160) / (b.x1 - b.x0), (700 - 160) / (b.y1 - b.y0));
+  assert.ok(fitK >= 0.43, `fits at ${fitK.toFixed(2)}`);
+  assert.deepEqual(overlaps(m, l), []);
+  for (const t of ts) for (const u of ts) {
+    if (t.id >= u.id || t.parentId || u.parentId) continue;
+    const r = m.themeById.get(t.id).r + m.themeById.get(u.id).r;
+    assert.ok(Math.hypot(l.themes.get(t.id).x - l.themes.get(u.id).x, l.themes.get(t.id).y - l.themes.get(u.id).y) > r + 40, `${t.name} and ${u.name} keep apart`);
+  }
+});
+
 test('layout is quick at 300 codes and 40 themes', () => {
   const p = project({ codes: 300, themes: 40, shared: 30 });
   const m = buildModel(p);
@@ -208,37 +234,26 @@ test('rules: a code ties on to the theme under the pointer, and only that one', 
   assert.match(r.label, /Add to/);
 });
 
-test('rules: a string snaps only if it was in reach at pickup and is pulled past its break length', () => {
+test('rules: dragging never unties a code, however far it goes', () => {
   const a = T('a', 0, 0);
-  const near = { x: 160, y: 0 };
   const code = chip(['a']);
-  const inReach = stringsInReach(code, near, [a]);
-  assert.ok(inReach.has('a'));
-  const far = { x: 160 + breakLength(a) + 120, y: 0 };
-  const r = codeDrop({ code, from: near, at: far, pointer: far, themes: [a], inReach });
-  assert.deepEqual(r.untie, ['a']);
-  assert.equal(r.outcome, 'untie');
-  // The same pull on a string that was already long (made elsewhere) does nothing.
-  const already = { x: 160 + breakLength(a) + 400, y: 0 };
-  const r2 = codeDrop({ code, from: already, at: { x: already.x + 200, y: 0 }, pointer: { x: already.x + 200, y: 0 }, themes: [a], inReach: stringsInReach(code, already, [a]) });
-  assert.deepEqual(r2.untie, []);
-  // Alt keeps every string.
-  const r3 = codeDrop({ code, from: near, at: far, pointer: far, themes: [a], inReach, alt: true });
-  assert.deepEqual(r3.untie, []);
+  for (const far of [{ x: 600, y: 0 }, { x: 5000, y: -3000 }]) {
+    const r = codeDrop({ code, from: { x: 160, y: 0 }, at: far, pointer: far, themes: [a] });
+    assert.deepEqual(r.untie, []); assert.equal(r.tie, null); assert.equal(r.outcome, 'none');
+  }
 });
 
-test('rules: dropping on another theme adds, or moves when the old string snapped; Shift always moves', () => {
+test('rules: dropping on another theme adds it there and keeps the others, near or far; Shift moves', () => {
   const a = T('a', 0, 0), b = T('b', 1400, 0), c = T('c', 300, 0);
   const code = chip(['a']);
   const from = { x: 150, y: 0 };
-  const inReach = stringsInReach(code, from, [a, b, c]);
-  const far = codeDrop({ code, from, at: { x: 1300, y: 0 }, pointer: { x: 1300, y: 0 }, themes: [a, b, c], inReach });
-  assert.equal(far.outcome, 'move'); assert.equal(far.tie, 'b'); assert.deepEqual(far.untie, ['a']);
-  const close = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c], inReach });
-  assert.equal(close.outcome, 'add'); assert.deepEqual(close.untie, []); assert.match(close.label, /also in/);
-  const shift = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c], inReach, shift: true });
+  const far = codeDrop({ code, from, at: { x: 1300, y: 0 }, pointer: { x: 1300, y: 0 }, themes: [a, b, c] });
+  assert.equal(far.outcome, 'add'); assert.equal(far.tie, 'b'); assert.deepEqual(far.untie, []); assert.match(far.label, /also in/);
+  const close = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c] });
+  assert.equal(close.outcome, 'add'); assert.deepEqual(close.untie, []);
+  const shift = codeDrop({ code, from, at: { x: 250, y: 0 }, pointer: { x: 250, y: 0 }, themes: [a, b, c], shift: true });
   assert.equal(shift.outcome, 'move'); assert.deepEqual(shift.untie, ['a']); assert.equal(shift.tie, 'c');
-  const same = codeDrop({ code, from, at: { x: 40, y: 90 }, pointer: { x: 40, y: 50 }, themes: [a, b, c], inReach });
+  const same = codeDrop({ code, from, at: { x: 40, y: 90 }, pointer: { x: 40, y: 50 }, themes: [a, b, c] });
   assert.equal(same.outcome, 'already');
 });
 

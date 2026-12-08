@@ -21,17 +21,75 @@ const ids = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const r0 = (n) => Math.round(n) + 0; // never -0
 export const round = (p) => ({ x: r0(p.x), y: r0(p.y) });
 
-/** Roughly how far a theme's family reaches from its centre (for spacing whole families apart). */
+const FAMILY_GAP = 36; // between the discs of neighbouring theme families
+
+/** How many chips fit on ring `j` round a bubble of radius `r`. */
+const ringCapacity = (r, j, w, h) => Math.max(3, Math.floor((2 * Math.PI * (r + RING_GAP + (w + h) / 4 + j * RING_STEP)) / ((w + h) / 2 + 22)));
+
+/** How far a theme's family reaches from its centre: its own codes in rings round it, and its subthemes. */
 function reach(model, t, memo = new Map()) {
   if (memo.has(t.id)) return memo.get(t.id);
   memo.set(t.id, t.r); // guards loops
-  const n = t.codeIds.length;
-  let out = t.r + (n ? RING_GAP + 60 + RING_STEP * Math.ceil(n / Math.max(6, t.r / 9)) : 24);
+  const own = t.codeIds.map(id => model.codeById.get(id)).filter(c => c && c.onMap && c.themeIds.length === 1);
+  let out = t.r + 24;
+  if (own.length) {
+    let w = 0, h = 0;
+    for (const c of own) { w = Math.max(w, c.w); h = Math.max(h, c.h); }
+    let left = own.length, j = 0;
+    while (left > 0) { left -= ringCapacity(t.r, j, w, h); j++; }
+    // Chips stick out further at the sides (their width) than above and below (their height): an average of the two.
+    out = t.r + RING_GAP + (j - 1) * RING_STEP + 0.6 * w + 0.4 * h + 6;
+  }
   for (const ch of t.childIds) {
     const c = model.themeById.get(ch);
-    if (c) out = Math.max(out, t.r + c.r + 150 + reach(model, c, memo));
+    if (c) { const rc = reach(model, c, memo); out = Math.max(out, t.r + c.r + 100 + 0.3 * rc + rc); } // where it hangs, plus its own reach
   }
   memo.set(t.id, out);
+  return out;
+}
+
+/** Where an automatically placed subtheme hangs from its parent (spread below it). */
+function childOffset(model, p, t, memo) {
+  const sibs = p.childIds.map(id => model.themeById.get(id)).filter(Boolean).sort((a, b) => a.created - b.created || ids(a.id, b.id));
+  const n = sibs.length, i = sibs.findIndex(s => s.id === t.id);
+  const spread = Math.min(0.95, (2 * Math.PI) / Math.max(n, 1));
+  const a = Math.PI / 2 + (i - (n - 1) / 2) * spread;
+  const d = p.r + t.r + 100 + 0.3 * reach(model, t, memo);
+  return { x: d * dcos(a), y: d * dsin(a) };
+}
+
+/**
+ * A theme family's footprint for spacing families apart: the smallest-ish disc
+ * round the theme's own codes and its subthemes' footprints, as an offset from
+ * the theme's centre (subthemes hang below, so a family's disc sits lower).
+ */
+function footprint(model, t, memo, fmemo = new Map(), depth = 0) {
+  if (fmemo.has(t.id)) return fmemo.get(t.id);
+  let own = t.r + 24;
+  const mine = t.codeIds.map(id => model.codeById.get(id)).filter(c => c && c.onMap && c.themeIds.length === 1);
+  if (mine.length) {
+    let w = 0, h = 0;
+    for (const c of mine) { w = Math.max(w, c.w); h = Math.max(h, c.h); }
+    let left = mine.length, j = 0;
+    while (left > 0) { left -= ringCapacity(t.r, j, w, h); j++; }
+    own = t.r + RING_GAP + (j - 1) * RING_STEP + 0.6 * w + 0.4 * h + 6;
+  }
+  const discs = [{ x: 0, y: 0, r: own }];
+  if (depth < 50) {
+    for (const ch of t.childIds) {
+      const c = model.themeById.get(ch);
+      if (!c) continue;
+      const o = childOffset(model, t, c, memo), f = footprint(model, c, memo, fmemo, depth + 1);
+      discs.push({ x: o.x + f.x, y: o.y + f.y, r: f.r });
+    }
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const d of discs) { x0 = Math.min(x0, d.x - d.r); y0 = Math.min(y0, d.y - d.r); x1 = Math.max(x1, d.x + d.r); y1 = Math.max(y1, d.y + d.r); }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  let r = 0;
+  for (const d of discs) r = Math.max(r, Math.sqrt((d.x - cx) ** 2 + (d.y - cy) ** 2) + d.r);
+  const out = { x: cx, y: cy, r };
+  fmemo.set(t.id, out);
   return out;
 }
 
@@ -40,6 +98,66 @@ const centroid = (pts) => {
   for (const p of pts) { x += p.x; y += p.y; }
   return { x: x / pts.length, y: y / pts.length };
 };
+
+/**
+ * Let theme families settle together (pure arithmetic, fixed order: the same
+ * on every computer). Discs never overlap; related ones pull in to nearly
+ * touch; everything is drawn to the middle, more strongly up and down.
+ */
+function relaxFamilies(tops, pos, R, shared, core) {
+  const n = tops.length;
+  const S = [];
+  for (let i = 0; i < n; i++) { S.push([]); for (let j = 0; j < n; j++) S[i].push(i < j ? shared(tops[i], tops[j]) : 0); }
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) S[i][j] = S[j][i];
+  const P = tops.map(t => ({ ...pos.get(t.id) }));
+  const rad = tops.map(t => R.get(t.id));
+  const ITER = 260, GRAVITY = 0.05, WIDE = 4, PULL = 0.12;
+  for (let it = 0; it < ITER; it++) {
+    const heat = 1 - it / ITER;
+    let cx = 0, cy = 0;
+    for (const p of P) { cx += p.x; cy += p.y; }
+    cx /= n; cy /= n;
+    const F = P.map(p => ({ x: (cx - p.x) * GRAVITY, y: (cy - p.y) * GRAVITY * WIDE }));
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        let dx = P[j].x - P[i].x, dy = P[j].y - P[i].y;
+        let d = Math.sqrt(dx * dx + dy * dy);
+        if (d < 1e-6) { dx = j - i; dy = 0.5; d = Math.sqrt(dx * dx + dy * dy); }
+        const ux = dx / d, uy = dy / d;
+        // Related families face each other with only their shared codes between (their own codes go round the far side).
+        const want = S[i][j] ? Math.min(rad[i] + rad[j] + FAMILY_GAP, core[i] + core[j]) : rad[i] + rad[j] + FAMILY_GAP;
+        let push = 0;
+        if (d < want) push = (want - d) * 0.5;
+        else if (S[i][j]) push = -(d - want) * PULL * Math.min(1, S[i][j] / 2);
+        F[i].x -= ux * push; F[i].y -= uy * push;
+        F[j].x += ux * push; F[j].y += uy * push;
+      }
+    }
+    const cap = 80 * heat + 4;
+    for (let i = 0; i < n; i++) {
+      let fx = F[i].x, fy = F[i].y;
+      const m = Math.sqrt(fx * fx + fy * fy);
+      if (m > cap) { fx *= cap / m; fy *= cap / m; }
+      P[i].x += fx; P[i].y += fy;
+    }
+  }
+  // Finally, no overlaps at all.
+  for (let pass = 0; pass < 60; pass++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      let dx = P[j].x - P[i].x, dy = P[j].y - P[i].y;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 1e-6) { dx = j - i; dy = 0.5; d = Math.sqrt(dx * dx + dy * dy); }
+      const want = S[i][j] ? Math.min(rad[i] + rad[j], core[i] + core[j]) : rad[i] + rad[j] + FAMILY_GAP * 0.5;
+      if (d >= want) continue;
+      const k = (want - d) / 2 / d;
+      P[i].x -= dx * k; P[i].y -= dy * k; P[j].x += dx * k; P[j].y += dy * k;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  tops.forEach((t, i) => pos.set(t.id, P[i]));
+}
 
 /**
  * World positions for the whole map.
@@ -54,44 +172,67 @@ export function layout(model, { held = true } = {}) {
   const memo = new Map();
 
   // ── Top-level themes ──
+  // Each family (a theme, its codes, its subthemes) is a disc. Related families (sharing codes) go next to
+  // each other; on a fresh map (or Arrange) they then settle together: related ones pull in until they nearly
+  // touch, nothing overlaps, and a pull to the middle, stronger up and down, keeps the map compact and wide.
   const tops = model.themesByDepth.filter(t => !t.parentId);
+  const fmemo = new Map();
+  const FP = new Map(tops.map(t => [t.id, footprint(model, t, memo, fmemo)]));
+  const R = new Map(tops.map(t => [t.id, FP.get(t.id).r]));
+  // Worked out on the families' discs; a theme's centre is its disc's centre less the footprint's offset.
+  const disc = (t) => { const p = themes.get(t.id), f = FP.get(t.id); return { x: p.x + f.x, y: p.y + f.y }; };
+  const sets = new Map(tops.map(t => [t.id, new Set(t.allCodeIds)]));
+  const shared = (a, b) => { const s = sets.get(a.id); let n = 0; for (const c of b.allCodeIds) if (s.has(c)) n++; return n; };
   const fixedTops = held ? tops.filter(t => t.stored) : [];
   for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
   const placedTops = [...fixedTops];
-  const todo = tops.filter(t => !themes.has(t.id));
-  // Related themes (sharing codes) go next to each other: take the most connected first.
-  const shared = (a, b) => { const s = new Set(a.allCodeIds); let n = 0; for (const c of b.allCodeIds) if (s.has(c)) n++; return n; };
-  const remaining = todo.slice();
-  const anchorAll = placedTops.length ? centroid(placedTops.map(t => themes.get(t.id))) : { x: 0, y: 0 };
+  const remaining = tops.filter(t => !themes.has(t.id));
+  const anchorAll = placedTops.length ? centroid(placedTops.map(disc)) : { x: 0, y: 0 };
   while (remaining.length) {
+    // The most connected first, next to the placed theme it shares most with (or the middle).
     let best = 0, bestScore = -1, bestNear = null;
     for (let i = 0; i < remaining.length; i++) {
       const t = remaining[i];
       let score = 0, near = null, nearScore = 0;
-      for (const p of placedTops) { const s = shared(t, p); score += s; if (s > nearScore) { nearScore = s; near = p; } }
+      for (const p of placedTops) { const s2 = shared(t, p); score += s2; if (s2 > nearScore) { nearScore = s2; near = p; } }
       const key = score * 10000 + t.allCodeIds.length;
       if (key > bestScore) { bestScore = key; best = i; bestNear = near; }
     }
     const t = remaining.splice(best, 1)[0];
-    const anchor = bestNear ? themes.get(bestNear.id) : anchorAll;
-    const rt = reach(model, t, memo);
-    let pos = null;
-    for (let k = placedTops.length ? 1 : 0; k < 6000 && !pos; k++) {
-      const a = k * GOLDEN, rad = SPIRAL * Math.sqrt(k);
+    const anchor = bestNear ? disc(bestNear) : anchorAll;
+    const rt = R.get(t.id);
+    // Of the first free spots on a spiral round the anchor, the one closest in a wide-screen sense (sideways is cheap).
+    let pos = null, posScore = Infinity, found = 0;
+    for (let k = placedTops.length ? 1 : 0; k < 8000 && found < 24; k++) {
+      const a = k * GOLDEN, rad = 34 * Math.sqrt(k);
       const c = { x: anchor.x + rad * dcos(a), y: anchor.y + rad * dsin(a) };
       let ok = true;
       for (const p of placedTops) {
-        const q = themes.get(p.id);
-        const need = rt + reach(model, p, memo) + 30;
+        const q = disc(p);
+        const need = rt + R.get(p.id) + FAMILY_GAP;
         if ((q.x - c.x) ** 2 + (q.y - c.y) ** 2 < need * need) { ok = false; break; }
       }
-      if (ok) pos = c;
+      if (!ok) continue;
+      found++;
+      const score = (c.x - anchor.x) ** 2 + 4 * (c.y - anchor.y) ** 2;
+      if (score < posScore) { posScore = score; pos = c; }
+      if (!placedTops.length) break;
     }
     if (!pos) pos = { x: anchor.x + 400 * placedTops.length, y: anchor.y };
-    themes.set(t.id, round(pos));
+    const f = FP.get(t.id);
+    themes.set(t.id, { x: pos.x - f.x, y: pos.y - f.y });
     auto.themes.add(t.id);
     placedTops.push(t);
   }
+  // Settle only when nothing on the map was placed by anyone (a fresh map, or Arrange): once some themes are
+  // placed, a new one just goes next to its relatives, and nothing else moves.
+  if (!fixedTops.length && tops.length > 1) {
+    const discs = new Map(tops.map(t => [t.id, disc(t)]));
+    // Related families face each other across their shared codes: their cores (bubble and a band of chips) can nearly meet.
+    relaxFamilies(tops, discs, R, shared, tops.map(t => t.r + RING_GAP + 95 + Math.sqrt(FP.get(t.id).x ** 2 + FP.get(t.id).y ** 2)));
+    for (const t of tops) { const d = discs.get(t.id), f = FP.get(t.id); themes.set(t.id, { x: d.x - f.x, y: d.y - f.y }); }
+  }
+  for (const t of tops) themes.set(t.id, round(themes.get(t.id)));
 
   // ── Subthemes hang below their parent ──
   for (const t of model.themesByDepth) {
@@ -99,13 +240,8 @@ export function layout(model, { held = true } = {}) {
     const parent = themes.get(t.parentId);
     if (!parent) continue; // (can't happen: parents come first)
     if (held && t.stored) { themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y }); continue; }
-    const p = model.themeById.get(t.parentId);
-    const sibs = p.childIds.map(id => model.themeById.get(id)).filter(Boolean).sort((a, b) => a.created - b.created || ids(a.id, b.id));
-    const n = sibs.length, i = sibs.findIndex(s => s.id === t.id);
-    const spread = Math.min(0.95, (2 * Math.PI) / Math.max(n, 1));
-    const a = Math.PI / 2 + (i - (n - 1) / 2) * spread;
-    const d = p.r + t.r + 150 + 0.35 * reach(model, t, memo);
-    themes.set(t.id, round({ x: parent.x + d * dcos(a), y: parent.y + d * dsin(a) }));
+    const o = childOffset(model, model.themeById.get(t.parentId), t, memo);
+    themes.set(t.id, round({ x: parent.x + o.x, y: parent.y + o.y }));
     auto.themes.add(t.id);
   }
 
@@ -133,42 +269,71 @@ export function layout(model, { held = true } = {}) {
       grid.add(c.id, codes.get(c.id), c.w, c.h);
     }
   }
-  const rest = onMap.filter(c => !codes.has(c.id))
-    .sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id));
-  for (const c of rest) {
-    let pos = null;
-    if (c.themeIds.length === 1) {
-      const t = model.themeById.get(c.themeIds[0]);
-      const o = themes.get(t.id);
-      // Spread round the bubble: angles from a golden-angle sequence fill the
-      // ring evenly whatever the count, starting at the top right.
-      for (let j = 0; j < 40 && !pos; j++) {
-        const tries = Math.ceil((2 * Math.PI * (t.r + RING_GAP + j * RING_STEP)) / 30) + 8;
-        for (let k = 0; k < tries && !pos; k++) {
-          const a = -0.6 + k * GOLDEN;
+  const rest = onMap.filter(c => !codes.has(c.id));
+  const place = (c, pos) => { pos = round(pos); codes.set(c.id, pos); grid.add(c.id, pos, c.w, c.h); auto.codes.add(c.id); };
+  // A theme's own codes go evenly round it, leaving a gap on the side of the themes it's tied to (its
+  // parent, subthemes, and themes it shares codes with: their shared codes and branches go there).
+  for (const t of model.themesByDepth) {
+    const mine = rest.filter(c => c.themeIds.length === 1 && c.themeIds[0] === t.id).sort((a, b) => a.order - b.order || ids(a.id, b.id));
+    if (!mine.length) continue;
+    const o = themes.get(t.id);
+    let bx = 0, by = 0;
+    const toward = (q) => { if (!q) return; const dx = q.x - o.x, dy = q.y - o.y, d = Math.sqrt(dx * dx + dy * dy); if (d > 1e-6) { bx += dx / d; by += dy / d; } };
+    if (t.parentId) toward(themes.get(t.parentId));
+    for (const ch of t.childIds) toward(themes.get(ch));
+    for (const other of model.themes) if (other.id !== t.id && other.codeIds.some(c => t.codeIds.includes(c))) toward(themes.get(other.id));
+    const bm = Math.sqrt(bx * bx + by * by);
+    const away = bm > 1e-6 ? { x: -bx / bm, y: -by / bm } : { x: 0.8, y: -0.6 };
+    const busy = bm > 1e-6;
+    let w = 0, h = 0;
+    for (const c of mine) { w = Math.max(w, c.w); h = Math.max(h, c.h); }
+    let k = 0, j = 0;
+    while (k < mine.length) {
+      const cap = ringCapacity(t.r, j, w, h);
+      const m = Math.min(cap, mine.length - k);
+      const arc = busy ? 2 * Math.PI - 1.4 : 2 * Math.PI;
+      const step = busy ? Math.min(arc / m, (2 * Math.PI) / Math.max(m, 5)) : (2 * Math.PI) / m;
+      for (let i = 0; i < m; i++, k++) {
+        const c = mine[k];
+        const base = busy ? (i - (m - 1) / 2) * step : i * step + (j % 2 ? step / 2 : 0);
+        let pos = null;
+        for (let tries = 0; tries < 25 && !pos; tries++) {
+          const a = base + (tries % 2 ? 1 : -1) * Math.ceil(tries / 2) * 0.13;
           const ca = dcos(a), sa = dsin(a);
-          const R = t.r + RING_GAP + Math.abs(ca) * c.w / 2 + Math.abs(sa) * c.h / 2 + j * RING_STEP;
-          const p = { x: o.x + R * ca, y: o.y + R * sa };
+          const ux = away.x * ca - away.y * sa, uy = away.x * sa + away.y * ca;
+          const Rr = t.r + RING_GAP + Math.abs(ux) * c.w / 2 + Math.abs(uy) * c.h / 2 + j * RING_STEP;
+          const p = { x: o.x + Rr * ux, y: o.y + Rr * uy };
           if (free(p, c)) pos = p;
         }
-      }
-      if (!pos) pos = { x: o.x + t.r + 60, y: o.y };
-    } else {
-      const o = frameCentre(c);
-      if (free(o, c)) pos = o;
-      for (let j = 1; j < 40 && !pos; j++) {
-        const R = j * 38;
-        for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos; a += Math.max(0.08, (c.w * 0.6) / R)) {
-          const p = { x: o.x + R * dcos(a), y: o.y + R * dsin(a) };
-          if (free(p, c)) pos = p;
+        // Crowded there: the first free spot further out.
+        for (let jj = j + 1; jj < j + 40 && !pos; jj++) {
+          const tries = Math.ceil((2 * Math.PI * (t.r + RING_GAP + jj * RING_STEP)) / 30) + 8;
+          for (let q = 0; q < tries && !pos; q++) {
+            const a = base + q * GOLDEN;
+            const ca = dcos(a), sa = dsin(a);
+            const ux = away.x * ca - away.y * sa, uy = away.x * sa + away.y * ca;
+            const Rr = t.r + RING_GAP + Math.abs(ux) * c.w / 2 + Math.abs(uy) * c.h / 2 + jj * RING_STEP;
+            const p = { x: o.x + Rr * ux, y: o.y + Rr * uy };
+            if (free(p, c)) pos = p;
+          }
         }
+        place(c, pos || { x: o.x + t.r + 60, y: o.y });
       }
-      if (!pos) pos = o;
+      j++;
     }
-    pos = round(pos);
-    codes.set(c.id, pos);
-    grid.add(c.id, pos, c.w, c.h);
-    auto.codes.add(c.id);
+  }
+  // Codes in several themes: between them.
+  for (const c of rest.filter(x => x.themeIds.length > 1).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id))) {
+    const o = frameCentre(c);
+    let pos = free(o, c) ? o : null;
+    for (let jj = 1; jj < 40 && !pos; jj++) {
+      const Rr = jj * 38;
+      for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos; a += Math.max(0.08, (c.w * 0.6) / Rr)) {
+        const p = { x: o.x + Rr * dcos(a), y: o.y + Rr * dsin(a) };
+        if (free(p, c)) pos = p;
+      }
+    }
+    place(c, pos || o);
   }
   return { themes, codes, auto };
 }

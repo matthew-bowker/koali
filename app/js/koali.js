@@ -2253,7 +2253,6 @@
 
   // app/js/themagic/placement.js
   var GOLDEN = 2.399963229728653;
-  var SPIRAL = 92;
   var RING_GAP = 42;
   var RING_STEP = 42;
   var CHIP_GAP = 8;
@@ -2262,16 +2261,82 @@
   var ids = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   var r0 = (n) => Math.round(n) + 0;
   var round = (p) => ({ x: r0(p.x), y: r0(p.y) });
+  var FAMILY_GAP = 36;
+  var ringCapacity = (r, j, w, h) => Math.max(3, Math.floor(2 * Math.PI * (r + RING_GAP + (w + h) / 4 + j * RING_STEP) / ((w + h) / 2 + 22)));
   function reach(model, t, memo = /* @__PURE__ */ new Map()) {
     if (memo.has(t.id)) return memo.get(t.id);
     memo.set(t.id, t.r);
-    const n = t.codeIds.length;
-    let out = t.r + (n ? RING_GAP + 60 + RING_STEP * Math.ceil(n / Math.max(6, t.r / 9)) : 24);
+    const own = t.codeIds.map((id) => model.codeById.get(id)).filter((c) => c && c.onMap && c.themeIds.length === 1);
+    let out = t.r + 24;
+    if (own.length) {
+      let w = 0, h = 0;
+      for (const c of own) {
+        w = Math.max(w, c.w);
+        h = Math.max(h, c.h);
+      }
+      let left = own.length, j = 0;
+      while (left > 0) {
+        left -= ringCapacity(t.r, j, w, h);
+        j++;
+      }
+      out = t.r + RING_GAP + (j - 1) * RING_STEP + 0.6 * w + 0.4 * h + 6;
+    }
     for (const ch of t.childIds) {
       const c = model.themeById.get(ch);
-      if (c) out = Math.max(out, t.r + c.r + 150 + reach(model, c, memo));
+      if (c) {
+        const rc = reach(model, c, memo);
+        out = Math.max(out, t.r + c.r + 100 + 0.3 * rc + rc);
+      }
     }
     memo.set(t.id, out);
+    return out;
+  }
+  function childOffset(model, p, t, memo) {
+    const sibs = p.childIds.map((id) => model.themeById.get(id)).filter(Boolean).sort((a2, b) => a2.created - b.created || ids(a2.id, b.id));
+    const n = sibs.length, i2 = sibs.findIndex((s) => s.id === t.id);
+    const spread = Math.min(0.95, 2 * Math.PI / Math.max(n, 1));
+    const a = Math.PI / 2 + (i2 - (n - 1) / 2) * spread;
+    const d = p.r + t.r + 100 + 0.3 * reach(model, t, memo);
+    return { x: d * dcos(a), y: d * dsin(a) };
+  }
+  function footprint(model, t, memo, fmemo = /* @__PURE__ */ new Map(), depth = 0) {
+    if (fmemo.has(t.id)) return fmemo.get(t.id);
+    let own = t.r + 24;
+    const mine = t.codeIds.map((id) => model.codeById.get(id)).filter((c) => c && c.onMap && c.themeIds.length === 1);
+    if (mine.length) {
+      let w = 0, h = 0;
+      for (const c of mine) {
+        w = Math.max(w, c.w);
+        h = Math.max(h, c.h);
+      }
+      let left = mine.length, j = 0;
+      while (left > 0) {
+        left -= ringCapacity(t.r, j, w, h);
+        j++;
+      }
+      own = t.r + RING_GAP + (j - 1) * RING_STEP + 0.6 * w + 0.4 * h + 6;
+    }
+    const discs = [{ x: 0, y: 0, r: own }];
+    if (depth < 50) {
+      for (const ch of t.childIds) {
+        const c = model.themeById.get(ch);
+        if (!c) continue;
+        const o = childOffset(model, t, c, memo), f = footprint(model, c, memo, fmemo, depth + 1);
+        discs.push({ x: o.x + f.x, y: o.y + f.y, r: f.r });
+      }
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const d of discs) {
+      x0 = Math.min(x0, d.x - d.r);
+      y0 = Math.min(y0, d.y - d.r);
+      x1 = Math.max(x1, d.x + d.r);
+      y1 = Math.max(y1, d.y + d.r);
+    }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    let r = 0;
+    for (const d of discs) r = Math.max(r, Math.sqrt((d.x - cx) ** 2 + (d.y - cy) ** 2) + d.r);
+    const out = { x: cx, y: cy, r };
+    fmemo.set(t.id, out);
     return out;
   }
   var centroid = (pts) => {
@@ -2282,34 +2347,117 @@
     }
     return { x: x3 / pts.length, y: y / pts.length };
   };
+  function relaxFamilies(tops, pos2, R, shared, core) {
+    const n = tops.length;
+    const S2 = [];
+    for (let i2 = 0; i2 < n; i2++) {
+      S2.push([]);
+      for (let j = 0; j < n; j++) S2[i2].push(i2 < j ? shared(tops[i2], tops[j]) : 0);
+    }
+    for (let i2 = 0; i2 < n; i2++) for (let j = 0; j < i2; j++) S2[i2][j] = S2[j][i2];
+    const P = tops.map((t) => ({ ...pos2.get(t.id) }));
+    const rad = tops.map((t) => R.get(t.id));
+    const ITER = 260, GRAVITY = 0.05, WIDE = 4, PULL = 0.12;
+    for (let it = 0; it < ITER; it++) {
+      const heat = 1 - it / ITER;
+      let cx = 0, cy = 0;
+      for (const p of P) {
+        cx += p.x;
+        cy += p.y;
+      }
+      cx /= n;
+      cy /= n;
+      const F = P.map((p) => ({ x: (cx - p.x) * GRAVITY, y: (cy - p.y) * GRAVITY * WIDE }));
+      for (let i2 = 0; i2 < n; i2++) {
+        for (let j = i2 + 1; j < n; j++) {
+          let dx = P[j].x - P[i2].x, dy = P[j].y - P[i2].y;
+          let d = Math.sqrt(dx * dx + dy * dy);
+          if (d < 1e-6) {
+            dx = j - i2;
+            dy = 0.5;
+            d = Math.sqrt(dx * dx + dy * dy);
+          }
+          const ux = dx / d, uy = dy / d;
+          const want = S2[i2][j] ? Math.min(rad[i2] + rad[j] + FAMILY_GAP, core[i2] + core[j]) : rad[i2] + rad[j] + FAMILY_GAP;
+          let push = 0;
+          if (d < want) push = (want - d) * 0.5;
+          else if (S2[i2][j]) push = -(d - want) * PULL * Math.min(1, S2[i2][j] / 2);
+          F[i2].x -= ux * push;
+          F[i2].y -= uy * push;
+          F[j].x += ux * push;
+          F[j].y += uy * push;
+        }
+      }
+      const cap = 80 * heat + 4;
+      for (let i2 = 0; i2 < n; i2++) {
+        let fx = F[i2].x, fy = F[i2].y;
+        const m = Math.sqrt(fx * fx + fy * fy);
+        if (m > cap) {
+          fx *= cap / m;
+          fy *= cap / m;
+        }
+        P[i2].x += fx;
+        P[i2].y += fy;
+      }
+    }
+    for (let pass = 0; pass < 60; pass++) {
+      let moved = false;
+      for (let i2 = 0; i2 < n; i2++) for (let j = i2 + 1; j < n; j++) {
+        let dx = P[j].x - P[i2].x, dy = P[j].y - P[i2].y;
+        let d = Math.sqrt(dx * dx + dy * dy);
+        if (d < 1e-6) {
+          dx = j - i2;
+          dy = 0.5;
+          d = Math.sqrt(dx * dx + dy * dy);
+        }
+        const want = S2[i2][j] ? Math.min(rad[i2] + rad[j], core[i2] + core[j]) : rad[i2] + rad[j] + FAMILY_GAP * 0.5;
+        if (d >= want) continue;
+        const k = (want - d) / 2 / d;
+        P[i2].x -= dx * k;
+        P[i2].y -= dy * k;
+        P[j].x += dx * k;
+        P[j].y += dy * k;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    tops.forEach((t, i2) => pos2.set(t.id, P[i2]));
+  }
   function layout(model, { held = true } = {}) {
     const themes = /* @__PURE__ */ new Map();
     const codes = /* @__PURE__ */ new Map();
     const auto = { themes: /* @__PURE__ */ new Set(), codes: /* @__PURE__ */ new Set() };
     const memo = /* @__PURE__ */ new Map();
     const tops = model.themesByDepth.filter((t) => !t.parentId);
-    const fixedTops = held ? tops.filter((t) => t.stored) : [];
-    for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
-    const placedTops = [...fixedTops];
-    const todo = tops.filter((t) => !themes.has(t.id));
+    const fmemo = /* @__PURE__ */ new Map();
+    const FP = new Map(tops.map((t) => [t.id, footprint(model, t, memo, fmemo)]));
+    const R = new Map(tops.map((t) => [t.id, FP.get(t.id).r]));
+    const disc = (t) => {
+      const p = themes.get(t.id), f = FP.get(t.id);
+      return { x: p.x + f.x, y: p.y + f.y };
+    };
+    const sets = new Map(tops.map((t) => [t.id, new Set(t.allCodeIds)]));
     const shared = (a, b) => {
-      const s = new Set(a.allCodeIds);
+      const s = sets.get(a.id);
       let n = 0;
       for (const c of b.allCodeIds) if (s.has(c)) n++;
       return n;
     };
-    const remaining = todo.slice();
-    const anchorAll = placedTops.length ? centroid(placedTops.map((t) => themes.get(t.id))) : { x: 0, y: 0 };
+    const fixedTops = held ? tops.filter((t) => t.stored) : [];
+    for (const t of fixedTops) themes.set(t.id, { x: t.stored.x, y: t.stored.y });
+    const placedTops = [...fixedTops];
+    const remaining = tops.filter((t) => !themes.has(t.id));
+    const anchorAll = placedTops.length ? centroid(placedTops.map(disc)) : { x: 0, y: 0 };
     while (remaining.length) {
       let best = 0, bestScore = -1, bestNear = null;
       for (let i2 = 0; i2 < remaining.length; i2++) {
         const t2 = remaining[i2];
         let score = 0, near = null, nearScore = 0;
         for (const p of placedTops) {
-          const s = shared(t2, p);
-          score += s;
-          if (s > nearScore) {
-            nearScore = s;
+          const s2 = shared(t2, p);
+          score += s2;
+          if (s2 > nearScore) {
+            nearScore = s2;
             near = p;
           }
         }
@@ -2321,28 +2469,45 @@
         }
       }
       const t = remaining.splice(best, 1)[0];
-      const anchor = bestNear ? themes.get(bestNear.id) : anchorAll;
-      const rt = reach(model, t, memo);
-      let pos2 = null;
-      for (let k = placedTops.length ? 1 : 0; k < 6e3 && !pos2; k++) {
-        const a = k * GOLDEN, rad = SPIRAL * Math.sqrt(k);
+      const anchor = bestNear ? disc(bestNear) : anchorAll;
+      const rt = R.get(t.id);
+      let pos2 = null, posScore = Infinity, found = 0;
+      for (let k = placedTops.length ? 1 : 0; k < 8e3 && found < 24; k++) {
+        const a = k * GOLDEN, rad = 34 * Math.sqrt(k);
         const c = { x: anchor.x + rad * dcos(a), y: anchor.y + rad * dsin(a) };
         let ok = true;
         for (const p of placedTops) {
-          const q3 = themes.get(p.id);
-          const need = rt + reach(model, p, memo) + 30;
+          const q3 = disc(p);
+          const need = rt + R.get(p.id) + FAMILY_GAP;
           if ((q3.x - c.x) ** 2 + (q3.y - c.y) ** 2 < need * need) {
             ok = false;
             break;
           }
         }
-        if (ok) pos2 = c;
+        if (!ok) continue;
+        found++;
+        const score = (c.x - anchor.x) ** 2 + 4 * (c.y - anchor.y) ** 2;
+        if (score < posScore) {
+          posScore = score;
+          pos2 = c;
+        }
+        if (!placedTops.length) break;
       }
       if (!pos2) pos2 = { x: anchor.x + 400 * placedTops.length, y: anchor.y };
-      themes.set(t.id, round(pos2));
+      const f = FP.get(t.id);
+      themes.set(t.id, { x: pos2.x - f.x, y: pos2.y - f.y });
       auto.themes.add(t.id);
       placedTops.push(t);
     }
+    if (!fixedTops.length && tops.length > 1) {
+      const discs = new Map(tops.map((t) => [t.id, disc(t)]));
+      relaxFamilies(tops, discs, R, shared, tops.map((t) => t.r + RING_GAP + 95 + Math.sqrt(FP.get(t.id).x ** 2 + FP.get(t.id).y ** 2)));
+      for (const t of tops) {
+        const d = discs.get(t.id), f = FP.get(t.id);
+        themes.set(t.id, { x: d.x - f.x, y: d.y - f.y });
+      }
+    }
+    for (const t of tops) themes.set(t.id, round(themes.get(t.id)));
     for (const t of model.themesByDepth) {
       if (!t.parentId) continue;
       const parent = themes.get(t.parentId);
@@ -2351,13 +2516,8 @@
         themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y });
         continue;
       }
-      const p = model.themeById.get(t.parentId);
-      const sibs = p.childIds.map((id) => model.themeById.get(id)).filter(Boolean).sort((a2, b) => a2.created - b.created || ids(a2.id, b.id));
-      const n = sibs.length, i2 = sibs.findIndex((s) => s.id === t.id);
-      const spread = Math.min(0.95, 2 * Math.PI / Math.max(n, 1));
-      const a = Math.PI / 2 + (i2 - (n - 1) / 2) * spread;
-      const d = p.r + t.r + 150 + 0.35 * reach(model, t, memo);
-      themes.set(t.id, round({ x: parent.x + d * dcos(a), y: parent.y + d * dsin(a) }));
+      const o = childOffset(model, model.themeById.get(t.parentId), t, memo);
+      themes.set(t.id, round({ x: parent.x + o.x, y: parent.y + o.y }));
       auto.themes.add(t.id);
     }
     const grid = createGrid(96);
@@ -2385,39 +2545,82 @@
         grid.add(c.id, codes.get(c.id), c.w, c.h);
       }
     }
-    const rest = onMap.filter((c) => !codes.has(c.id)).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id));
-    for (const c of rest) {
-      let pos2 = null;
-      if (c.themeIds.length === 1) {
-        const t = model.themeById.get(c.themeIds[0]);
-        const o = themes.get(t.id);
-        for (let j = 0; j < 40 && !pos2; j++) {
-          const tries = Math.ceil(2 * Math.PI * (t.r + RING_GAP + j * RING_STEP) / 30) + 8;
-          for (let k = 0; k < tries && !pos2; k++) {
-            const a = -0.6 + k * GOLDEN;
-            const ca = dcos(a), sa = dsin(a);
-            const R = t.r + RING_GAP + Math.abs(ca) * c.w / 2 + Math.abs(sa) * c.h / 2 + j * RING_STEP;
-            const p = { x: o.x + R * ca, y: o.y + R * sa };
-            if (free(p, c)) pos2 = p;
-          }
-        }
-        if (!pos2) pos2 = { x: o.x + t.r + 60, y: o.y };
-      } else {
-        const o = frameCentre(c);
-        if (free(o, c)) pos2 = o;
-        for (let j = 1; j < 40 && !pos2; j++) {
-          const R = j * 38;
-          for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos2; a += Math.max(0.08, c.w * 0.6 / R)) {
-            const p = { x: o.x + R * dcos(a), y: o.y + R * dsin(a) };
-            if (free(p, c)) pos2 = p;
-          }
-        }
-        if (!pos2) pos2 = o;
-      }
+    const rest = onMap.filter((c) => !codes.has(c.id));
+    const place = (c, pos2) => {
       pos2 = round(pos2);
       codes.set(c.id, pos2);
       grid.add(c.id, pos2, c.w, c.h);
       auto.codes.add(c.id);
+    };
+    for (const t of model.themesByDepth) {
+      const mine = rest.filter((c) => c.themeIds.length === 1 && c.themeIds[0] === t.id).sort((a, b) => a.order - b.order || ids(a.id, b.id));
+      if (!mine.length) continue;
+      const o = themes.get(t.id);
+      let bx = 0, by = 0;
+      const toward = (q3) => {
+        if (!q3) return;
+        const dx = q3.x - o.x, dy = q3.y - o.y, d = Math.sqrt(dx * dx + dy * dy);
+        if (d > 1e-6) {
+          bx += dx / d;
+          by += dy / d;
+        }
+      };
+      if (t.parentId) toward(themes.get(t.parentId));
+      for (const ch of t.childIds) toward(themes.get(ch));
+      for (const other of model.themes) if (other.id !== t.id && other.codeIds.some((c) => t.codeIds.includes(c))) toward(themes.get(other.id));
+      const bm = Math.sqrt(bx * bx + by * by);
+      const away = bm > 1e-6 ? { x: -bx / bm, y: -by / bm } : { x: 0.8, y: -0.6 };
+      const busy = bm > 1e-6;
+      let w = 0, h = 0;
+      for (const c of mine) {
+        w = Math.max(w, c.w);
+        h = Math.max(h, c.h);
+      }
+      let k = 0, j = 0;
+      while (k < mine.length) {
+        const cap = ringCapacity(t.r, j, w, h);
+        const m = Math.min(cap, mine.length - k);
+        const arc = busy ? 2 * Math.PI - 1.4 : 2 * Math.PI;
+        const step = busy ? Math.min(arc / m, 2 * Math.PI / Math.max(m, 5)) : 2 * Math.PI / m;
+        for (let i2 = 0; i2 < m; i2++, k++) {
+          const c = mine[k];
+          const base = busy ? (i2 - (m - 1) / 2) * step : i2 * step + (j % 2 ? step / 2 : 0);
+          let pos2 = null;
+          for (let tries = 0; tries < 25 && !pos2; tries++) {
+            const a = base + (tries % 2 ? 1 : -1) * Math.ceil(tries / 2) * 0.13;
+            const ca = dcos(a), sa = dsin(a);
+            const ux = away.x * ca - away.y * sa, uy = away.x * sa + away.y * ca;
+            const Rr = t.r + RING_GAP + Math.abs(ux) * c.w / 2 + Math.abs(uy) * c.h / 2 + j * RING_STEP;
+            const p = { x: o.x + Rr * ux, y: o.y + Rr * uy };
+            if (free(p, c)) pos2 = p;
+          }
+          for (let jj = j + 1; jj < j + 40 && !pos2; jj++) {
+            const tries = Math.ceil(2 * Math.PI * (t.r + RING_GAP + jj * RING_STEP) / 30) + 8;
+            for (let q3 = 0; q3 < tries && !pos2; q3++) {
+              const a = base + q3 * GOLDEN;
+              const ca = dcos(a), sa = dsin(a);
+              const ux = away.x * ca - away.y * sa, uy = away.x * sa + away.y * ca;
+              const Rr = t.r + RING_GAP + Math.abs(ux) * c.w / 2 + Math.abs(uy) * c.h / 2 + jj * RING_STEP;
+              const p = { x: o.x + Rr * ux, y: o.y + Rr * uy };
+              if (free(p, c)) pos2 = p;
+            }
+          }
+          place(c, pos2 || { x: o.x + t.r + 60, y: o.y });
+        }
+        j++;
+      }
+    }
+    for (const c of rest.filter((x3) => x3.themeIds.length > 1).sort((a, b) => a.themeIds.length - b.themeIds.length || ids(a.frame, b.frame) || a.order - b.order || ids(a.id, b.id))) {
+      const o = frameCentre(c);
+      let pos2 = free(o, c) ? o : null;
+      for (let jj = 1; jj < 40 && !pos2; jj++) {
+        const Rr = jj * 38;
+        for (let a = -Math.PI / 2; a < 1.5 * Math.PI - 1e-9 && !pos2; a += Math.max(0.08, c.w * 0.6 / Rr)) {
+          const p = { x: o.x + Rr * dcos(a), y: o.y + Rr * dsin(a) };
+          if (free(p, c)) pos2 = p;
+        }
+      }
+      place(c, pos2 || o);
     }
     return { themes, codes, auto };
   }
@@ -13601,14 +13804,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     branchRest: 150
   };
   var restLength = (theme) => 64 + 14 * Math.sqrt(theme.codeIds?.length || 0);
-  var breakLength = (theme) => restLength(theme) + 200 + 10 * Math.sqrt(theme.codeIds?.length || 0);
   var branchBreak = (parent) => 420 + parent.r;
-  function stringGap(themePos, r, chipPos, w, h) {
-    const d = dist(themePos, chipPos);
-    if (d < 1e-6) return -r;
-    const ca = Math.abs(chipPos.x - themePos.x) / d, sa = Math.abs(chipPos.y - themePos.y) / d;
-    return d - r - (ca * w / 2 + sa * h / 2);
-  }
   function themeUnder(themes, pointer, margin = RULES.catchMargin, exclude = null) {
     let best = null, bestGap = Infinity;
     for (const t of themes) {
@@ -13631,26 +13827,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     return best;
   }
-  function stringsInReach(code, at, themes) {
-    const out = /* @__PURE__ */ new Set();
-    for (const id of code.themeIds) {
-      const t = themes.find((x3) => x3.id === id);
-      if (t && stringGap(t.p, t.r, at, code.w, code.h) <= breakLength(t)) out.add(id);
-    }
-    return out;
-  }
   var q = (s) => `“${s}”`;
   function codeDrop(ctx) {
-    const { code, from, at, pointer, themes, inReach = /* @__PURE__ */ new Set(), alt = false, shift = false, partner = null, nameOf = (id) => id } = ctx;
+    const { code, from, at, pointer, themes, shift = false, partner = null, nameOf = (id) => id } = ctx;
     const none = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "none", label: "" };
     if (dist(from, at) < RULES.smallMove) return none;
     const hover = themeUnder(themes, pointer);
     const current = code.themeIds;
-    const snapped = alt ? [] : current.filter((id) => {
-      if (!inReach.has(id) || id === hover?.id) return false;
-      const t = themes.find((x3) => x3.id === id);
-      return t && stringGap(t.p, t.r, at, code.w, code.h) > breakLength(t);
-    });
     if (hover) {
       const member = current.includes(hover.id);
       if (shift) {
@@ -13658,16 +13841,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (member && !untie.length) return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
         return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: "move", label: `Move to ${q(nameOf(hover.id))}` };
       }
-      if (member) {
-        if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: "untie", label: `Take out of ${snapped.map((id) => q(nameOf(id))).join(" and ")}` };
-        return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
-      }
-      const keeps = current.filter((id) => !snapped.includes(id));
-      const outcome = current.length && !keeps.length ? "move" : "add";
-      const label = outcome === "move" ? `Move to ${q(nameOf(hover.id))}` : `Add to ${q(nameOf(hover.id))}${keeps.length ? ` · also in ${keeps.map((id) => q(nameOf(id))).join(", ")}` : ""}`;
-      return { tie: hover.id, untie: snapped, snapped, newThemeWith: null, outcome, label };
+      if (member) return { ...none, outcome: "already", label: `Already in ${q(nameOf(hover.id))}` };
+      const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map((id) => q(nameOf(id))).join(", ")}` : ""}`;
+      return { tie: hover.id, untie: [], snapped: [], newThemeWith: null, outcome: "add", label };
     }
-    if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: "untie", label: `Take out of ${snapped.map((id) => q(nameOf(id))).join(" and ")}` };
     if (partner && code.loose && !current.length) return { ...none, newThemeWith: partner, outcome: "new-theme", label: "Start a new theme" };
     return none;
   }
@@ -13853,8 +14030,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
   function createRenderer({ layer, ink }) {
     const gBranches = ink.querySelector(".tm-branches");
     const gStrings = ink.querySelector(".tm-strings");
+    const gHits = ink.querySelector(".tm-hits");
     const nodes = /* @__PURE__ */ new Map();
     const strings = /* @__PURE__ */ new Map();
+    const hits = /* @__PURE__ */ new Map();
     const branches = /* @__PURE__ */ new Map();
     function bubbleHtml(t) {
       const meta = [plural7(t.codeIds.length, "code", "codes")];
@@ -13889,6 +14068,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       nodes,
       strings,
       branches,
+      hits,
       /**
        * Make the DOM match the model. Returns what appeared and disappeared, so
        * the caller can animate it.
@@ -13956,10 +14136,19 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           p.dataset.theme = s.themeId;
           p.dataset.code = s.codeId;
           strings.set(s.id, p);
+          const h = document.createElementNS(SVG, "path");
+          h.setAttribute("class", "tm-string-hit");
+          h.dataset.theme = s.themeId;
+          h.dataset.code = s.codeId;
+          gHits.appendChild(h);
+          hits.set(s.id, h);
           added.strings.push(s.id);
         }
-        for (const [id, p] of strings) if (!wantS.has(id)) {
+        for (const [id, p] of strings) {
+          if (wantS.has(id)) continue;
           strings.delete(id);
+          hits.get(id)?.remove();
+          hits.delete(id);
           removed.strings.push({ id, el: p });
         }
         const wantB = /* @__PURE__ */ new Set();
@@ -13988,9 +14177,11 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       clear() {
         for (const n of nodes.values()) n.el.remove();
         for (const p of strings.values()) p.remove();
+        for (const p of hits.values()) p.remove();
         for (const p of branches.values()) p.remove();
         nodes.clear();
         strings.clear();
+        hits.clear();
         branches.clear();
       }
     };
@@ -14858,7 +15049,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
        aria-label="Themagic map. Arrow keys move between themes and codes; Space picks one up, Enter puts it down; A adds a code to a theme.">
     <div class="tm-world">
       <svg class="tm-ink" aria-hidden="true" width="1" height="1">
-        <g class="tm-branches"></g><g class="tm-strings"></g>
+        <g class="tm-branches"></g><g class="tm-strings"></g><g class="tm-hits"></g>
         <g class="tm-preview"><path class="tm-ghost-string"></path></g>
         <g class="tm-fx"></g>
       </svg>
@@ -14882,7 +15073,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       <strong>Codes on strings</strong>
       <ul>
         <li>Drag codes from the left onto the map.</li>
-        <li>Drop a code on a theme to <b>tie it on</b>; pull it far away to <b>untie</b> it.</li>
+        <li>Drop a code on a theme to <b>tie it on</b> (it keeps its other themes); right-click a string to <b>untie</b> it.</li>
         <li>Drop one loose code on another to <b>start a theme</b>.</li>
         <li>Rest a theme inside another to make it a <b>subtheme</b>.</li>
         <li>Right-click anything for more; every change can be undone.</li>
@@ -15152,7 +15343,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         const a = { x: tp2.x + (cp2.x - tp2.x) / d * t2.r, y: tp2.y + (cp2.y - tp2.y) / d * t2.r };
         const b = rectEdgeToward(cp2, chipW(c2), chipH(c2), tp2);
         const L = dist(a, b), rest = restLength(t2);
-        path.setAttribute("d", stringPath(a, b, sag(rest, L, plucks.get(s.id), now)));
+        const shape = stringPath(a, b, sag(rest, L, plucks.get(s.id), now));
+        path.setAttribute("d", shape);
+        renderer.hits.get(s.id)?.setAttribute("d", shape);
         path.style.strokeWidth = String(Math.max(0.8, Math.min(2.2, 2.2 * rest / Math.max(L, 1))));
         const snapping = drag?.kind === "code" && drag.id === s.codeId && drag.result?.untie?.includes(s.themeId);
         path.classList.toggle("tm-breaking", !!snapping);
@@ -15276,6 +15469,15 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         applyFocus();
       }
     });
+    let hoverString = null;
+    stage.addEventListener("pointerover", (e) => {
+      const h = e.target.closest?.(".tm-string-hit");
+      const id = h && !drag ? `${h.dataset.theme}|${h.dataset.code}` : null;
+      if (id === hoverString) return;
+      if (hoverString) renderer.strings.get(hoverString)?.classList.remove("tm-string-hover");
+      hoverString = id;
+      if (id) renderer.strings.get(id)?.classList.add("tm-string-hover");
+    });
     function freeze(themeIds, skipCodes = /* @__PURE__ */ new Set()) {
       const affected = new Set(themeIds);
       const ctx = ctxNow();
@@ -15327,6 +15529,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (r) say(`Undone: ${r.label}`);
     }
     function hitOf(el2) {
+      const tie = el2.closest?.(".tm-string-hit");
+      if (tie) return { kind: "string", themeId: tie.dataset.theme, codeId: tie.dataset.code };
       const chip = el2.closest?.(".tm-chip");
       if (chip) return { kind: "chip", id: chip.dataset.codeId };
       const b = el2.closest?.(".tm-bubble");
@@ -15350,7 +15554,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           at: { ...cp },
           grab: w ? { x: w.x - cp.x, y: w.y - cp.y } : { x: 0, y: 0 },
           pointer: w || { ...cp },
-          inReach: stringsInReach(c, cp, themesDisplay()),
           mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
           partner: null,
           partnerCand: null,
@@ -15414,7 +15617,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (d.kind === "code") {
         const c = model.codeById.get(d.id);
         if (!c) return;
-        d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+        d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
         if (overDock) d.result = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: "dock", label: c.themeIds.length ? "Right-click it to take it out of its themes first" : "Take it off the map" };
         if (d.result.tie && !reduced()) {
           const tp = disp(`t:${d.result.tie}`);
@@ -15567,7 +15770,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         commit({ moves: [{ kind: "code", id: c.id, pos: null }], label: `Take ${q2(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
         return;
       }
-      const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+      const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
       const meant = d.result?.tie;
       if (meant && !model.themeById.has(meant)) {
         toast(toasts, "That theme was just removed by a teammate, so the code wasn’t added to it.");
@@ -15617,7 +15820,6 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     const doneText = (r, c) => {
       if (r.outcome === "move") return `Moved ${q2(c.name)} to ${q2(nameOf(r.tie))}`;
       if (r.outcome === "add") return `Added ${q2(c.name)} to ${q2(nameOf(r.tie))}`;
-      if (r.outcome === "untie") return `Took ${q2(c.name)} out of ${r.untie.map((id) => q2(nameOf(id))).join(" and ")}`;
       return r.label;
     };
     function dropTheme(d) {
@@ -16045,6 +16247,13 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           if (c.themeIds.length > 1) items.push({ label: "Remove from all themes", run: () => untieAll(c.id) });
           if (!c.themeIds.length) items.push({ label: "Take off the map", run: () => takeOffMap(c.id) });
         }
+        openMenu(items, x3, y, { returnFocus: renderer.inner(`c:${c.id}`) });
+      } else if (hit.kind === "string") {
+        const c = model.codeById.get(hit.codeId), t = model.themeById.get(hit.themeId);
+        if (!c || !t || !c.themeIds.includes(t.id)) return;
+        const items = [];
+        if (!ro) items.push({ label: `Remove ${q2(c.name)} from ${q2(t.name)}`, danger: true, run: () => untieCode(t.id, c.id) }, { sep: true });
+        items.push({ label: `Inspect ${q2(c.name)}`, run: () => inspector.show("code", c.id) }, { label: `Inspect ${q2(t.name)}`, run: () => inspector.show("theme", t.id) });
         openMenu(items, x3, y, { returnFocus: renderer.inner(`c:${c.id}`) });
       } else if (hit.kind === "bubble") {
         const t = model.themeById.get(hit.id);

@@ -9,7 +9,7 @@
  */
 import { buildModel, familyOf, pathName } from './model.js';
 import { layout, settle, storedPos, restOutside, bounds, clearSpot } from './placement.js';
-import { codeDrop, themeDrop, stringsInReach, restLength, branchBreak, themeUnder, bubbleUnder, RULES } from './rules.js';
+import { codeDrop, themeDrop, restLength, branchBreak, themeUnder, bubbleUnder, RULES } from './rules.js';
 import { createSprings, createLoop, sag, stringPath } from './motion.js';
 import { toWorld, toScreen, zoomAt, panBy, fit, wheel, centreOn, lerpCamera } from './camera.js';
 import { createRenderer } from './render.js';
@@ -36,7 +36,7 @@ const SKELETON = `
        aria-label="Themagic map. Arrow keys move between themes and codes; Space picks one up, Enter puts it down; A adds a code to a theme.">
     <div class="tm-world">
       <svg class="tm-ink" aria-hidden="true" width="1" height="1">
-        <g class="tm-branches"></g><g class="tm-strings"></g>
+        <g class="tm-branches"></g><g class="tm-strings"></g><g class="tm-hits"></g>
         <g class="tm-preview"><path class="tm-ghost-string"></path></g>
         <g class="tm-fx"></g>
       </svg>
@@ -60,7 +60,7 @@ const SKELETON = `
       <strong>Codes on strings</strong>
       <ul>
         <li>Drag codes from the left onto the map.</li>
-        <li>Drop a code on a theme to <b>tie it on</b>; pull it far away to <b>untie</b> it.</li>
+        <li>Drop a code on a theme to <b>tie it on</b> (it keeps its other themes); right-click a string to <b>untie</b> it.</li>
         <li>Drop one loose code on another to <b>start a theme</b>.</li>
         <li>Rest a theme inside another to make it a <b>subtheme</b>.</li>
         <li>Right-click anything for more; every change can be undone.</li>
@@ -307,7 +307,9 @@ export function initThemagic(state) {
       const a = { x: tp.x + (cp.x - tp.x) / d * t.r, y: tp.y + (cp.y - tp.y) / d * t.r };
       const b = rectEdgeToward(cp, chipW(c), chipH(c), tp);
       const L = dist(a, b), rest = restLength(t);
-      path.setAttribute('d', stringPath(a, b, sag(rest, L, plucks.get(s.id), now)));
+      const shape = stringPath(a, b, sag(rest, L, plucks.get(s.id), now));
+      path.setAttribute('d', shape);
+      renderer.hits.get(s.id)?.setAttribute('d', shape);
       path.style.strokeWidth = String(Math.max(0.8, Math.min(2.2, 2.2 * rest / Math.max(L, 1))));
       const snapping = drag?.kind === 'code' && drag.id === s.codeId && drag.result?.untie?.includes(s.themeId);
       path.classList.toggle('tm-breaking', !!snapping);
@@ -410,6 +412,16 @@ export function initThemagic(state) {
     hoverTimer = setTimeout(() => { if (!drag) { hoverKey = key; applyFocus(); } }, 140);
   });
   stage.addEventListener('pointerleave', () => { clearTimeout(hoverTimer); if (hoverKey) { hoverKey = null; applyFocus(); } });
+  // A string under the pointer lights up (right-click it to untie).
+  let hoverString = null;
+  stage.addEventListener('pointerover', (e) => {
+    const h = e.target.closest?.('.tm-string-hit');
+    const id = h && !drag ? `${h.dataset.theme}|${h.dataset.code}` : null;
+    if (id === hoverString) return;
+    if (hoverString) renderer.strings.get(hoverString)?.classList.remove('tm-string-hover');
+    hoverString = id;
+    if (id) renderer.strings.get(id)?.classList.add('tm-string-hover');
+  });
 
   // ── Saving a gesture ──
   /** Fix automatically placed things in place (housekeeping, not an undo step), so they never jump. */
@@ -471,6 +483,8 @@ export function initThemagic(state) {
 
   // ── Dragging on the map ──
   function hitOf(el) {
+    const tie = el.closest?.('.tm-string-hit');
+    if (tie) return { kind: 'string', themeId: tie.dataset.theme, codeId: tie.dataset.code };
     const chip = el.closest?.('.tm-chip');
     if (chip) return { kind: 'chip', id: chip.dataset.codeId };
     const b = el.closest?.('.tm-bubble');
@@ -489,7 +503,7 @@ export function initThemagic(state) {
       if (!c || !cp) return false;
       drag = {
         kind: 'code', id: c.id, keyboard, from: { ...cp }, at: { ...cp }, grab: w ? { x: w.x - cp.x, y: w.y - cp.y } : { x: 0, y: 0 },
-        pointer: w || { ...cp }, inReach: stringsInReach(c, cp, themesDisplay()), mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
+        pointer: w || { ...cp }, mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
         partner: null, partnerCand: null, partnerSince: 0, result: null, release: hold(), screen: startLocal, lastAt: { ...cp }, tilt: 0,
       };
     } else if (hit.kind === 'bubble') {
@@ -535,7 +549,7 @@ export function initThemagic(state) {
     if (d.kind === 'code') {
       const c = model.codeById.get(d.id);
       if (!c) return;
-      d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+      d.result = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
       if (overDock) d.result = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: 'dock', label: c.themeIds.length ? 'Right-click it to take it out of its themes first' : 'Take it off the map' };
       // A slight magnetic pull towards the theme it would tie to.
       if (d.result.tie && !reduced()) {
@@ -663,7 +677,7 @@ export function initThemagic(state) {
       commit({ moves: [{ kind: 'code', id: c.id, pos: null }], label: `Take ${q(c.name)} off the map` }, { announceText: `${c.name} taken off the map` });
       return;
     }
-    const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), inReach: d.inReach, alt: d.mods.alt, shift: d.mods.shift, partner: d.partner, nameOf });
+    const r = codeDrop({ code: c, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), shift: d.mods.shift, partner: d.partner, nameOf });
     // The theme it was about to go into has just been removed (a teammate): say so, change nothing.
     const meant = d.result?.tie;
     if (meant && !model.themeById.has(meant)) { fx.toast(toasts, 'That theme was just removed by a teammate, so the code wasn\u2019t added to it.'); return; }
@@ -704,7 +718,6 @@ export function initThemagic(state) {
   const doneText = (r, c) => {
     if (r.outcome === 'move') return `Moved ${q(c.name)} to ${q(nameOf(r.tie))}`;
     if (r.outcome === 'add') return `Added ${q(c.name)} to ${q(nameOf(r.tie))}`;
-    if (r.outcome === 'untie') return `Took ${q(c.name)} out of ${r.untie.map(id => q(nameOf(id))).join(' and ')}`;
     return r.label;
   };
 
@@ -1058,6 +1071,14 @@ export function initThemagic(state) {
         if (c.themeIds.length > 1) items.push({ label: 'Remove from all themes', run: () => untieAll(c.id) });
         if (!c.themeIds.length) items.push({ label: 'Take off the map', run: () => takeOffMap(c.id) });
       }
+      openMenu(items, x, y, { returnFocus: renderer.inner(`c:${c.id}`) });
+    } else if (hit.kind === 'string') {
+      // Right-click a string: untie that code from that theme.
+      const c = model.codeById.get(hit.codeId), t = model.themeById.get(hit.themeId);
+      if (!c || !t || !c.themeIds.includes(t.id)) return;
+      const items = [];
+      if (!ro) items.push({ label: `Remove ${q(c.name)} from ${q(t.name)}`, danger: true, run: () => untieCode(t.id, c.id) }, { sep: true });
+      items.push({ label: `Inspect ${q(c.name)}`, run: () => inspector.show('code', c.id) }, { label: `Inspect ${q(t.name)}`, run: () => inspector.show('theme', t.id) });
       openMenu(items, x, y, { returnFocus: renderer.inner(`c:${c.id}`) });
     } else if (hit.kind === 'bubble') {
       const t = model.themeById.get(hit.id);

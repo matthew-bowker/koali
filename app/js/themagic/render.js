@@ -15,8 +15,10 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export function createRenderer({ layer, ink }) {
   const gBranches = ink.querySelector('.tm-branches');
   const gStrings = ink.querySelector('.tm-strings');
+  const gHits = ink.querySelector('.tm-hits');
   const nodes = new Map();   // key ('t:id' | 'c:id') → { el, inner, sig }
   const strings = new Map(); // string id → path
+  const hits = new Map();    // string id → a wide, invisible path over it (right-click a string)
   const branches = new Map();
 
   function bubbleHtml(t) {
@@ -52,7 +54,7 @@ export function createRenderer({ layer, ink }) {
   }
 
   return {
-    nodes, strings, branches,
+    nodes, strings, branches, hits,
     /**
      * Make the DOM match the model. Returns what appeared and disappeared, so
      * the caller can animate it.
@@ -119,9 +121,19 @@ export function createRenderer({ layer, ink }) {
         const p = svgPath('tm-string', gStrings);
         p.dataset.theme = s.themeId; p.dataset.code = s.codeId;
         strings.set(s.id, p);
+        const h = document.createElementNS(SVG, 'path');
+        h.setAttribute('class', 'tm-string-hit');
+        h.dataset.theme = s.themeId; h.dataset.code = s.codeId;
+        gHits.appendChild(h);
+        hits.set(s.id, h);
         added.strings.push(s.id);
       }
-      for (const [id, p] of strings) if (!wantS.has(id)) { strings.delete(id); removed.strings.push({ id, el: p }); }
+      for (const [id, p] of strings) {
+        if (wantS.has(id)) continue;
+        strings.delete(id);
+        hits.get(id)?.remove(); hits.delete(id);
+        removed.strings.push({ id, el: p });
+      }
       const wantB = new Set();
       for (const b of model.branches) {
         wantB.add(b.id);
@@ -145,8 +157,9 @@ export function createRenderer({ layer, ink }) {
     clear() {
       for (const n of nodes.values()) n.el.remove();
       for (const p of strings.values()) p.remove();
+      for (const p of hits.values()) p.remove();
       for (const p of branches.values()) p.remove();
-      nodes.clear(); strings.clear(); branches.clear();
+      nodes.clear(); strings.clear(); hits.clear(); branches.clear();
     },
   };
 }

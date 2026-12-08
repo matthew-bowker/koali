@@ -240,7 +240,9 @@ A map tab where codes hang on strings from theme bubbles (`app/js/themagic/`). T
 
 **One operation per gesture**: `ops.editMap({ moves, ties, unties, parents, creates, deletes, label, noUndo })`, one record and one undo step, checked against the current view; parts that no longer apply (a theme a teammate just deleted, a loop) are dropped and reported, never written.
 
-**Membership only changes on purpose** (`themagic/rules.js`): a code ties on only to the theme under the pointer; a string snaps only if it was within reach when the code was picked up and is pulled past its break length; Shift moves, Alt keeps every string; a move under 20 px never changes membership (property-tested); nesting needs a 0.42 s rest inside the other bubble.
+**Membership only changes on purpose** (`themagic/rules.js`): a code ties on only to the theme under the pointer, keeping its other themes; dragging never unties a string, however far (that's done by right-clicking the string or the code, or the details panel); Shift on a theme moves the code there (untying the others); a move under 20 px never changes membership (property-tested); nesting needs a 0.42 s rest inside the other bubble.
+
+**Automatic placement and Arrange** (`placement.js`): each top-level theme family (its own codes in rings, its subthemes hanging below) is a disc. On a fresh map, or with Arrange, families start next to the family they share most codes with and then settle together: related ones pull in until their cores nearly meet (their own codes go round the far side, leaving the near side to the codes they share), nothing overlaps, and a pull to the middle that is four times stronger up and down makes the map wide. Once any theme has been placed, a new one just goes next to its relatives and nothing else moves.
 
 **Teammates' changes during a drag**: `session.hold()` keeps them back (released on drop, cancel, blur, tab switch, or after 15 s); at the drop, `session.refreshNow()` brings in anything waiting before the drop is decided. Undo/redo are ignored mid-drag.
 

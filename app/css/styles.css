@@ -1224,6 +1224,10 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
 /* Strings and branches */
 .tm-string { fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.7; transition: opacity 0.25s; }
 .tm-branch { fill: none; stroke-width: 5; stroke-linecap: round; opacity: 0.45; transition: opacity 0.25s; }
+/* A wide, invisible path over each string, so it's easy to right-click (and it lights up under the pointer). */
+.tm-string-hit { fill: none; stroke: transparent; stroke-width: 14px; vector-effect: non-scaling-stroke; pointer-events: stroke; }
+.tm-dragging .tm-string-hit, .tm-panning .tm-string-hit { pointer-events: none; }
+.tm-string.tm-string-hover { opacity: 1 !important; stroke-width: 3.4px !important; }
 .tm-breaking { opacity: 1; stroke-dasharray: 3 3; animation: tm-flash 0.3s ease-in-out infinite alternate; }
 @keyframes tm-flash { to { opacity: 0.35; } }
 .tm-ghost-string { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 2 7; opacity: 0.9; animation: tm-march 0.5s linear infinite; }

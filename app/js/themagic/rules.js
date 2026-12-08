@@ -3,12 +3,11 @@
  * membership and nesting from a gesture. Everything here is about intent,
  * never about where things happen to have ended up:
  *
- *  - a code ties on only to the theme under the pointer when it's let go;
- *  - a string snaps only if it was within reach when the code was picked up
- *    and is stretched past its break length now (a long string made
- *    elsewhere never snaps by accident);
- *  - Shift on a theme moves the code there (untying the others); Alt keeps
- *    every string however far;
+ *  - a code ties on only to the theme under the pointer when it's let go,
+ *    keeping every string it already has (a code can be in several themes);
+ *  - dragging never unties a string, however far: that's done on purpose
+ *    (right-click the string, the code's menu, the details panel), or by
+ *    Shift-dropping on a theme, which moves the code there (untying the others);
  *  - a move of under 20px never changes anything;
  *  - a theme becomes a subtheme only after resting inside another bubble,
  *    and leaves its parent only when its branch is pulled far.
@@ -25,8 +24,6 @@ export const RULES = {
 
 /** Slack string length: from the bubble's edge to the chip's edge. Grows with the theme. */
 export const restLength = (theme) => 64 + 14 * Math.sqrt(theme.codeIds?.length || 0);
-/** Past this, a string snaps. */
-export const breakLength = (theme) => restLength(theme) + 200 + 10 * Math.sqrt(theme.codeIds?.length || 0);
 /** Past this, a subtheme's branch snaps. */
 export const branchBreak = (parent) => 420 + parent.r;
 
@@ -61,16 +58,6 @@ export function bubbleUnder(themes, pointer, exclude = null) {
   return best;
 }
 
-/** Which of a code's strings were within reach when it was picked up (only these can snap). */
-export function stringsInReach(code, at, themes) {
-  const out = new Set();
-  for (const id of code.themeIds) {
-    const t = themes.find(x => x.id === id);
-    if (t && stringGap(t.p, t.r, at, code.w, code.h) <= breakLength(t)) out.add(id);
-  }
-  return out;
-}
-
 const q = (s) => `“${s}”`;
 
 /**
@@ -78,24 +65,18 @@ const q = (s) => `“${s}”`;
  * @param ctx.code      { id, themeIds, loose, w, h }
  * @param ctx.from      chip centre at pickup;  ctx.at: chip centre now;  ctx.pointer: world pointer
  * @param ctx.themes    [{ id, r, p, codeIds }] with display positions
- * @param ctx.inReach   Set from stringsInReach at pickup
- * @param ctx.alt, ctx.shift
+ * @param ctx.shift     Shift held: move to the theme under the pointer (untie the others)
  * @param ctx.partner   a loose code the pointer has rested on (only for loose codes), or null
  * @param ctx.nameOf    theme id → name
  * @returns { tie, untie, snapped, newThemeWith, outcome, label }
- *   outcome: 'none' | 'add' | 'move' | 'already' | 'untie' | 'new-theme'
+ *   outcome: 'none' | 'add' | 'move' | 'already' | 'new-theme'
  */
 export function codeDrop(ctx) {
-  const { code, from, at, pointer, themes, inReach = new Set(), alt = false, shift = false, partner = null, nameOf = (id) => id } = ctx;
+  const { code, from, at, pointer, themes, shift = false, partner = null, nameOf = (id) => id } = ctx;
   const none = { tie: null, untie: [], snapped: [], newThemeWith: null, outcome: 'none', label: '' };
   if (dist(from, at) < RULES.smallMove) return none;
   const hover = themeUnder(themes, pointer);
   const current = code.themeIds;
-  const snapped = alt ? [] : current.filter(id => {
-    if (!inReach.has(id) || id === hover?.id) return false;
-    const t = themes.find(x => x.id === id);
-    return t && stringGap(t.p, t.r, at, code.w, code.h) > breakLength(t);
-  });
   if (hover) {
     const member = current.includes(hover.id);
     if (shift) {
@@ -103,17 +84,10 @@ export function codeDrop(ctx) {
       if (member && !untie.length) return { ...none, outcome: 'already', label: `Already in ${q(nameOf(hover.id))}` };
       return { tie: member ? null : hover.id, untie, snapped: untie, newThemeWith: null, outcome: 'move', label: `Move to ${q(nameOf(hover.id))}` };
     }
-    if (member) {
-      if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: 'untie', label: `Take out of ${snapped.map(id => q(nameOf(id))).join(' and ')}` };
-      return { ...none, outcome: 'already', label: `Already in ${q(nameOf(hover.id))}` };
-    }
-    const keeps = current.filter(id => !snapped.includes(id));
-    const outcome = current.length && !keeps.length ? 'move' : 'add';
-    const label = outcome === 'move' ? `Move to ${q(nameOf(hover.id))}`
-      : `Add to ${q(nameOf(hover.id))}${keeps.length ? ` · also in ${keeps.map(id => q(nameOf(id))).join(', ')}` : ''}`;
-    return { tie: hover.id, untie: snapped, snapped, newThemeWith: null, outcome, label };
+    if (member) return { ...none, outcome: 'already', label: `Already in ${q(nameOf(hover.id))}` };
+    const label = `Add to ${q(nameOf(hover.id))}${current.length ? ` · also in ${current.map(id => q(nameOf(id))).join(', ')}` : ''}`;
+    return { tie: hover.id, untie: [], snapped: [], newThemeWith: null, outcome: 'add', label };
   }
-  if (snapped.length) return { tie: null, untie: snapped, snapped, newThemeWith: null, outcome: 'untie', label: `Take out of ${snapped.map(id => q(nameOf(id))).join(' and ')}` };
   if (partner && code.loose && !current.length) return { ...none, newThemeWith: partner, outcome: 'new-theme', label: 'Start a new theme' };
   return none;
 }
