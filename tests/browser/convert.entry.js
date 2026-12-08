@@ -142,7 +142,7 @@ async function run() {
   w.document.getElementById('btn-open-project').click();
   await waitFor(() => w.document.getElementById('cv-go'));
   const offer = w.document.getElementById('modal-content').textContent.replace(/\s+/g, ' ');
-  check('the update is offered with a summary', /Update “Old project”/.test(offer) && /All 8 coded passages will be in place/.test(offer), offer.slice(0, 400));
+  check('the update is offered with a summary', /Update “Old project”/.test(offer) && /All 8 coded passages will stay highlighted on the same words as before/.test(offer), offer.slice(0, 400));
   check('the old project is untouched until confirmed', (await paths(root)).includes('koali.json'));
   w.document.getElementById('cv-go').click();
   await waitFor(() => w.document.getElementById('cv-ok'), 60000);

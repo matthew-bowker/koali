@@ -8394,7 +8394,7 @@ ${serializeElement(root)}
         lockWhileSaving(state2, false);
         const s = prepared.summary;
         const points = [];
-        points.push(s.passages === s.placed ? s.passages > 1 ? `All ${s.passages} coded passages will be in place.` : s.passages === 1 ? "The coded passage will be in place." : "There are no coded passages yet." : `${s.placed} of ${plural5(s.passages, "coded passage", "coded passages")} will be in place.`);
+        points.push(passagesPoint(s));
         if (s.check) points.push(`${plural5(s.check, "passage appears", "passages appear")} more than once in ${s.check === 1 ? "its document" : "their documents"}, so Koali will use the closest match. ${s.check === 1 ? "It’s" : "They’re"} listed under <strong>Needs checking</strong> in Explorer.`);
         if (s.unplaced) points.push(`${plural5(s.unplaced, "passage", "passages")} couldn’t be found in ${s.unplaced === 1 ? "its document" : "their documents"}. ${s.unplaced === 1 ? "It’s" : "They’re"} kept, listed under <strong>Needs checking</strong>.`);
         const WHY = {
@@ -8447,6 +8447,18 @@ ${serializeElement(root)}
         });
       })();
     });
+  }
+  function passagesPoint(s) {
+    const exact = s.placed - (s.check || 0);
+    if (!s.passages) return "There are no coded passages yet.";
+    if (exact === s.passages) {
+      return s.passages === 1 ? "Your coded passage will stay highlighted on the same words as before." : `All ${s.passages} coded passages will stay highlighted on the same words as before.`;
+    }
+    if (exact === 0) {
+      return s.passages === 1 ? "Your coded passage needs a check after the update:" : `All ${s.passages} coded passages need a check after the update:`;
+    }
+    const rest = s.passages - exact;
+    return `${exact} of ${plural5(s.passages, "coded passage", "coded passages")} will stay highlighted on the same words as before. ${rest === 1 ? "The other one needs" : `The other ${rest} need`} a check:`;
   }
   function showConversionReport(state2, { summary: s, backup: backup2, late = 0 }) {
     const points = [];

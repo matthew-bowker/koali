@@ -12,6 +12,7 @@ import { createEngine } from '../app/js/sync/engine.js';
 import { createJournalIO } from '../app/js/sync/journal-io.js';
 import { createProjector } from '../app/js/sync/projection.js';
 import { readPath } from '../app/js/sync/fs.js';
+import { passagesPoint } from '../app/js/components/convert-dialog.js';
 
 const g = (n) => `ffffffff-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ME = { id: g(900), displayName: 'Matt' };
@@ -181,4 +182,14 @@ test('a conversion interrupted before the commit point runs again cleanly', asyn
   assert.equal((await detectFolder(root)).kind, 'v2');
   const v = await openConverted(root);
   assert.equal(Object.values(v.codings).flatMap(c => c.segments).length, 3);
+});
+
+test('the update dialog says plainly whether highlights stay on the same words', () => {
+  assert.equal(passagesPoint({ passages: 0, placed: 0, check: 0 }), 'There are no coded passages yet.');
+  assert.equal(passagesPoint({ passages: 1, placed: 1, check: 0 }), 'Your coded passage will stay highlighted on the same words as before.');
+  assert.equal(passagesPoint({ passages: 8, placed: 8, check: 0 }), 'All 8 coded passages will stay highlighted on the same words as before.');
+  // A passage whose text appears more than once is a guess, so it isn't counted as staying put.
+  assert.equal(passagesPoint({ passages: 8, placed: 8, check: 1 }), '7 of 8 coded passages will stay highlighted on the same words as before. The other one needs a check:');
+  assert.equal(passagesPoint({ passages: 8, placed: 6, check: 1 }), '5 of 8 coded passages will stay highlighted on the same words as before. The other 3 need a check:');
+  assert.equal(passagesPoint({ passages: 1, placed: 0, check: 0 }), 'Your coded passage needs a check after the update:');
 });
