@@ -128,8 +128,10 @@ export function mapToSvg(model, pos, { area = null, background = 'white', counts
     parts.push(`<g><circle cx="${p.x}" cy="${p.y + 4}" r="${t.r}" fill="#000" fill-opacity="0.08"/>`
       + `<circle cx="${p.x}" cy="${p.y}" r="${t.r}" fill="url(#${grad(fill)})" stroke="${color}" stroke-width="1.5"/>`);
     for (const l of lines) { parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x(l)}</text>`); ty += fs * 1.2; }
-    if (meta) { parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x(meta)}</text>`); ty += 15; }
-    if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="10.5" font-style="italic" fill="${ink}" fill-opacity="0.8">${x(`(${t.note})`)}</text>`);
+    // Small lines fit the bubble (a subtheme's bubble is small): never wider than about its width.
+    const fit = (text, size) => Math.max(7, Math.min(size, (t.r * 1.8) / (text.length * 0.52)));
+    if (meta) { parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit(meta, 11).toFixed(1)}" fill="${ink}" fill-opacity="0.8">${x(meta)}</text>`); ty += 15; }
+    if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit(`(${t.note})`, 10.5).toFixed(1)}" font-style="italic" fill="${ink}" fill-opacity="0.8">${x(`(${t.note})`)}</text>`);
     parts.push('</g>');
   }
   // Chips.

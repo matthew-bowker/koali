@@ -15248,11 +15248,12 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x2(l)}</text>`);
         ty += fs * 1.2;
       }
+      const fit2 = (text, size) => Math.max(7, Math.min(size, t.r * 1.8 / (text.length * 0.52)));
       if (meta) {
-        parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
+        parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit2(meta, 11).toFixed(1)}" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
         ty += 15;
       }
-      if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="10.5" font-style="italic" fill="${ink}" fill-opacity="0.8">${x2(`(${t.note})`)}</text>`);
+      if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit2(`(${t.note})`, 10.5).toFixed(1)}" font-style="italic" fill="${ink}" fill-opacity="0.8">${x2(`(${t.note})`)}</text>`);
       parts.push("</g>");
     }
     for (const c of model.codes) {
