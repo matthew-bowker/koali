@@ -545,14 +545,15 @@ export function initThemagic(state) {
 
   // ── Saving a gesture ──
   /** Fix automatically placed things in place (housekeeping, not an undo step), so they never jump. */
-  function freeze(themeIds, skipCodes = new Set()) {
-    const affected = new Set(themeIds);
+  function freeze() {
+    // Everything Koali placed automatically, including what this gesture is about to write: then nothing
+    // anyone didn't touch moves, and undo has a place to put back what the gesture moves. Once per item.
     const ctx = ctxNow();
     const moves = [];
     // Written as `apos`: a place anyone sets (`pos`) always wins over it, whatever the timing.
     for (const t of model.themes) if (lay.auto.themes.has(t.id)) moves.push({ kind: 'theme', id: t.id, auto: true, pos: storedPos('theme', t.id, lay.themes.get(t.id), ctx) });
     for (const c of model.codes) {
-      if (!c.onMap || skipCodes.has(c.id) || !lay.auto.codes.has(c.id) || !c.themeIds.some(t => affected.has(t))) continue;
+      if (!c.onMap || !lay.auto.codes.has(c.id)) continue;
       moves.push({ kind: 'code', id: c.id, auto: true, pos: storedPos('code', c.id, lay.codes.get(c.id), ctx) });
     }
     if (moves.length) session()?.ops.editMap({ moves, label: 'Fix the map layout', noUndo: true });
@@ -579,7 +580,8 @@ export function initThemagic(state) {
     const s = session();
     if (!s) return null;
     freshen();
-    freeze(freezeThemes, skipCodes);
+    void freezeThemes; void skipCodes;
+    freeze();
     const r = s.ops.editMap(change);
     if (!r) return null;
     if (r.dropped.length) {
@@ -626,7 +628,7 @@ export function initThemagic(state) {
       const cp = disp(`c:${hit.id}`);
       if (!c || !cp) return false;
       drag = {
-        kind: 'code', id: c.id, keyboard, from: { ...cp }, at: { ...cp }, grab: w ? { x: w.x - cp.x, y: w.y - cp.y } : { x: 0, y: 0 },
+        kind: 'code', id: c.id, keyboard, themesAtPickup: [...c.themeIds], from: { ...cp }, at: { ...cp }, grab: w ? { x: w.x - cp.x, y: w.y - cp.y } : { x: 0, y: 0 },
         pointer: w || { ...cp }, mods: { alt: !!mods?.altKey, shift: !!mods?.shiftKey },
         partner: null, partnerCand: null, partnerSince: 0, result: null, release: hold(), screen: startLocal, lastAt: { ...cp }, tilt: 0,
       };
@@ -740,6 +742,8 @@ export function initThemagic(state) {
   }
 
   const groupCodes = (d) => d.members.filter(m => m.kind === 'code').map(m => model.codeById.get(m.id)).filter(Boolean);
+  /** The themes a group carries (selected ones and their subthemes): never somewhere to drop it. */
+  const carriedThemes = (d) => new Set(d.members.filter(m => m.kind === 'theme').flatMap(m => familyOf(model, m.id)));
   function previewGroup(d) {
     const codes = groupCodes(d), themeCount = d.members.filter(m => m.kind === 'theme').length;
     const overDock = !d.keyboard && d.client && isOverDock(d.client);
@@ -747,7 +751,7 @@ export function initThemagic(state) {
       const ok = !themeCount && codes.length && codes.every(c => !c.themeIds.length);
       d.result = { tie: null, adds: [], unties: [], outcome: ok ? 'dock' : 'refused', label: ok ? `Take ${codes.length === 1 ? 'it' : `the ${codes.length} codes`} off the map` : 'Only codes that aren\u2019t in a theme can go back to the list' };
     } else {
-      d.result = groupDrop({ codes, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, nameOf });
+      d.result = groupDrop({ codes, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), exclude: carriedThemes(d), move: d.mods.alt, nameOf });
     }
     for (const t of model.themes) renderer.nodes.get(`t:${t.id}`)?.el.classList.toggle('tm-target', t.id === d.result.tie);
     const dx = d.at.x - d.from.x, dy = d.at.y - d.from.y;
@@ -856,6 +860,13 @@ export function initThemagic(state) {
     const meant = d.result?.tie;
     if (meant && !model.themeById.has(meant)) { fx.toast(toasts, 'That theme was just removed by a teammate, so the code wasn\u2019t added to it.'); return; }
     if (r.outcome === 'new-theme' && r.newThemeWith) { startNewTheme({ codes: [c.id, r.newThemeWith], dropAt: { id: c.id, p: d.at } }); return; }
+    // Moving (Alt) takes it out of the themes it was in when picked up, as the label said: not one a teammate added meanwhile.
+    const kept = r.untie.filter(t => d.themesAtPickup && !d.themesAtPickup.includes(t));
+    if (kept.length) {
+      r.untie = r.untie.filter(t => !kept.includes(t));
+      r.label = `Move to ${q(nameOf(r.tie))}${r.untie.length ? ` · out of ${r.untie.map(t => q(nameOf(t))).join(', ')}` : ''}`;
+      fx.toast(toasts, `A teammate also put ${q(c.name)} in ${kept.map(t => q(nameOf(t))).join(' and ')} meanwhile; that stays.`);
+    }
     const themesAfter = new Set(c.themeIds);
     for (const u of r.untie) themesAfter.delete(u);
     if (r.tie) themesAfter.add(r.tie);
@@ -968,8 +979,10 @@ export function initThemagic(state) {
       takeOffMapMany(codesM.map(c => c.id));
       return;
     }
+    const meant = d.result?.tie;
+    if (meant && !model.themeById.has(meant)) { fx.toast(toasts, 'That theme was just removed by a teammate, so the codes weren\u2019t added to it.'); return; }
     const delta = { x: d.at.x - d.from.x, y: d.at.y - d.from.y };
-    const r = groupDrop({ codes: codesM, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), move: d.mods.alt, nameOf });
+    const r = groupDrop({ codes: codesM, themeCount, from: d.from, at: d.at, pointer: d.pointer, themes: themesDisplay(), exclude: carriedThemes(d), move: d.mods.alt, nameOf });
     const g = groupPlaces(model, lay, live.map(m => ({ key: m.key, from: m.from })), delta);
     const tie = r.tie;
     const themesOf = new Map(model.codes.map(c => [c.id, c.themeIds]));
@@ -991,7 +1004,28 @@ export function initThemagic(state) {
       const clear = () => codesM.every(c => !circleRectPush(tp, T.r, g.codes.get(c.id), c.w, c.h, 24));
       for (let i = 0; i < 80 && !clear(); i++) for (const c of codesM) { const p = g.codes.get(c.id); g.codes.set(c.id, { x: p.x + ux * 12, y: p.y + uy * 12 }); }
     }
-    // A selected chip never comes to rest inside a bubble it isn't on.
+    // Bubbles pushed off others one moved family at a time (never the whole group as one), carrying their codes;
+    // chips nearby make way, and each family's tidying sees where the last one left things.
+    const nudges = new Map();
+    const carried = new Set(model.codes.filter(c => c.themeIds.length && c.themeIds.every(t => g.moved.has(t))).map(c => c.id));
+    const fixed = new Set([...g.selectedCodes, ...carried]); // never nudged: they go where their themes go
+    for (const top of g.tops) {
+      const fam = new Set(familyOf(model, top));
+      const st = settle(model, { themes: g.themes, codes: g.codes }, { movedThemes: fam, fixedCodes: fixed, near: 220 });
+      const np = st.themes.get(top);
+      if (np) {
+        const old = g.themes.get(top), v = { x: np.x - old.x, y: np.y - old.y };
+        for (const fid of fam) { const q2 = g.themes.get(fid); if (q2) g.themes.set(fid, { x: q2.x + v.x, y: q2.y + v.y }); }
+        for (const c of model.codes) {
+          if (!g.codes.has(c.id) || !c.themeIds.some(t => fam.has(t))) continue;
+          if (g.selectedCodes.has(c.id)) { const ts = themesOf.get(c.id) || []; if (ts.length && ts.every(t => fam.has(t))) { const q2 = g.codes.get(c.id); g.codes.set(c.id, { x: q2.x + v.x, y: q2.y + v.y }); } }
+          else g.codes.set(c.id, frameImplied(c, lay, g.themes)); // followers keep their place relative to their themes
+        }
+      }
+      for (const [id, q2] of st.codes) { nudges.set(id, q2); g.codes.set(id, q2); }
+    }
+    if (!g.tops.length) { const st = settle(model, { themes: g.themes, codes: g.codes }, { fixedCodes: fixed, near: 220 }); for (const [id, q2] of st.codes) { nudges.set(id, q2); g.codes.set(id, q2); } }
+    // Then: a selected chip never comes to rest inside a bubble it isn't on (where the bubbles finally are).
     for (const c of codesM) {
       let p = g.codes.get(c.id);
       for (const t of model.themes) {
@@ -1001,20 +1035,6 @@ export function initThemagic(state) {
       }
       g.codes.set(c.id, p);
     }
-    // Bubbles pushed off others one moved family at a time (never the whole group as one); chips nearby make way.
-    const nudges = new Map();
-    for (const top of g.tops) {
-      const fam = new Set(familyOf(model, top));
-      const st = settle(model, { themes: g.themes, codes: g.codes }, { movedThemes: fam, fixedCodes: g.selectedCodes, near: 220 });
-      const np = st.themes.get(top);
-      if (np) {
-        const old = g.themes.get(top), v = { x: np.x - old.x, y: np.y - old.y };
-        for (const fid of fam) { const q2 = g.themes.get(fid); if (q2) g.themes.set(fid, { x: q2.x + v.x, y: q2.y + v.y }); }
-        for (const c of codesM) { const ts = themesOf.get(c.id) || []; if (ts.length && ts.every(t => fam.has(t))) { const q2 = g.codes.get(c.id); g.codes.set(c.id, { x: q2.x + v.x, y: q2.y + v.y }); } }
-      }
-      for (const [id, q2] of st.codes) nudges.set(id, q2);
-    }
-    if (!g.tops.length) { const st = settle(model, { themes: g.themes, codes: g.codes }, { fixedCodes: g.selectedCodes, near: 220 }); for (const [id, q2] of st.codes) nudges.set(id, q2); }
     const ctx = { themePos: g.themes, parentOf: new Map(model.themes.map(t => [t.id, t.parentId])), themesOf };
     const moves = [];
     for (const id of g.tops) { moves.push({ kind: 'theme', id, pos: storedPos('theme', id, g.themes.get(id), ctx) }); pins.set(`t:${id}`, g.themes.get(id)); }
@@ -1178,7 +1198,7 @@ export function initThemagic(state) {
   /** A free spot for a code just outside a theme, starting from the side it's on, clear of `taken`. */
   function placeNear(themeId, c, taken) {
     const tp = lay.themes.get(themeId), t = model.themeById.get(themeId);
-    const cur = disp(`c:${c.id}`);
+    const cur = disp(`c:${c.id}`) || (c.onMap ? lay.codes.get(c.id) : null); // (folded into a collapsed theme: no display)
     let a = cur && c.onMap ? Math.atan2(cur.y - tp.y, cur.x - tp.x) : 0.5;
     for (let ring = 0; ring < 8; ring++) {
       for (let k = 0; k < 26; k++) {

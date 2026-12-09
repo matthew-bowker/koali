@@ -103,3 +103,28 @@ test('saving the image as on screen: collapsed themes say what they hold, and no
   assert.ok(svg.includes('not shown') && svg.includes('<desc>') && !/>debt</.test(svg) && />pay</.test(svg));
   new DOMParser().parseFromString(svg, 'image/svg+xml');
 });
+
+test('arranging nested subthemes: no bubble lands on another, at any depth or width', () => {
+  for (const [kids, grand] of [[2, 2], [3, 3], [4, 4], [16, 0], [24, 0], [5, 5]]) {
+    const themes = [t('root', [])];
+    for (let i = 0; i < kids; i++) {
+      themes.push(t(`k${i}`, [], 'root'));
+      for (let j = 0; j < grand; j++) themes.push(t(`k${i}g${j}`, [], `k${i}`));
+    }
+    const m = buildModel({ codes: [], themes });
+    const lay = layout(m, { held: false });
+    const list = m.themes;
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = lay.themes.get(list[i].id), b = lay.themes.get(list[j].id);
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= list[i].r + list[j].r, `${kids}x${grand}: ${list[i].id} on ${list[j].id}`);
+    }
+  }
+});
+
+test('a group never offers to drop into a theme it is carrying', () => {
+  const themes = [{ id: 'carried', r: 60, p: { x: 0, y: 0 } }, { id: 'other', r: 60, p: { x: 400, y: 0 } }];
+  const codes = [{ id: 'kin', themeIds: [] }];
+  const r = groupDrop({ codes, themeCount: 1, from: { x: 0, y: 200 }, at: { x: 0, y: 0 }, pointer: { x: 0, y: 0 }, themes, exclude: new Set(['carried']), nameOf: (id) => id });
+  assert.equal(r.outcome, 'move');
+  assert.ok(!/select only codes/.test(r.label), r.label);
+});

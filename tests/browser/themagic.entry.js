@@ -1405,8 +1405,105 @@ async function run() {
   const p95 = times[Math.floor(times.length * 0.95)];
   check(`dragging there stays smooth (95th percentile ${p95.toFixed(1)} ms per move)`, p95 < 32, `${p95.toFixed(1)} ms`);
 
-  for (const c of [ann, bob, big]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
-  for (const c of [ann, bob, big]) await c.s()?.close();
+  // ── A fresh map (nothing placed yet): moves come back on undo, groups carry their codes, nothing else moves ──
+  const franFolder = memDir('Fresh');
+  const fran = await computer('fran', 'Fran', franFolder);
+  const f = await seed(fran, fixtures);
+  await openTab(fran);
+  fran.d.querySelector('.tm-hint-ok')?.click();
+  {
+    const fid = f.ids;
+    const fT = (n) => themeNamed(fran, n);
+    const shown = (k) => { const p = fran.tm().displayOf(k); return p ? { x: Math.round(p.x), y: Math.round(p.y) } : null; };
+    const keys = () => [...fran.tm().model.codes.filter(c => c.onMap).map(c => `c:${c.id}`), ...fran.tm().model.themes.map(t => `t:${t.id}`)];
+    const snapshot = () => Object.fromEntries(keys().map(k => [k, shown(k)]));
+    const moved = (a, b) => Object.keys(a).filter(k => b[k] && (Math.abs(a[k].x - b[k].x) > 2 || Math.abs(a[k].y - b[k].y) > 2));
+    const fUndo = () => press(fran, fran.d.body, 'z', { ctrlKey: true });
+    fran.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(fran);
+    // Move a code that Koali placed, then undo: everything is back where it was.
+    const s0 = snapshot();
+    const d0 = at(fran, `c:${fid.debt}`);
+    await drag(fran, d0, off(d0, 70, 50));
+    fUndo(); await settle(fran);
+    check('on a fresh map, undoing a move puts everything back where it was', !moved(s0, snapshot()).length, moved(s0, snapshot()).join(','));
+    // Select a theme and its codes and drag them: the codes come along, exactly.
+    const money = fT('Money worries');
+    const tapF = (k, o = {}) => { const p = at(fran, k); ptr(fran, 'pointerdown', p.x, p.y, o); ptr(fran, 'pointerup', p.x, p.y, o); };
+    tapF(`t:${money.id}`); tapF(`c:${fid.rent}`, { shift: true }); tapF(`c:${fid.debt}`, { shift: true });
+    await settle(fran);
+    const s1 = snapshot();
+    const m0 = at(fran, `t:${money.id}`);
+    await drag(fran, m0, off(m0, 90, 60));
+    const s2 = snapshot();
+    const dv = (k) => ({ x: s2[k].x - s1[k].x, y: s2[k].y - s1[k].y });
+    const same = [`c:${fid.rent}`, `c:${fid.debt}`].every(k => Math.abs(dv(k).x - dv(`t:${money.id}`).x) <= 2 && Math.abs(dv(k).y - dv(`t:${money.id}`).y) <= 2);
+    check('on a fresh map, a theme dragged with its selected codes carries them exactly', same, JSON.stringify([dv(`t:${money.id}`), dv(`c:${fid.rent}`), dv(`c:${fid.debt}`)]));
+    fUndo(); await settle(fran);
+    check('…and undo puts them all back', !moved(s1, snapshot()).length, moved(s1, snapshot()).join(','));
+    press(fran, fran.d.querySelector('.tm-stage'), 'Escape');
+    // Making a theme from two codes moves nothing else.
+    tapF(`c:${fid.rent}`); tapF(`c:${fid.workload}`, { shift: true }); await settle(fran);
+    const s3 = snapshot();
+    const rp = at(fran, `c:${fid.rent}`);
+    fran.d.querySelector(`.tm-chip[data-code-id="${fid.rent}"]`).dispatchEvent(new fran.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rp.x, clientY: rp.y }));
+    [...fran.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Make a theme from these 2 codes/.test(i.textContent))?.click();
+    await sleep(40);
+    const nf = fran.d.querySelector('.tm-name-field input');
+    if (nf) { nf.value = 'Cost of living'; press(fran, nf, 'Enter'); }
+    await settle(fran);
+    const others = moved(s3, snapshot()).filter(k => ![`c:${fid.rent}`, `c:${fid.workload}`].includes(k));
+    check('making a theme from two codes moves nothing else on the map', !!themeNamed(fran, 'Cost of living') && !others.length, others.join(','));
+    fUndo(); await settle(fran);
+  }
+  {
+    // Alt-moving a code: a theme it was put in meanwhile (here by this computer, as a teammate's would arrive) stays.
+    const fid = f.ids;
+    const support = themeNamed(fran, 'Support at work'), time0 = themeNamed(fran, 'Time pressure');
+    press(fran, fran.d.querySelector('.tm-stage'), 'Escape'); press(fran, fran.d.querySelector('.tm-stage'), 'Escape');
+    const a0 = at(fran, `c:${fid.rent}`), b0 = at(fran, `t:${support.id}`);
+    ptr(fran, 'pointerdown', a0.x, a0.y, { alt: true });
+    for (let i = 1; i <= 8; i++) { ptr(fran, 'pointermove', a0.x + (b0.x - a0.x) * i / 8, a0.y + (b0.y - a0.y) * i / 8, { alt: true }); await sleep(16); }
+    fran.ops().addCodesToTheme(time0.id, [fid.rent]);
+    await sleep(60);
+    ptr(fran, 'pointerup', b0.x, b0.y, { alt: true });
+    await settle(fran);
+    const rent = (n) => themeNamed(fran, n).codeIds.includes(fid.rent);
+    check('an Alt-move only takes a code out of the themes it was in when picked up', rent('Support at work') && !rent('Money worries') && rent('Time pressure') && /stays/.test([...fran.d.querySelectorAll('.tm-toast')].map(t => t.textContent).join(' ')));
+    press(fran, fran.d.body, 'z', { ctrlKey: true }); press(fran, fran.d.body, 'z', { ctrlKey: true }); await settle(fran);
+  }
+  {
+    // A group meant for a theme a teammate removes during the drag: says so, moves nothing.
+    const fid = f.ids;
+    const fred = await computer('fred', 'Fred', franFolder);
+    fred.d.getElementById('btn-open-project').click();
+    await waitFor(() => fred.d.getElementById('identity-ok') || (fred.s() && fred.state.get('ui.view') === 'workspace'));
+    fred.d.getElementById('identity-ok')?.click();
+    await waitFor(() => fred.s() && fred.state.get('ui.view') === 'workspace');
+    await sync(fran, fred);
+    const stF = fran.d.querySelector('.tm-stage');
+    const tapF = (k, o = {}) => { const p = at(fran, k); ptr(fran, 'pointerdown', p.x, p.y, o); ptr(fran, 'pointerup', p.x, p.y, o); };
+    tapF(`c:${fid.colleagues}`); await settle(fran);
+    await centre(fran, `c:${fid.head}`); tapF(`c:${fid.head}`, { shift: true }); await settle(fran);
+    fran.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(fran);
+    const picked = [...fran.d.querySelectorAll('.tm-node.tm-selected')].length;
+    const before = JSON.stringify(fran.state.get('themeMap'));
+    const target = themeNamed(fran, 'Time pressure');
+    const a0 = at(fran, `c:${fid.colleagues}`), b0 = at(fran, `t:${target.id}`);
+    ptr(fran, 'pointerdown', a0.x, a0.y);
+    for (let i = 1; i <= 8; i++) { ptr(fran, 'pointermove', a0.x + (b0.x - a0.x) * i / 8, a0.y + (b0.y - a0.y) * i / 8); await sleep(16); }
+    const label = fran.d.querySelector('.tm-label')?.textContent || '';
+    fred.ops().deleteTheme(themeNamed(fred, 'Time pressure').id);
+    await sync(fred, fran); // reaches Fran's computer, held back while she drags
+    ptr(fran, 'pointerup', b0.x, b0.y);
+    await settle(fran);
+    const posNow = JSON.stringify(fran.state.get('themeMap').codes[fid.colleagues] || null);
+    check('a group meant for a theme removed during the drag says so and moves nothing', /Add 2 codes/.test(label) && /removed/.test([...fran.d.querySelectorAll('.tm-toast')].map(t => t.textContent).join(' ')) && posNow === JSON.stringify(JSON.parse(before).codes[fid.colleagues] || null), `picked ${picked} | ${label} | ${posNow}`);
+    press(fran, stF, 'Escape');
+    await fred.s()?.close(); fred.frame.remove();
+  }
+
+  for (const c of [ann, bob, big, fran]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
+  for (const c of [ann, bob, big, fran]) await c.s()?.close();
   document.getElementById('result').textContent = (results.every(r => r.ok) ? 'PASS' : 'FAIL') + ` ${results.filter(r => r.ok).length}/${results.length}\n` +
     results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n');
 }
