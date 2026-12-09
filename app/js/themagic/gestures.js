@@ -8,6 +8,8 @@
  * carries on outside the map, onto the dock, and works with synthetic events
  * in tests.
  */
+import { swallowNextClick } from './menus.js';
+
 const THRESHOLD = 4;
 const TOUCH_SLOP = 12; // after a long touch, a finger can wobble this much as it lifts and still get the menu
 const MOD_SLOP = 12;   // a Shift/⌘/Ctrl click (to select) can wobble this much and still be a click
@@ -15,10 +17,41 @@ const LONG_PRESS_MS = 500;
 
 export function attachGestures(stage, h) {
   let press = null; // { hit, sx, sy, started, pointerId, last }
+  let pinch = null; // two fingers on the map: { pts: Map pointerId → point, last: { d, mid } }
+
+  // Two fingers: pinch to zoom, move together to pan (a second finger landing ends a one-finger pan or lasso).
+  const measure = (a, b) => ({ d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } });
+  function startPinch(e) {
+    const first = press.last, idA = press.pointerId;
+    if (press.mode === 'lasso') h.lassoEnd(first, true);
+    finish();
+    pinch = { pts: new Map([[idA, first], [e.pointerId, local(e)]]) };
+    pinch.last = measure(...pinch.pts.values());
+    document.addEventListener('pointermove', pinchMove, true);
+    document.addEventListener('pointerup', pinchEnd, true);
+    document.addEventListener('pointercancel', pinchEnd, true);
+  }
+  function pinchMove(e) {
+    if (!pinch?.pts.has(e.pointerId)) return;
+    pinch.pts.set(e.pointerId, local(e));
+    const m = measure(...pinch.pts.values());
+    h.pinch?.(m.d / pinch.last.d, m.mid, m.mid.x - pinch.last.mid.x, m.mid.y - pinch.last.mid.y);
+    pinch.last = m;
+  }
+  function pinchEnd(e) {
+    if (!pinch?.pts.has(e?.pointerId)) return;
+    document.removeEventListener('pointermove', pinchMove, true);
+    document.removeEventListener('pointerup', pinchEnd, true);
+    document.removeEventListener('pointercancel', pinchEnd, true);
+    pinch = null;
+  }
 
   const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY }; };
 
   function onDown(e) {
+    if (pinch) return;
+    // A second finger while the first pans, lassoes or hasn't moved yet: a pinch (dragging an item, it's ignored).
+    if (press && e.pointerType === 'touch' && press.pointerType === 'touch' && e.pointerId !== press.pointerId && press.mode !== 'drag') { e.preventDefault(); startPinch(e); return; }
     if (press) {
       // The same pointer pressing again means its release was missed (it happened outside the window): start afresh.
       if (e.pointerId == null || e.pointerId !== press.pointerId) return;
@@ -88,7 +121,7 @@ export function attachGestures(stage, h) {
     const p = local(e);
     const pr = press;
     finish();
-    if (!pr.started) { if (pr.menu) h.context(pr.hit, pr.menu); else h.click(pr.hit, e); return; }
+    if (!pr.started) { if (pr.menu) { swallowNextClick(e.clientX, e.clientY); h.context(pr.hit, pr.menu); } else h.click(pr.hit, e); return; }
     if (pr.mode === 'drag') h.dragEnd(p, e, false);
     else if (pr.mode === 'lasso') h.lassoEnd(p, false);
     else h.panEnd(pr.vx * 16, pr.vy * 16);
@@ -132,6 +165,6 @@ export function attachGestures(stage, h) {
     get active() { return !!press?.started; },
     get mode() { return press?.started ? press.mode : null; },
     /** End whatever is in progress, as if cancelled (the window lost focus mid-drag). */
-    cancel: () => onCancel(),
+    cancel: () => { onCancel(); if (pinch) pinchEnd({ pointerId: [...pinch.pts.keys()][0] }); },
   };
 }

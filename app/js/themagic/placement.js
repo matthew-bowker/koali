@@ -242,7 +242,34 @@ export function layout(model, { held = true } = {}) {
     if (!parent) continue; // (can't happen: parents come first)
     if (held && t.stored) { themes.set(t.id, { x: parent.x + t.stored.x, y: parent.y + t.stored.y }); continue; }
     const o = childOffset(model, model.themeById.get(t.parentId), t, memo);
-    themes.set(t.id, round({ x: parent.x + o.x, y: parent.y + o.y }));
+    let pos = { x: parent.x + o.x, y: parent.y + o.y };
+    // Clear of every bubble placed so far (cousins too): if taken, the nearest free spot round the parent,
+    // further out ring by ring. Plain arithmetic and our own sine, so every computer agrees.
+    const clear = (q) => {
+      for (const [oid, op] of themes) {
+        if (oid === t.id) continue;
+        const ot = model.themeById.get(oid);
+        if (!ot) continue;
+        const need = ot.r + t.r + 24, dx = op.x - q.x, dy = op.y - q.y;
+        if (dx * dx + dy * dy < need * need) return false;
+      }
+      return true;
+    };
+    if (!clear(pos)) {
+      const len = Math.sqrt(o.x * o.x + o.y * o.y) || 1, ux = o.x / len, uy = o.y / len;
+      let found = null;
+      for (let ring = 0; ring < 8 && !found; ring++) {
+        const d = len + ring * (t.r + 40);
+        for (let k = 0; k < 24 && !found; k++) {
+          const a = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
+          const ca = dcos(a), sa = dsin(a);
+          const q = { x: parent.x + d * (ux * ca - uy * sa), y: parent.y + d * (ux * sa + uy * ca) };
+          if (clear(q)) found = q;
+        }
+      }
+      if (found) pos = found;
+    }
+    themes.set(t.id, round(pos));
     auto.themes.add(t.id);
   }
 

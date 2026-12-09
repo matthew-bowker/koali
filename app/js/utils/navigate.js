@@ -15,6 +15,9 @@ export function openPassage(state, { sourceId, codeId = null, segmentId = null }
     const mark = document.querySelector(`#document-viewer .code-highlight[data-segment-id="${escapeAttr(segmentId)}"]`);
     if (mark) {
       mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Keyboard focus goes with you to the passage (not left behind on the tab you came from).
+      if (!mark.hasAttribute('tabindex')) mark.tabIndex = -1;
+      mark.focus({ preventScroll: true });
       mark.classList.add('flash-highlight');
       setTimeout(() => mark.classList.remove('flash-highlight'), 1600);
       return;

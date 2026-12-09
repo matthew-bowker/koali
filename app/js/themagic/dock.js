@@ -4,6 +4,7 @@
  * drag itself is run by index.js).
  */
 import { escapeHtml, escapeAttr, safeColor } from '../utils/html-safety.js';
+import { swallowNextClick } from './menus.js';
 
 export function createDock(root, { onDragStart, onActivate, onContext }) {
   root.innerHTML = `
@@ -116,6 +117,8 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
     if (touch) touchPress = mine;
     let armed = !touch;
     const timer = touch ? setTimeout(() => { armed = true; r.classList.add('tm-dock-armed'); }, 380) : null;
+    // Our own long-touch timer too (iOS sends no menu event): the menu then opens when the finger lifts.
+    const menuTimer = touch ? setTimeout(() => { if (!mine.menu) mine.menu = { clientX: sx, clientY: sy }; }, 500) : null;
     const move = (ev) => {
       if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
       if (ev.pointerType === 'mouse' && ev.buttons === 0) { cleanup(); return; } // the button was let go where we couldn't see
@@ -132,11 +135,11 @@ export function createDock(root, { onDragStart, onActivate, onContext }) {
       if (pid != null && ev?.pointerId != null && ev.pointerId !== pid) return;
       const menu = mine.menu;
       cleanup();
-      if (menu) onContext?.(r.dataset.codeId, menu);
+      if (menu) { swallowNextClick(ev?.clientX ?? menu.clientX, ev?.clientY ?? menu.clientY); onContext?.(r.dataset.codeId, menu); }
     };
     const cleanup = () => {
       if (touchPress === mine) touchPress = null;
-      clearTimeout(timer);
+      clearTimeout(timer); clearTimeout(menuTimer);
       r.classList.remove('tm-dock-armed');
       document.removeEventListener('pointermove', move, true);
       document.removeEventListener('pointerup', up, true);

@@ -219,10 +219,13 @@ export function createInspector(root, { state, actions, readOnly, hold, movedBy 
   }
   function close() {
     release?.(); release = null;
+    const was = current;
+    const hadFocus = root.contains(document.activeElement);
     current = null;
     root.classList.add('hidden');
     root.innerHTML = '';
     actions.closed?.();
+    if (hadFocus) actions.focusBack?.(was); // not to the page: back to what it was about on the map (or the map)
   }
 
   function showGroup() {

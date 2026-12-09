@@ -102,12 +102,12 @@ export function codeDrop(ctx) {
  *   outcome: 'none' | 'move' | 'add' | 'regroup' (Alt) | 'already'
  */
 export function groupDrop(ctx) {
-  const { codes, themeCount = 0, from, at, pointer, themes, move = false, nameOf = (id) => id } = ctx;
+  const { codes, themeCount = 0, from, at, pointer, themes, exclude = null, move = false, nameOf = (id) => id } = ctx;
   const n = codes.length + themeCount;
   const what = [codes.length ? `${codes.length} ${codes.length === 1 ? 'code' : 'codes'}` : '', themeCount ? `${themeCount} ${themeCount === 1 ? 'theme' : 'themes'}` : ''].filter(Boolean).join(' and ');
   const none = { tie: null, adds: [], unties: [], outcome: 'none', label: '' };
   if (dist(from, at) < RULES.smallMove) return none;
-  const under = bubbleUnder(themes, pointer);
+  const under = bubbleUnder(themes, pointer, exclude); // not a theme being carried
   if (!under || themeCount || !codes.length) {
     return { ...none, outcome: 'move', label: `Move ${what || `${n} items`}${under && themeCount && codes.length ? ' (select only codes to add them to a theme)' : ''}` };
   }

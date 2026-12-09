@@ -1066,6 +1066,7 @@ async function run() {
     await settle(ann);
     await centre(ann, `t:${supT().id}`);
     tap(`t:${supT().id}`); await settle(ann);
+    await centre(ann, `c:${ids.weekend}`); // (the details panel now takes room on the right)
     tap(`c:${ids.weekend}`, { shift: true });
     await settle(ann);
     await centre(ann, `t:${supT().id}`);
@@ -1319,6 +1320,96 @@ async function run() {
     ann.d.querySelector('.tab-btn[data-tab="themagic"]').click(); await settle(ann);
     check('no emoji-style arrows in the code tree, the Themes tab or the document list', texts.every(t => !/[▲▶▼]/.test(t)));
   }
+  // ── Regressions from the interface check (keyboard focus, single selections, touch, dialogs, notes) ──
+  {
+    stageEl.focus(); press(ann, stageEl, 'Escape'); press(ann, stageEl, 'Escape');
+    const mt = moneyT();
+    await centre(ann, `t:${mt.id}`);
+    // A click gives the item keyboard focus, so the keys act on it.
+    tap(`t:${mt.id}`); await settle(ann);
+    check('clicking a theme gives it keyboard focus', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+    press(ann, bubble(mt.id), 'c'); await settle(ann);
+    const collapsedNow = !!ann.d.querySelector(`.tm-node[data-key="t:${mt.id}"].tm-collapsed`);
+    press(ann, bubble(mt.id), 'c'); await settle(ann);
+    check('…so C right after the click collapses it', collapsedNow);
+    // Closing the details hands focus back to the item, not the page.
+    tap(`t:${mt.id}`); await settle(ann);
+    ann.d.querySelector('.tm-inspector .tm-insp-close').focus();
+    ann.d.querySelector('.tm-inspector .tm-insp-close').click();
+    await settle(ann);
+    check('closing the details gives focus back to the theme', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.tagName);
+    // ⌘/Ctrl+A from the toolbar selects the map (not the page's text), and says how many.
+    const fit = ann.d.querySelector('[data-act="fit"]');
+    fit.focus();
+    const ev = new ann.w.KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true });
+    fit.dispatchEvent(ev);
+    await sleep(80);
+    const n = ann.d.querySelectorAll('.tm-node.tm-selected').length;
+    check('Ctrl+A from the toolbar selects the whole map and says so', ev.defaultPrevented && n > 1 && new RegExp(`Selected everything: .*\\d`).test(ann.d.querySelector('.tm-live').textContent) && !/nothing/.test(ann.d.querySelector('.tm-live').textContent), ann.d.querySelector('.tm-live').textContent);
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+    // S on one thing shows its details; taking it away closes them; C with only codes picked says so.
+    chip(ids.pay).focus(); press(ann, chip(ids.pay), 's'); await settle(ann);
+    const shows = /Pay/.test(ann.d.querySelector('.tm-inspector:not(.hidden) .tm-insp-name')?.value || '');
+    press(ann, chip(ids.pay), 's'); await settle(ann);
+    check('S on one thing shows its details, and taking it away closes them', shows && ann.d.querySelector('.tm-inspector').classList.contains('hidden'));
+    press(ann, chip(ids.pay), 's'); chip(ids.rent).focus(); press(ann, chip(ids.rent), 's');
+    press(ann, chip(ids.rent), 'c');
+    await sleep(80); // announcements land a moment later
+    check('C with only codes picked says there are no themes to collapse', /No themes picked/.test(ann.d.querySelector('.tm-live').textContent), ann.d.querySelector('.tm-live').textContent);
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+    // Renaming a theme with the keyboard: focus comes back to it.
+    bubble(mt.id).focus(); press(ann, bubble(mt.id), 'F2');
+    await sleep(30);
+    const rn = ann.d.querySelector('.tm-name-field input');
+    if (rn) { rn.value = mt.name; press(ann, rn, 'Enter'); }
+    await settle(ann);
+    check('after renaming a theme with the keyboard, focus is back on it', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+  }
+  {
+    // A long touch's menu survives the click the browser sends when the finger lifts; a tap elsewhere still works.
+    await centre(ann, `c:${ids.head}`);
+    const p0 = at(ann, `c:${ids.head}`);
+    ptr(ann, 'pointerdown', p0.x, p0.y, { type: 'touch' });
+    await sleep(580);
+    ptr(ann, 'pointerup', p0.x, p0.y, { type: 'touch' });
+    chip(ids.head).dispatchEvent(new ann.w.MouseEvent('click', { bubbles: true, cancelable: true, clientX: p0.x, clientY: p0.y }));
+    await sleep(30);
+    check('a long touch’s menu stays open after the click that follows the lift', menuOpen());
+    closeMenu();
+    // Two fingers: spreading them zooms in.
+    const k0 = ann.tm().camera.k, st = stageEl.getBoundingClientRect();
+    const c0 = { x: st.left + st.width / 2, y: st.top + st.height / 2 };
+    let spot = c0;
+    for (let dy = 0; dy < 200 && ann.d.elementFromPoint(spot.x - 40, spot.y) !== stageEl; dy += 20) spot = { x: c0.x, y: c0.y + dy };
+    ptr(ann, 'pointerdown', spot.x - 40, spot.y, { type: 'touch', id: 1 });
+    ptr(ann, 'pointerdown', spot.x + 40, spot.y, { type: 'touch', id: 2 });
+    for (let i = 1; i <= 6; i++) { ptr(ann, 'pointermove', spot.x - 40 - i * 12, spot.y, { type: 'touch', id: 1 }); ptr(ann, 'pointermove', spot.x + 40 + i * 12, spot.y, { type: 'touch', id: 2 }); await sleep(16); }
+    ptr(ann, 'pointerup', spot.x - 112, spot.y, { type: 'touch', id: 1 });
+    ptr(ann, 'pointerup', spot.x + 112, spot.y, { type: 'touch', id: 2 });
+    await settle(ann);
+    check('spreading two fingers zooms the map in', ann.tm().camera.k > k0 * 1.3, `${k0} → ${ann.tm().camera.k}`);
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  }
+  {
+    // The image dialog: focus inside it, Escape closes it, focus back on the Image button.
+    const btn = ann.d.querySelector('[data-act="image"]');
+    btn.focus(); btn.click();
+    await waitFor(() => ann.d.getElementById('tm-img-save'));
+    await sleep(30);
+    const inside = ann.d.activeElement?.name === 'tm-img-format';
+    press(ann, ann.d.activeElement || ann.d.body, 'Escape');
+    await sleep(30);
+    check('the image dialog takes focus, closes on Escape, and gives focus back', inside && !ann.state.get('ui.modal') && ann.d.activeElement === btn, `${inside} ${ann.state.get('ui.modal')} ${ann.d.activeElement?.dataset?.act}`);
+  }
+  {
+    // A new note appears in the Workspace's notes list (all notes went missing from the list and from exports).
+    ann.ops().createNote({ title: 'Collegiality memo' });
+    ann.d.querySelector('.tab-btn[data-tab="workspace"]').click();
+    await sleep(200);
+    check('a new note is listed in the Workspace', (ann.state.get('notes.manifest') || []).every(r => r && r.id) && /Collegiality memo/.test(ann.d.getElementById('note-list')?.textContent || ''), JSON.stringify(ann.state.get('notes.manifest')));
+    undo(ann);
+    ann.d.querySelector('.tab-btn[data-tab="themagic"]').click(); await settle(ann);
+  }
   check('no errors in the selection and collapse checks', !ann.errors.length, ann.errors.join(' | '));
 
   // ── Read-only tab ──
@@ -1405,8 +1496,105 @@ async function run() {
   const p95 = times[Math.floor(times.length * 0.95)];
   check(`dragging there stays smooth (95th percentile ${p95.toFixed(1)} ms per move)`, p95 < 32, `${p95.toFixed(1)} ms`);
 
-  for (const c of [ann, bob, big]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
-  for (const c of [ann, bob, big]) await c.s()?.close();
+  // ── A fresh map (nothing placed yet): moves come back on undo, groups carry their codes, nothing else moves ──
+  const franFolder = memDir('Fresh');
+  const fran = await computer('fran', 'Fran', franFolder);
+  const f = await seed(fran, fixtures);
+  await openTab(fran);
+  fran.d.querySelector('.tm-hint-ok')?.click();
+  {
+    const fid = f.ids;
+    const fT = (n) => themeNamed(fran, n);
+    const shown = (k) => { const p = fran.tm().displayOf(k); return p ? { x: Math.round(p.x), y: Math.round(p.y) } : null; };
+    const keys = () => [...fran.tm().model.codes.filter(c => c.onMap).map(c => `c:${c.id}`), ...fran.tm().model.themes.map(t => `t:${t.id}`)];
+    const snapshot = () => Object.fromEntries(keys().map(k => [k, shown(k)]));
+    const moved = (a, b) => Object.keys(a).filter(k => b[k] && (Math.abs(a[k].x - b[k].x) > 2 || Math.abs(a[k].y - b[k].y) > 2));
+    const fUndo = () => press(fran, fran.d.body, 'z', { ctrlKey: true });
+    fran.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(fran);
+    // Move a code that Koali placed, then undo: everything is back where it was.
+    const s0 = snapshot();
+    const d0 = at(fran, `c:${fid.debt}`);
+    await drag(fran, d0, off(d0, 70, 50));
+    fUndo(); await settle(fran);
+    check('on a fresh map, undoing a move puts everything back where it was', !moved(s0, snapshot()).length, moved(s0, snapshot()).join(','));
+    // Select a theme and its codes and drag them: the codes come along, exactly.
+    const money = fT('Money worries');
+    const tapF = (k, o = {}) => { const p = at(fran, k); ptr(fran, 'pointerdown', p.x, p.y, o); ptr(fran, 'pointerup', p.x, p.y, o); };
+    tapF(`t:${money.id}`); tapF(`c:${fid.rent}`, { shift: true }); tapF(`c:${fid.debt}`, { shift: true });
+    await settle(fran);
+    const s1 = snapshot();
+    const m0 = at(fran, `t:${money.id}`);
+    await drag(fran, m0, off(m0, 90, 60));
+    const s2 = snapshot();
+    const dv = (k) => ({ x: s2[k].x - s1[k].x, y: s2[k].y - s1[k].y });
+    const same = [`c:${fid.rent}`, `c:${fid.debt}`].every(k => Math.abs(dv(k).x - dv(`t:${money.id}`).x) <= 2 && Math.abs(dv(k).y - dv(`t:${money.id}`).y) <= 2);
+    check('on a fresh map, a theme dragged with its selected codes carries them exactly', same, JSON.stringify([dv(`t:${money.id}`), dv(`c:${fid.rent}`), dv(`c:${fid.debt}`)]));
+    fUndo(); await settle(fran);
+    check('…and undo puts them all back', !moved(s1, snapshot()).length, moved(s1, snapshot()).join(','));
+    press(fran, fran.d.querySelector('.tm-stage'), 'Escape');
+    // Making a theme from two codes moves nothing else.
+    tapF(`c:${fid.rent}`); tapF(`c:${fid.workload}`, { shift: true }); await settle(fran);
+    const s3 = snapshot();
+    const rp = at(fran, `c:${fid.rent}`);
+    fran.d.querySelector(`.tm-chip[data-code-id="${fid.rent}"]`).dispatchEvent(new fran.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rp.x, clientY: rp.y }));
+    [...fran.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Make a theme from these 2 codes/.test(i.textContent))?.click();
+    await sleep(40);
+    const nf = fran.d.querySelector('.tm-name-field input');
+    if (nf) { nf.value = 'Cost of living'; press(fran, nf, 'Enter'); }
+    await settle(fran);
+    const others = moved(s3, snapshot()).filter(k => ![`c:${fid.rent}`, `c:${fid.workload}`].includes(k));
+    check('making a theme from two codes moves nothing else on the map', !!themeNamed(fran, 'Cost of living') && !others.length, others.join(','));
+    fUndo(); await settle(fran);
+  }
+  {
+    // Alt-moving a code: a theme it was put in meanwhile (here by this computer, as a teammate's would arrive) stays.
+    const fid = f.ids;
+    const support = themeNamed(fran, 'Support at work'), time0 = themeNamed(fran, 'Time pressure');
+    press(fran, fran.d.querySelector('.tm-stage'), 'Escape'); press(fran, fran.d.querySelector('.tm-stage'), 'Escape');
+    const a0 = at(fran, `c:${fid.rent}`), b0 = at(fran, `t:${support.id}`);
+    ptr(fran, 'pointerdown', a0.x, a0.y, { alt: true });
+    for (let i = 1; i <= 8; i++) { ptr(fran, 'pointermove', a0.x + (b0.x - a0.x) * i / 8, a0.y + (b0.y - a0.y) * i / 8, { alt: true }); await sleep(16); }
+    fran.ops().addCodesToTheme(time0.id, [fid.rent]);
+    await sleep(60);
+    ptr(fran, 'pointerup', b0.x, b0.y, { alt: true });
+    await settle(fran);
+    const rent = (n) => themeNamed(fran, n).codeIds.includes(fid.rent);
+    check('an Alt-move only takes a code out of the themes it was in when picked up', rent('Support at work') && !rent('Money worries') && rent('Time pressure') && /stays/.test([...fran.d.querySelectorAll('.tm-toast')].map(t => t.textContent).join(' ')));
+    press(fran, fran.d.body, 'z', { ctrlKey: true }); press(fran, fran.d.body, 'z', { ctrlKey: true }); await settle(fran);
+  }
+  {
+    // A group meant for a theme a teammate removes during the drag: says so, moves nothing.
+    const fid = f.ids;
+    const fred = await computer('fred', 'Fred', franFolder);
+    fred.d.getElementById('btn-open-project').click();
+    await waitFor(() => fred.d.getElementById('identity-ok') || (fred.s() && fred.state.get('ui.view') === 'workspace'));
+    fred.d.getElementById('identity-ok')?.click();
+    await waitFor(() => fred.s() && fred.state.get('ui.view') === 'workspace');
+    await sync(fran, fred);
+    const stF = fran.d.querySelector('.tm-stage');
+    const tapF = (k, o = {}) => { const p = at(fran, k); ptr(fran, 'pointerdown', p.x, p.y, o); ptr(fran, 'pointerup', p.x, p.y, o); };
+    tapF(`c:${fid.colleagues}`); await settle(fran);
+    await centre(fran, `c:${fid.head}`); tapF(`c:${fid.head}`, { shift: true }); await settle(fran);
+    fran.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(fran);
+    const picked = [...fran.d.querySelectorAll('.tm-node.tm-selected')].length;
+    const before = JSON.stringify(fran.state.get('themeMap'));
+    const target = themeNamed(fran, 'Time pressure');
+    const a0 = at(fran, `c:${fid.colleagues}`), b0 = at(fran, `t:${target.id}`);
+    ptr(fran, 'pointerdown', a0.x, a0.y);
+    for (let i = 1; i <= 8; i++) { ptr(fran, 'pointermove', a0.x + (b0.x - a0.x) * i / 8, a0.y + (b0.y - a0.y) * i / 8); await sleep(16); }
+    const label = fran.d.querySelector('.tm-label')?.textContent || '';
+    fred.ops().deleteTheme(themeNamed(fred, 'Time pressure').id);
+    await sync(fred, fran); // reaches Fran's computer, held back while she drags
+    ptr(fran, 'pointerup', b0.x, b0.y);
+    await settle(fran);
+    const posNow = JSON.stringify(fran.state.get('themeMap').codes[fid.colleagues] || null);
+    check('a group meant for a theme removed during the drag says so and moves nothing', /Add 2 codes/.test(label) && /removed/.test([...fran.d.querySelectorAll('.tm-toast')].map(t => t.textContent).join(' ')) && posNow === JSON.stringify(JSON.parse(before).codes[fid.colleagues] || null), `picked ${picked} | ${label} | ${posNow}`);
+    press(fran, stF, 'Escape');
+    await fred.s()?.close(); fred.frame.remove();
+  }
+
+  for (const c of [ann, bob, big, fran]) check(`no errors on ${c.id}`, c.errors.length === 0, c.errors.join(' | '));
+  for (const c of [ann, bob, big, fran]) await c.s()?.close();
   document.getElementById('result').textContent = (results.every(r => r.ok) ? 'PASS' : 'FAIL') + ` ${results.filter(r => r.ok).length}/${results.length}\n` +
     results.map(r => `${r.ok ? 'ok ' : 'NOT'} ${r.name} ${r.ok ? '' : r.detail}`).join('\n');
 }

@@ -382,7 +382,7 @@ export function createProjector() {
       project: { ...project, users: [...users.values()], independentForMe, coderFilter: filter },
       codes,
       manifest, groups,
-      notesManifest: notesShown.map(n => ({ id: n.id })), items,
+      notesManifest: notesShown.map(({ note }) => ({ id: note.id })), items,
       themes, saved,
       review, coders,
       themeMap: { themes: mapThemes, codes: mapCodes, autoThemes, autoCodes },
