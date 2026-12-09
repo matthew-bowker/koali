@@ -1,7 +1,7 @@
 {
   "name": "koali",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lightweight browser-based qualitative analysis. Bundled to a single file that runs from file:// or any static host.",
   "type": "module",
   "scripts": {
