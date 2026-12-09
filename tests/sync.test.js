@@ -295,3 +295,17 @@ test('undoing the creation of a theme, group or saved query removes it', () => {
   a.history.undo();
   assert.deepEqual(a.view().queries.saved, []);
 });
+
+test('the notes list names every note (the Workspace list, linked notes and REFI-QDA export all read it)', () => {
+  const engine = createEngine({ projectId: g(1), device: 'dev-n', user: g(900), writer: 'w-n' });
+  const projector = createProjector();
+  let cached = null;
+  engine.onChange(() => { cached = null; });
+  const view = () => cached || (cached = projector.project(engine.store, { me: engine.user }));
+  const ops = createOps(engine, { view });
+  const a = ops.createNote({ title: 'Collegiality memo', content: '<p>x</p>' });
+  const b = ops.createNote({ title: 'Second thoughts' });
+  const ids = view().notes.manifest.map(r => r.id);
+  assert.deepEqual(ids.slice().sort(), [a, b].sort());
+  for (const id of ids) assert.ok(view().notes.items[id], 'each listed note exists');
+});

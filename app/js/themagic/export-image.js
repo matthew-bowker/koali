@@ -173,7 +173,7 @@ export async function svgToPng(svg, width, height, scale = 2) {
 }
 
 /** The "Save the map as an image" dialog. */
-export function exportMapImage({ state, model, lay, project, toast, view = null, folded = null }) {
+export function exportMapImage({ state, model, lay, project, toast, view = null, folded = null, returnFocus = null }) {
   const anyFolded = !!folded?.collapsed?.size;
   const modal = document.getElementById('modal-content');
   modal.innerHTML = `
@@ -195,8 +195,15 @@ export function exportMapImage({ state, model, lay, project, toast, view = null,
       </fieldset>` : ''}
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" id="tm-img-cancel">Cancel</button><button class="btn btn-primary" id="tm-img-save">Save image</button></div>`;
-  const close = () => state.set('ui.modal', null, { trackDirty: false });
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    state.set('ui.modal', null, { trackDirty: false });
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  };
   state.set('ui.modal', 'themagic-image', { trackDirty: false });
+  document.addEventListener('keydown', onKey, true);
+  setTimeout(() => modal.querySelector('input[name="tm-img-format"]:checked')?.focus(), 0);
   modal.querySelector('#tm-img-close').addEventListener('click', close);
   modal.querySelector('#tm-img-cancel').addEventListener('click', close);
   modal.querySelector('#tm-img-save').addEventListener('click', async () => {

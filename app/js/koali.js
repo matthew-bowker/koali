@@ -8232,7 +8232,7 @@ ${serializeElement(root)}
         codes,
         manifest,
         groups,
-        notesManifest: notesShown.map((n) => ({ id: n.id })),
+        notesManifest: notesShown.map(({ note }) => ({ id: note.id })),
         items,
         themes,
         saved,
@@ -13439,6 +13439,20 @@ Put your changes back?`),
     };
     document.addEventListener("keydown", menuKeys, true);
   }
+  function swallowNextClick(x3, y, ms = 400) {
+    const kill = (e) => {
+      if (Math.hypot(e.clientX - x3, e.clientY - y) > 14) return;
+      e.stopPropagation();
+      e.preventDefault();
+      done2();
+    };
+    const done2 = () => {
+      window.removeEventListener("click", kill, true);
+      clearTimeout(timer);
+    };
+    window.addEventListener("click", kill, true);
+    const timer = setTimeout(done2, ms);
+  }
   var openPicker = null;
   function pickTheme({ title, themes, x: x3, y, hold, allowNone = null, returnFocus = document.activeElement, noun = "theme", nouns = "themes" }) {
     return new Promise((resolve) => {
@@ -13526,6 +13540,8 @@ Put your changes back?`),
       const mark = document.querySelector(`#document-viewer .code-highlight[data-segment-id="${escapeAttr(segmentId)}"]`);
       if (mark) {
         mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (!mark.hasAttribute("tabindex")) mark.tabIndex = -1;
+        mark.focus({ preventScroll: true });
         mark.classList.add("flash-highlight");
         setTimeout(() => mark.classList.remove("flash-highlight"), 1600);
         return;
@@ -14390,11 +14406,43 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
   var LONG_PRESS_MS = 500;
   function attachGestures(stage, h) {
     let press = null;
+    let pinch = null;
+    const measure = (a, b) => ({ d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } });
+    function startPinch(e) {
+      const first = press.last, idA = press.pointerId;
+      if (press.mode === "lasso") h.lassoEnd(first, true);
+      finish();
+      pinch = { pts: /* @__PURE__ */ new Map([[idA, first], [e.pointerId, local(e)]]) };
+      pinch.last = measure(...pinch.pts.values());
+      document.addEventListener("pointermove", pinchMove, true);
+      document.addEventListener("pointerup", pinchEnd, true);
+      document.addEventListener("pointercancel", pinchEnd, true);
+    }
+    function pinchMove(e) {
+      if (!pinch?.pts.has(e.pointerId)) return;
+      pinch.pts.set(e.pointerId, local(e));
+      const m = measure(...pinch.pts.values());
+      h.pinch?.(m.d / pinch.last.d, m.mid, m.mid.x - pinch.last.mid.x, m.mid.y - pinch.last.mid.y);
+      pinch.last = m;
+    }
+    function pinchEnd(e) {
+      if (!pinch?.pts.has(e?.pointerId)) return;
+      document.removeEventListener("pointermove", pinchMove, true);
+      document.removeEventListener("pointerup", pinchEnd, true);
+      document.removeEventListener("pointercancel", pinchEnd, true);
+      pinch = null;
+    }
     const local = (e) => {
       const r = stage.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY };
     };
     function onDown(e) {
+      if (pinch) return;
+      if (press && e.pointerType === "touch" && press.pointerType === "touch" && e.pointerId !== press.pointerId && press.mode !== "drag") {
+        e.preventDefault();
+        startPinch(e);
+        return;
+      }
       if (press) {
         if (e.pointerId == null || e.pointerId !== press.pointerId) return;
         onCancel();
@@ -14469,8 +14517,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const pr = press;
       finish();
       if (!pr.started) {
-        if (pr.menu) h.context(pr.hit, pr.menu);
-        else h.click(pr.hit, e);
+        if (pr.menu) {
+          swallowNextClick(e.clientX, e.clientY);
+          h.context(pr.hit, pr.menu);
+        } else h.click(pr.hit, e);
         return;
       }
       if (pr.mode === "drag") h.dragEnd(p, e, false);
@@ -14524,7 +14574,10 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         return press?.started ? press.mode : null;
       },
       /** End whatever is in progress, as if cancelled (the window lost focus mid-drag). */
-      cancel: () => onCancel()
+      cancel: () => {
+        onCancel();
+        if (pinch) pinchEnd({ pointerId: [...pinch.pts.keys()][0] });
+      }
     };
   }
 
@@ -14811,6 +14864,9 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         armed = true;
         r.classList.add("tm-dock-armed");
       }, 380) : null;
+      const menuTimer = touch ? setTimeout(() => {
+        if (!mine.menu) mine.menu = { clientX: sx, clientY: sy };
+      }, 500) : null;
       const move = (ev) => {
         if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
         if (ev.pointerType === "mouse" && ev.buttons === 0) {
@@ -14833,11 +14889,15 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (pid != null && ev?.pointerId != null && ev.pointerId !== pid) return;
         const menu = mine.menu;
         cleanup();
-        if (menu) onContext?.(r.dataset.codeId, menu);
+        if (menu) {
+          swallowNextClick(ev?.clientX ?? menu.clientX, ev?.clientY ?? menu.clientY);
+          onContext?.(r.dataset.codeId, menu);
+        }
       };
       const cleanup = () => {
         if (touchPress === mine) touchPress = null;
         clearTimeout(timer);
+        clearTimeout(menuTimer);
         r.classList.remove("tm-dock-armed");
         document.removeEventListener("pointermove", move, true);
         document.removeEventListener("pointerup", up, true);
@@ -15126,10 +15186,13 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     function close2() {
       release?.();
       release = null;
+      const was = current;
+      const hadFocus = root.contains(document.activeElement);
       current = null;
       root.classList.add("hidden");
       root.innerHTML = "";
       actions.closed?.();
+      if (hadFocus) actions.focusBack?.(was);
     }
     function showGroup() {
       arriving = root.contains(document.activeElement) && current?.kind !== "group";
@@ -15321,7 +15384,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       URL.revokeObjectURL(url);
     }
   }
-  function exportMapImage({ state: state2, model, lay, project, toast: toast2, view = null, folded = null }) {
+  function exportMapImage({ state: state2, model, lay, project, toast: toast2, view = null, folded = null, returnFocus = null }) {
     const anyFolded = !!folded?.collapsed?.size;
     const modal = document.getElementById("modal-content");
     modal.innerHTML = `
@@ -15343,8 +15406,21 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       </fieldset>` : ""}
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" id="tm-img-cancel">Cancel</button><button class="btn btn-primary" id="tm-img-save">Save image</button></div>`;
-    const close2 = () => state2.set("ui.modal", null, { trackDirty: false });
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close2();
+      }
+    };
+    const close2 = () => {
+      document.removeEventListener("keydown", onKey, true);
+      state2.set("ui.modal", null, { trackDirty: false });
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    };
     state2.set("ui.modal", "themagic-image", { trackDirty: false });
+    document.addEventListener("keydown", onKey, true);
+    setTimeout(() => modal.querySelector('input[name="tm-img-format"]:checked')?.focus(), 0);
     modal.querySelector("#tm-img-close").addEventListener("click", close2);
     modal.querySelector("#tm-img-cancel").addEventListener("click", close2);
     modal.querySelector("#tm-img-save").addEventListener("click", async () => {
@@ -16691,7 +16767,8 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           { toastText: `Made the theme ${q2(name)}`, freezeThemes: parentId ? [parentId] : [], skipCodes: new Set(live2) }
         );
         if (!res?.rec) vanish(node, reduced());
-        stage.focus({ preventScroll: true });
+        else rebuildNow();
+        (renderer.inner(`t:${id}`) || stage).focus({ preventScroll: true });
       };
       pending = {
         cancel: () => finish(false),
@@ -16738,7 +16815,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         release();
         const v = input.value.trim();
         if (save && v && v !== t.name) session()?.ops.updateTheme(themeId, { name: v });
-        stage.focus({ preventScroll: true });
+        (renderer.inner(`t:${themeId}`) || stage).focus({ preventScroll: true });
       };
       input.addEventListener("keydown", (e) => {
         e.stopPropagation();
@@ -17191,6 +17268,10 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           applyFocus();
           clearSelection({ announce: false });
         },
+        focusBack: (was) => {
+          const key = was && was.kind !== "group" ? `${was.kind === "theme" ? "t" : "c"}:${was.id}` : null;
+          (key && renderer.inner(key) || stage).focus({ preventScroll: true });
+        },
         group: () => {
           const { codes, themes } = selection();
           return {
@@ -17244,7 +17325,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         case "image":
           if (model) {
             const a = toWorld(cam, 0, 0), z = toWorld(cam, w, h);
-            exportMapImage({ state: state2, model, lay, project: state2.get("project"), toast: (t) => toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y }, folded: vis });
+            exportMapImage({ state: state2, model, lay, project: state2.get("project"), toast: (t) => toast(toasts, t), view: { x0: a.x, y0: a.y, x1: z.x, y1: z.y }, folded: vis, returnFocus: b });
           }
           break;
         case "help":
@@ -17295,19 +17376,22 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }
     function syncInspector() {
       const cur = inspector.current;
-      if (selected.size >= 2) inspector.showGroup();
-      else if (cur?.kind === "group") {
-        if (selected.size === 1) {
-          const k = [...selected][0];
-          inspector.show(k.startsWith("t:") ? "theme" : "code", k.slice(2));
-        } else inspector.close();
+      if (selected.size >= 2) {
+        inspector.showGroup();
+        return;
       }
+      if (selected.size === 1) {
+        const k = [...selected][0], kind = k.startsWith("t:") ? "theme" : "code", id = k.slice(2);
+        if (cur?.kind !== kind || cur?.id !== id) inspector.show(kind, id);
+        return;
+      }
+      if (cur) inspector.close();
     }
-    function setSelection(keys, { announce: announce2 = null } = {}) {
+    function setSelection(keys, { announce: announce2 = null, details = true } = {}) {
       selected.clear();
       for (const k of keys) if (renderer.nodes.has(k)) selected.add(k);
       applySelection();
-      syncInspector();
+      if (details || inspector.current) syncInspector();
       if (announce2) say(announce2);
     }
     function toggleSelect(key) {
@@ -17455,9 +17539,27 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       e.stopPropagation();
       setCollapsed([b.dataset.themeId], !collapsed.has(b.dataset.themeId));
     });
+    function selectAllKey(e) {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key !== "a" && e.key !== "A" || drag) return false;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
+      e.preventDefault();
+      setSelection([...renderer.nodes.keys()]);
+      say(`Selected everything: ${describeSel(selection())}`);
+      return true;
+    }
+    root.querySelector(".tm-toolbar").addEventListener("keydown", (e) => {
+      if (selectAllKey(e)) e.stopPropagation();
+    });
+    root.querySelector(".tm-inspector").addEventListener("keydown", (e) => {
+      if (selectAllKey(e)) e.stopPropagation();
+    });
     const gestures = attachGestures(stage, {
       hit: hitOf,
-      dragStart: (hit, start, e, pressMods) => beginDrag(hit, start, e, false, pressMods),
+      dragStart: (hit, start, e, pressMods) => {
+        const k = keyOfHit(hit);
+        if (k) renderer.inner(k)?.focus({ preventScroll: true });
+        return beginDrag(hit, start, e, false, pressMods);
+      },
       dragMove: (local, e) => {
         if (drag) {
           drag.client = { x: e.clientX, y: e.clientY };
@@ -17501,8 +17603,15 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         cam = wheel(cam, e, sx, sy);
         applyCamera();
       },
+      pinch: (scale, mid, dx, dy) => {
+        flight = null;
+        camVel = null;
+        cam = panBy(zoomAt(cam, scale, mid.x, mid.y), dx, dy);
+        applyCamera();
+      },
       click: (hit, e) => {
         const key = keyOfHit(hit);
+        (key && renderer.inner(key) || stage).focus({ preventScroll: true });
         if (selectMode || e?.shiftKey || e?.metaKey || e?.ctrlKey && !IS_MAC) {
           if (key) toggleSelect(key);
           return;
@@ -17533,11 +17642,12 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       },
       context: (hit, e) => {
         const key = keyOfHit(hit);
+        (key && renderer.inner(key) || stage).focus({ preventScroll: true });
         if (inGroup(key)) {
           groupMenu(e.clientX, e.clientY, renderer.inner(key));
           return;
         }
-        if (key && !(selected.size === 1 && selected.has(key))) setSelection([key]);
+        if (key && !(selected.size === 1 && selected.has(key))) setSelection([key], { details: false });
         menuFor(hit, e.clientX, e.clientY);
       },
       armed: (hit, on) => {
@@ -17592,11 +17702,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
     }, true);
     stage.addEventListener("keydown", (e) => {
       if (e.target.closest(".tm-ui")) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "a" || e.key === "A") && !drag) {
-        e.preventDefault();
-        setSelection([...renderer.nodes.keys()], { announce: `Selected everything: ${describeSel(selection())}` });
-        return;
-      }
+      if (selectAllKey(e)) return;
       if (e.metaKey || e.ctrlKey) return;
       if (gestures.active || drag && !drag.keyboard || dockDragging) return;
       const key = focusedKey();
@@ -17713,6 +17819,10 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       } else if (e.key === "c" && (inGroup(key) || kind === "bubble")) {
         e.preventDefault();
         const ids2 = inGroup(key) ? selection().themes : [id];
+        if (!ids2.length) {
+          say("No themes picked to collapse");
+          return;
+        }
         const open2 = ids2.filter((x3) => !collapsed.has(x3));
         setCollapsed(open2.length ? open2 : ids2, !!open2.length);
       } else if ((e.key === "a" || e.key === "A") && (inGroup(key) || kind === "chip")) {

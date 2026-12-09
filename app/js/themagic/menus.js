@@ -43,6 +43,21 @@ export function openMenu(items, x, y, { returnFocus = document.activeElement } =
   document.addEventListener('keydown', menuKeys, true);
 }
 
+/**
+ * A long touch opens its menu when the finger lifts, and the browser then sends a click there, which would close
+ * the menu straight away (or act on what's under it). Eat that one click: only right after, and only where the
+ * finger lifted, so a quick tap on a menu item is never lost (some browsers send no such click).
+ */
+export function swallowNextClick(x, y, ms = 400) {
+  const kill = (e) => {
+    if (Math.hypot(e.clientX - x, e.clientY - y) > 14) return;
+    e.stopPropagation(); e.preventDefault(); done();
+  };
+  const done = () => { window.removeEventListener('click', kill, true); clearTimeout(timer); };
+  window.addEventListener('click', kill, true);
+  const timer = setTimeout(done, ms);
+}
+
 let openPicker = null; // finish() of the picker on screen, so a second one closes the first
 
 /**

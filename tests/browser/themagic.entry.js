@@ -1066,6 +1066,7 @@ async function run() {
     await settle(ann);
     await centre(ann, `t:${supT().id}`);
     tap(`t:${supT().id}`); await settle(ann);
+    await centre(ann, `c:${ids.weekend}`); // (the details panel now takes room on the right)
     tap(`c:${ids.weekend}`, { shift: true });
     await settle(ann);
     await centre(ann, `t:${supT().id}`);
@@ -1318,6 +1319,96 @@ async function run() {
     for (const tab of ['workspace', 'themes']) { ann.d.querySelector(`.tab-btn[data-tab="${tab}"]`).click(); await sleep(120); texts.push(ann.d.body.textContent); }
     ann.d.querySelector('.tab-btn[data-tab="themagic"]').click(); await settle(ann);
     check('no emoji-style arrows in the code tree, the Themes tab or the document list', texts.every(t => !/[▲▶▼]/.test(t)));
+  }
+  // ── Regressions from the interface check (keyboard focus, single selections, touch, dialogs, notes) ──
+  {
+    stageEl.focus(); press(ann, stageEl, 'Escape'); press(ann, stageEl, 'Escape');
+    const mt = moneyT();
+    await centre(ann, `t:${mt.id}`);
+    // A click gives the item keyboard focus, so the keys act on it.
+    tap(`t:${mt.id}`); await settle(ann);
+    check('clicking a theme gives it keyboard focus', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+    press(ann, bubble(mt.id), 'c'); await settle(ann);
+    const collapsedNow = !!ann.d.querySelector(`.tm-node[data-key="t:${mt.id}"].tm-collapsed`);
+    press(ann, bubble(mt.id), 'c'); await settle(ann);
+    check('…so C right after the click collapses it', collapsedNow);
+    // Closing the details hands focus back to the item, not the page.
+    tap(`t:${mt.id}`); await settle(ann);
+    ann.d.querySelector('.tm-inspector .tm-insp-close').focus();
+    ann.d.querySelector('.tm-inspector .tm-insp-close').click();
+    await settle(ann);
+    check('closing the details gives focus back to the theme', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.tagName);
+    // ⌘/Ctrl+A from the toolbar selects the map (not the page's text), and says how many.
+    const fit = ann.d.querySelector('[data-act="fit"]');
+    fit.focus();
+    const ev = new ann.w.KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true });
+    fit.dispatchEvent(ev);
+    await sleep(80);
+    const n = ann.d.querySelectorAll('.tm-node.tm-selected').length;
+    check('Ctrl+A from the toolbar selects the whole map and says so', ev.defaultPrevented && n > 1 && new RegExp(`Selected everything: .*\\d`).test(ann.d.querySelector('.tm-live').textContent) && !/nothing/.test(ann.d.querySelector('.tm-live').textContent), ann.d.querySelector('.tm-live').textContent);
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+    // S on one thing shows its details; taking it away closes them; C with only codes picked says so.
+    chip(ids.pay).focus(); press(ann, chip(ids.pay), 's'); await settle(ann);
+    const shows = /Pay/.test(ann.d.querySelector('.tm-inspector:not(.hidden) .tm-insp-name')?.value || '');
+    press(ann, chip(ids.pay), 's'); await settle(ann);
+    check('S on one thing shows its details, and taking it away closes them', shows && ann.d.querySelector('.tm-inspector').classList.contains('hidden'));
+    press(ann, chip(ids.pay), 's'); chip(ids.rent).focus(); press(ann, chip(ids.rent), 's');
+    press(ann, chip(ids.rent), 'c');
+    await sleep(80); // announcements land a moment later
+    check('C with only codes picked says there are no themes to collapse', /No themes picked/.test(ann.d.querySelector('.tm-live').textContent), ann.d.querySelector('.tm-live').textContent);
+    stageEl.focus(); press(ann, stageEl, 'Escape');
+    // Renaming a theme with the keyboard: focus comes back to it.
+    bubble(mt.id).focus(); press(ann, bubble(mt.id), 'F2');
+    await sleep(30);
+    const rn = ann.d.querySelector('.tm-name-field input');
+    if (rn) { rn.value = mt.name; press(ann, rn, 'Enter'); }
+    await settle(ann);
+    check('after renaming a theme with the keyboard, focus is back on it', ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+  }
+  {
+    // A long touch's menu survives the click the browser sends when the finger lifts; a tap elsewhere still works.
+    await centre(ann, `c:${ids.head}`);
+    const p0 = at(ann, `c:${ids.head}`);
+    ptr(ann, 'pointerdown', p0.x, p0.y, { type: 'touch' });
+    await sleep(580);
+    ptr(ann, 'pointerup', p0.x, p0.y, { type: 'touch' });
+    chip(ids.head).dispatchEvent(new ann.w.MouseEvent('click', { bubbles: true, cancelable: true, clientX: p0.x, clientY: p0.y }));
+    await sleep(30);
+    check('a long touch’s menu stays open after the click that follows the lift', menuOpen());
+    closeMenu();
+    // Two fingers: spreading them zooms in.
+    const k0 = ann.tm().camera.k, st = stageEl.getBoundingClientRect();
+    const c0 = { x: st.left + st.width / 2, y: st.top + st.height / 2 };
+    let spot = c0;
+    for (let dy = 0; dy < 200 && ann.d.elementFromPoint(spot.x - 40, spot.y) !== stageEl; dy += 20) spot = { x: c0.x, y: c0.y + dy };
+    ptr(ann, 'pointerdown', spot.x - 40, spot.y, { type: 'touch', id: 1 });
+    ptr(ann, 'pointerdown', spot.x + 40, spot.y, { type: 'touch', id: 2 });
+    for (let i = 1; i <= 6; i++) { ptr(ann, 'pointermove', spot.x - 40 - i * 12, spot.y, { type: 'touch', id: 1 }); ptr(ann, 'pointermove', spot.x + 40 + i * 12, spot.y, { type: 'touch', id: 2 }); await sleep(16); }
+    ptr(ann, 'pointerup', spot.x - 112, spot.y, { type: 'touch', id: 1 });
+    ptr(ann, 'pointerup', spot.x + 112, spot.y, { type: 'touch', id: 2 });
+    await settle(ann);
+    check('spreading two fingers zooms the map in', ann.tm().camera.k > k0 * 1.3, `${k0} → ${ann.tm().camera.k}`);
+    ann.d.querySelector('[data-act="fit"]').click(); await sleep(600); await settle(ann);
+  }
+  {
+    // The image dialog: focus inside it, Escape closes it, focus back on the Image button.
+    const btn = ann.d.querySelector('[data-act="image"]');
+    btn.focus(); btn.click();
+    await waitFor(() => ann.d.getElementById('tm-img-save'));
+    await sleep(30);
+    const inside = ann.d.activeElement?.name === 'tm-img-format';
+    press(ann, ann.d.activeElement || ann.d.body, 'Escape');
+    await sleep(30);
+    check('the image dialog takes focus, closes on Escape, and gives focus back', inside && !ann.state.get('ui.modal') && ann.d.activeElement === btn, `${inside} ${ann.state.get('ui.modal')} ${ann.d.activeElement?.dataset?.act}`);
+  }
+  {
+    // A new note appears in the Workspace's notes list (all notes went missing from the list and from exports).
+    ann.ops().createNote({ title: 'Collegiality memo' });
+    ann.d.querySelector('.tab-btn[data-tab="workspace"]').click();
+    await sleep(200);
+    check('a new note is listed in the Workspace', (ann.state.get('notes.manifest') || []).every(r => r && r.id) && /Collegiality memo/.test(ann.d.getElementById('note-list')?.textContent || ''), JSON.stringify(ann.state.get('notes.manifest')));
+    undo(ann);
+    ann.d.querySelector('.tab-btn[data-tab="themagic"]').click(); await settle(ann);
   }
   check('no errors in the selection and collapse checks', !ann.errors.length, ann.errors.join(' | '));
 
