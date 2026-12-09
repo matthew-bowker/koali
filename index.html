@@ -215,6 +215,21 @@
     .feature-item p { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
 
     /* ── How It Works ── */
+    /* Themagic showcase */
+    .showcase { background: var(--bg); }
+    .showcase-img { display: block; width: 100%; max-width: 980px; height: auto; margin: 0 auto 36px; border-radius: var(--radius-lg); background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow-lg); padding: 12px; }
+    .showcase-points { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; }
+    .showcase-points h4 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .showcase-points p { font-size: 14px; color: var(--text-secondary); line-height: 1.6; }
+
+    /* Open format */
+    .open-format { background: var(--bg-secondary); }
+    .open-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .open-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
+    .open-card h4 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .open-card p { font-size: 14px; color: var(--text-secondary); line-height: 1.6; }
+    .open-note { text-align: center; font-size: 13px; color: var(--text-muted); margin-top: 20px; }
+
     .how-it-works { background: var(--bg); }
     .steps {
       display: flex;
@@ -351,6 +366,7 @@
     <ul>
       <li><a href="#benefits">Why Koali</a></li>
       <li><a href="#features">Features</a></li>
+      <li><a href="#themagic">Themagic</a></li>
       <li><a href="#how-it-works">How It Works</a></li>
       <li><a href="#audience">Who It's For</a></li>
       <li><a href="guide.html">Guide</a></li>
@@ -389,12 +405,12 @@
         <div class="benefit-card">
           <span class="benefit-icon"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg></span>
           <h3>Free &amp; Open</h3>
-          <p>No licence fees, no subscriptions, no paywalls. Qualitative analysis should be accessible to every researcher.</p>
+          <p>Koali costs nothing: no licence fee and no subscription. Your project uses REFI-QDA, the open format that NVivo, ATLAS.ti and MAXQDA also read, so your work is never locked in.</p>
         </div>
         <div class="benefit-card">
           <span class="benefit-icon"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
           <h3>Simple Collaboration</h3>
-          <p>Share project folders via Dropbox, OneDrive, or a network drive. All data is stored in human-readable JSON.</p>
+          <p>Keep the project in a shared folder on OneDrive, Dropbox, Google Drive or a network drive. Everyone can work at once without overwriting anyone else's work.</p>
         </div>
       </div>
     </div>
@@ -462,7 +478,81 @@
             <p>Your work is saved automatically. Full undo/redo history means you can experiment freely.</p>
           </div>
         </div>
+        <div class="feature-item">
+          <span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+          <div>
+            <h4>Working Together</h4>
+            <p>Several people can work on one project at the same time from a shared folder. Each person's changes show up for the others automatically.</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <span class="feature-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></span>
+          <div>
+            <h4>Recent Changes</h4>
+            <p>If two people edit the same thing at once, neither version is lost. Anything deleted in the last 30 days can be restored.</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <span class="feature-icon"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><path d="M9 7.3l6 .5M7.4 9.7l2.3 5.6M16.3 10.5l-3.6 5"/></svg></span>
+          <div>
+            <h4>Themagic Theme Map</h4>
+            <p>Build themes by dragging codes onto bubbles on a map. A code can belong to several themes at once.</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M4 8h14l-3.5-3.5"/><path d="M20 16H6l3.5 3.5"/></svg></span>
+          <div>
+            <h4>REFI-QDA Import &amp; Export</h4>
+            <p>Move projects and codebooks to and from NVivo, ATLAS.ti, MAXQDA and QualCoder.</p>
+          </div>
+        </div>
       </div>
+    </div>
+  </section>
+
+  <!-- Themagic -->
+  <section class="showcase" id="themagic">
+    <div class="container">
+      <h2 class="section-title">Themagic: build your themes on a map</h2>
+      <p class="section-subtitle">Once your data is coded, lay the codes out and look for the themes. Each theme is a bubble, and each code hangs by a string from every theme it belongs to.</p>
+      <img src="img/themagic-map.svg" class="showcase-img" width="1428" height="841" alt="An example Themagic map from a study of teachers' wellbeing. Six themes, such as Never enough time and Why I stay, are bubbles. Codes such as Workload and Love of teaching hang from them on strings, and codes in two themes, such as Colleagues, hang between them.">
+      <div class="showcase-points">
+        <div>
+          <h4>Drag, Drop, Done</h4>
+          <p>Drop a code on a theme to add it. A code in two themes hangs between them, so overlaps are easy to see.</p>
+        </div>
+        <div>
+          <h4>Subthemes and Groups</h4>
+          <p>Drag one theme into another and hold it there to make it a subtheme. Pick several codes at once and move them together.</p>
+        </div>
+        <div>
+          <h4>Ready for Your Write-Up</h4>
+          <p>The Arrange button tidies the map, and you can save the map as an image. Every action also works from the keyboard.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Open format -->
+  <section class="open-format" id="open-format">
+    <div class="container">
+      <h2 class="section-title">Your work isn't locked in</h2>
+      <p class="section-subtitle">Koali reads and writes REFI-QDA, the open standard for exchanging qualitative research projects.</p>
+      <div class="open-grid">
+        <div class="open-card">
+          <h4>Move Between Programs</h4>
+          <p>Export a project as a .qdpx file and open it in NVivo, ATLAS.ti, MAXQDA or QualCoder. Projects from those programs open in Koali too.</p>
+        </div>
+        <div class="open-card">
+          <h4>Share a Codebook</h4>
+          <p>Save your codes and themes as a .qdc codebook, or bring in the codes from a colleague's project.</p>
+        </div>
+        <div class="open-card">
+          <h4>Files You Can Read</h4>
+          <p>Your project is a folder of plain text files. Back it up, archive it or keep it under version control with the tools you already use.</p>
+        </div>
+      </div>
+      <p class="open-note">Your Themagic map goes into REFI-QDA exports too, as a diagram that some programs can show.</p>
     </div>
   </section>
 
@@ -480,7 +570,7 @@
         <div class="step">
           <div class="step-number">2</div>
           <h4>Create a Project</h4>
-          <p>Pick a folder on your computer. Koali stores everything there in plain, open JSON files.</p>
+          <p>Pick a folder on your computer. Koali keeps everything there in plain, open files.</p>
         </div>
         <div class="step">
           <div class="step-number">3</div>
@@ -515,7 +605,7 @@
         <div class="audience-card">
           <span class="icon"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
           <h4>Small Research Teams</h4>
-          <p>Collaborate asynchronously through shared folders with built-in conflict detection and IRR.</p>
+          <p>Work on one project at the same time through a shared folder, and check how far your coders agree.</p>
         </div>
       </div>
     </div>
@@ -530,7 +620,7 @@
       <span class="privacy-point"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> No accounts required</span>
       <span class="privacy-point"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> No data sent after page load</span>
       <span class="privacy-point"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> Works fully offline</span>
-      <span class="privacy-point"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> Open JSON format</span>
+      <span class="privacy-point"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> Open REFI-QDA format</span>
     </div>
   </section>
 

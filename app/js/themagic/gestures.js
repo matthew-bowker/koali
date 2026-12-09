@@ -39,7 +39,7 @@ export function attachGestures(stage, h) {
     document.addEventListener('pointercancel', onCancel, true);
     document.addEventListener('keydown', onKey, true);
     // No text selection while dragging or lassoing (a plain press on the empty map keeps focusing it).
-    if (hit.kind !== 'empty' || mods.shift || h.lassoWanted?.(hit, mods)) e.preventDefault();
+    if ((hit.kind !== 'empty' && hit.kind !== 'string') || mods.shift || h.lassoWanted?.(hit, mods)) e.preventDefault();
   }
 
   function onMove(e) {

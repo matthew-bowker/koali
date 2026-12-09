@@ -14,6 +14,9 @@ const PATHS = {
   'file-text': '<path d="M6 3h8.5L18.5 7v14H6z"/><path d="M14 3v4.5h4.5"/><path d="M9 12h6M9 15.5h6M9 19h3.5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21M9 21h6"/>',
   pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M13.5 7l3.5 3.5"/>',
+  'chevron-right': '<path d="M9.5 6l6 6-6 6"/>',
+  'chevron-down': '<path d="M6 9.5l6 6 6-6"/>',
+  'chevron-up': '<path d="M6 14.5l6-6 6 6"/>',
 };
 
 export function icon(name, { size = 16, className = '' } = {}) {

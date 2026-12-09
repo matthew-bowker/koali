@@ -1,3 +1,4 @@
+import { icon } from '../utils/icons.js';
 import { codesToTree, codesToCSV, isSelfOrDescendant, nextColor, CODE_COLORS } from '../models/codebook.js';
 import { countSegmentsByCode } from '../models/coding.js';
 import { ops, readOnlyStop } from '../project/active.js';
@@ -59,7 +60,7 @@ export function initCodePanel(state, storage) {
     // Expander
     const expander = document.createElement('span');
     expander.className = 'code-expander';
-    expander.textContent = hasChildren ? (isExpanded ? '\u25BC' : '\u25B6') : '';
+    expander.innerHTML = hasChildren ? icon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 12 }) : '';
     expander.addEventListener('click', (e) => {
       e.stopPropagation();
       if (isExpanded) expandedNodes.delete(node.id);

@@ -10348,7 +10348,10 @@ Put your changes back?`),
     file: '<path d="M6 3h8.5L18.5 7v14H6z"/><path d="M14 3v4.5h4.5"/>',
     "file-text": '<path d="M6 3h8.5L18.5 7v14H6z"/><path d="M14 3v4.5h4.5"/><path d="M9 12h6M9 15.5h6M9 19h3.5"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21M9 21h6"/>',
-    pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M13.5 7l3.5 3.5"/>'
+    pencil: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M13.5 7l3.5 3.5"/>',
+    "chevron-right": '<path d="M9.5 6l6 6-6 6"/>',
+    "chevron-down": '<path d="M6 9.5l6 6 6-6"/>',
+    "chevron-up": '<path d="M6 14.5l6-6 6 6"/>'
   };
   function icon(name, { size = 16, className = "" } = {}) {
     const body = PATHS[name] || PATHS.file;
@@ -10480,7 +10483,7 @@ Put your changes back?`),
         const groupSources = filtered.filter((s) => group.sourceIds.includes(s.id));
         if (groupSources.length === 0 && sourceSearchQuery) continue;
         html += `<div class="source-group-header" data-group-id="${escapeAttr(group.id)}">
-        <span>▼ ${escapeHtml(group.name)} (${groupSources.length})</span>
+        <span>${icon("chevron-down", { size: 12 })} ${escapeHtml(group.name)} (${groupSources.length})</span>
       </div>`;
         html += groupSources.map((s) => renderSourceItem(s, activeId)).join("");
       }
@@ -11318,7 +11321,7 @@ Put your changes back?`),
       const isExpanded = expandedNodes.has(node.id);
       const expander = document.createElement("span");
       expander.className = "code-expander";
-      expander.textContent = hasChildren ? isExpanded ? "▼" : "▶" : "";
+      expander.innerHTML = hasChildren ? icon(isExpanded ? "chevron-down" : "chevron-right", { size: 12 }) : "";
       expander.addEventListener("click", (e) => {
         e.stopPropagation();
         if (isExpanded) expandedNodes.delete(node.id);
@@ -13584,7 +13587,7 @@ Put your changes back?`),
                 <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
                 <span class="theme-name">${depth ? '<span class="theme-sub-mark" aria-hidden="true">↳</span> ' : ""}${escapeHtml(theme.name)}</span>
                 <span class="theme-stats">${themeCodes.length} code${themeCodes.length === 1 ? "" : "s"}${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? "" : "s"}` : ""} &middot; ${segments.length} segment${segments.length === 1 ? "" : "s"}${hasSubs ? " (incl. subthemes)" : ""}</span>
-                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? "Collapse" : "Explore segments"}">${isExpanded ? "&#9650;" : "&#9660;"}</button>` : ""}
+                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? "Collapse" : "Explore segments"}" aria-label="${isExpanded ? "Collapse" : "Explore segments"}">${icon(isExpanded ? "chevron-up" : "chevron-down", { size: 14 })}</button>` : ""}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ""}
               <div class="theme-codes-list">
@@ -14390,7 +14393,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       document.addEventListener("pointerup", onUp, true);
       document.addEventListener("pointercancel", onCancel, true);
       document.addEventListener("keydown", onKey, true);
-      if (hit.kind !== "empty" || mods.shift || h.lassoWanted?.(hit, mods)) e.preventDefault();
+      if (hit.kind !== "empty" && hit.kind !== "string" || mods.shift || h.lassoWanted?.(hit, mods)) e.preventDefault();
     }
     function onMove(e) {
       if (!press || press.pointerId != null && e.pointerId != null && e.pointerId !== press.pointerId) return;
@@ -15248,11 +15251,12 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         parts.push(`<text x="${p.x}" y="${ty.toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="650" fill="${ink}">${x2(l)}</text>`);
         ty += fs * 1.2;
       }
+      const fit2 = (text, size) => Math.max(7, Math.min(size, t.r * 1.8 / (text.length * 0.52)));
       if (meta) {
-        parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="11" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
+        parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit2(meta, 11).toFixed(1)}" fill="${ink}" fill-opacity="0.8">${x2(meta)}</text>`);
         ty += 15;
       }
-      if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="10.5" font-style="italic" fill="${ink}" fill-opacity="0.8">${x2(`(${t.note})`)}</text>`);
+      if (t.note) parts.push(`<text x="${p.x}" y="${(ty + 2).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="${fit2(`(${t.note})`, 10.5).toFixed(1)}" font-style="italic" fill="${ink}" fill-opacity="0.8">${x2(`(${t.note})`)}</text>`);
       parts.push("</g>");
     }
     for (const c of model.codes) {
@@ -15563,6 +15567,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       }
       if (pruned) say(`${pruned === 1 ? "One selected item" : `${pruned} selected items`} left the selection; ${selected.size} selected`);
       applySelection();
+      if (pruned) syncInspector();
       dock.update(model, { insideOf: (id) => {
         const h = vis?.holder.get(`c:${id}`);
         return h ? nameOf(h) : null;
@@ -16557,6 +16562,7 @@ OK: delete ${subs === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         return;
       }
       pending?.cancel();
+      codes = codes.filter((cid) => model.codeById.get(cid)?.onMap && (disp(`c:${cid}`) || lay.codes.get(cid)));
       const id = uuid();
       const color2 = parentId ? safeColor(model.themeById.get(parentId)?.color, null) || nextThemeColor(state2.get("themes.themes") || []) : nextThemeColor(state2.get("themes.themes") || []);
       let p = at;
@@ -17033,8 +17039,12 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
           const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: new Set(off.map((c) => c.id)) });
           for (const c of off) moves.push({ kind: "code", id: c.id, pos: storedPos("code", c.id, codes.get(c.id), ctx) });
           for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
-          commit({ moves, label: off.length === 1 ? `Put ${q2(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map((m) => m.id)) });
+          const res = commit({ moves, label: off.length === 1 ? `Put ${q2(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map((m) => m.id)) });
           dock.clearSelection();
+          if (res?.rec && off.length > 1) {
+            rebuildNow();
+            setSelection(off.map((c) => `c:${c.id}`));
+          }
         } finally {
           release();
         }
@@ -17301,7 +17311,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
         if (p && pointInPolygon(p, lasso.pts)) inside.add(k);
       }
       selected.clear();
-      for (const k of lasso.base) if (!(lasso.subtract && inside.has(k))) selected.add(k);
+      for (const k of lasso.base) if (renderer.nodes.has(k) && !(lasso.subtract && inside.has(k))) selected.add(k);
       if (!lasso.subtract) for (const k of inside) selected.add(k);
       lasso.inside = inside.size;
       applySelection();
@@ -17314,7 +17324,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       if (lasso.raf) cancelAnimationFrame(lasso.raf);
       if (cancelled) {
         selected.clear();
-        for (const k of lasso.base) selected.add(k);
+        for (const k of lasso.base) if (renderer.nodes.has(k)) selected.add(k);
         applySelection();
       } else drawLasso();
       lasso = null;
@@ -17339,10 +17349,10 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const nC = plural9(codes.length, "code", "codes");
       const loose = codes.filter((id) => !model.codeById.get(id)?.themeIds.length);
       if (!ro && codes.length) {
-        items.push({ label: `Add ${nC} to theme…`, run: () => pickAndTie(codes, { x: x3, y }) });
-        if (codes.some((id) => model.codeById.get(id)?.themeIds.length)) items.push({ label: `Move ${nC} to theme…`, run: () => pickAndTie(codes, { move: true, x: x3, y }) });
-        items.push({ label: `Make a theme from ${codes.length === 1 ? "it" : `these ${codes.length} codes`}`, run: () => startNewTheme({ codes }) });
-        if (loose.length) items.push({ label: `Take ${plural9(loose.length, "loose code", "loose codes")} off the map`, run: () => takeOffMapMany(loose) });
+        items.push({ label: `Add ${nC} to theme…`, run: () => groupAction("add", null, { x: x3, y }) });
+        if (codes.some((id) => model.codeById.get(id)?.themeIds.length)) items.push({ label: `Move ${nC} to theme…`, run: () => groupAction("move", null, { x: x3, y }) });
+        items.push({ label: `Make a theme from ${codes.length === 1 ? "it" : `these ${codes.length} codes`}`, run: () => groupAction("new-theme") });
+        if (loose.length) items.push({ label: `Take ${plural9(loose.length, "loose code", "loose codes")} off the map`, run: () => groupAction("off") });
       }
       if (themes.length) {
         const open2 = themes.filter((id) => !collapsed.has(id));
@@ -17353,10 +17363,14 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       items.push({ label: "Clear selection", run: () => clearSelection() });
       openMenu(items, x3, y, { returnFocus });
     }
-    function groupAction(act, anchor) {
-      const r = anchor?.getBoundingClientRect?.() || { left: 200, bottom: 120 };
-      const { codes } = selection();
+    function groupAction(act, anchor, at = null) {
+      const r = at ? { left: at.x, bottom: at.y - 4 } : anchor?.getBoundingClientRect?.() || { left: 200, bottom: 120 };
+      const codes = selection().codes.filter((id) => model.codeById.get(id)?.onMap);
       const loose = codes.filter((id) => !model.codeById.get(id)?.themeIds.length);
+      if (!codes.length && ["add", "move", "new-theme", "off"].includes(act)) {
+        toast(toasts, "Those codes aren’t on the map any more.");
+        return;
+      }
       if (act === "add") pickAndTie(codes, { x: r.left, y: r.bottom + 4 });
       else if (act === "move") pickAndTie(codes, { move: true, x: r.left, y: r.bottom + 4 });
       else if (act === "new-theme") startNewTheme({ codes });
@@ -17379,6 +17393,12 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       const label = list3.length === 1 ? `Take ${q2(list3[0].name)} off the map` : `Take ${list3.length} codes off the map`;
       commit({ moves: list3.map((c) => ({ kind: "code", id: c.id, pos: null })), label }, { toastText: `${label.replace(/^Take/, "Took")}${skipped ? ` (${skipped} in themes stayed)` : ""}` });
     }
+    stage.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".tm-collapse-btn")) e.preventDefault();
+    });
+    stage.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".tm-collapse-btn")) e.preventDefault();
+    });
     stage.addEventListener("click", (e) => {
       const b = e.target.closest(".tm-collapse-btn");
       if (!b) return;
@@ -17458,7 +17478,7 @@ OK: delete ${n === 1 ? "it" : "them"} too. Cancel: ${up}.`);
       lassoMove: (local, e) => lassoAt(local, { x: e.clientX, y: e.clientY }),
       lassoEnd: (local, cancelled) => lassoEnd(cancelled),
       dblclick: (hit, local) => {
-        if (hit.kind === "empty") startNewTheme({ at: toWorld(cam, local.x, local.y) });
+        if (hit.kind === "empty" || hit.kind === "string") startNewTheme({ at: toWorld(cam, local.x, local.y) });
         else if (hit.kind === "bubble") renameInPlace(hit.id);
       },
       context: (hit, e) => {

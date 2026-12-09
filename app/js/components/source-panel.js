@@ -45,7 +45,7 @@ export function initSourcePanel(state, storage) {
       const groupSources = filtered.filter(s => group.sourceIds.includes(s.id));
       if (groupSources.length === 0 && sourceSearchQuery) continue;
       html += `<div class="source-group-header" data-group-id="${escapeAttr(group.id)}">
-        <span>\u25BC ${escapeHtml(group.name)} (${groupSources.length})</span>
+        <span>${icon('chevron-down', { size: 12 })} ${escapeHtml(group.name)} (${groupSources.length})</span>
       </div>`;
       html += groupSources.map(s => renderSourceItem(s, activeId)).join('');
     }

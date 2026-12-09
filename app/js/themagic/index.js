@@ -240,6 +240,7 @@ export function initThemagic(state) {
     for (const k of [...selected]) if (!renderer.nodes.has(k)) { selected.delete(k); pruned++; }
     if (pruned) say(`${pruned === 1 ? 'One selected item' : `${pruned} selected items`} left the selection; ${selected.size} selected`);
     applySelection();
+    if (pruned) syncInspector();
     dock.update(model, { insideOf: (id) => { const h = vis?.holder.get(`c:${id}`); return h ? nameOf(h) : null; } });
     inspector.update(model);
     emptyEl.classList.toggle('hidden', model.themes.length > 0 || model.codes.some(c => c.onMap));
@@ -1051,6 +1052,8 @@ export function initThemagic(state) {
   function startNewTheme({ at = null, codes = [], parentId = null, dropAt = null } = {}) {
     if (readOnly()) { fx.toast(toasts, 'This tab is read-only.'); return; }
     pending?.cancel();
+    // Only codes still on the map (one may have gone while a menu was open).
+    codes = codes.filter(cid => model.codeById.get(cid)?.onMap && (disp(`c:${cid}`) || lay.codes.get(cid)));
     const id = uuid();
     const color = parentId ? safeColor(model.themeById.get(parentId)?.color, null) || nextThemeColor(state.get('themes.themes') || []) : nextThemeColor(state.get('themes.themes') || []);
     // Where: given, or between the codes, or below the parent.
@@ -1454,8 +1457,10 @@ export function initThemagic(state) {
         const st = settle(model, { themes: lay.themes, codes }, { fixedCodes: new Set(off.map(c => c.id)) });
         for (const c of off) moves.push({ kind: 'code', id: c.id, pos: storedPos('code', c.id, codes.get(c.id), ctx) });
         for (const [id, p] of st.codes) moves.push(nudge(id, p, ctx));
-        commit({ moves, label: off.length === 1 ? `Put ${q(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map(m => m.id)) });
+        const res = commit({ moves, label: off.length === 1 ? `Put ${q(off[0].name)} on the map` : `Put ${off.length} codes on the map` }, { announceText: `${off.length === 1 ? off[0].name : `${off.length} codes`} on the map`, skipCodes: new Set(moves.map(m => m.id)) });
         dock.clearSelection();
+        // What was just put on the map is the selection, ready to move or add to a theme together.
+        if (res?.rec && off.length > 1) { rebuildNow(); setSelection(off.map(c => `c:${c.id}`)); }
       } finally { release(); }
     };
     const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); up(null); } };
@@ -1672,7 +1677,7 @@ export function initThemagic(state) {
     const inside = new Set();
     for (const [k] of renderer.nodes) { const p = disp(k); if (p && pointInPolygon(p, lasso.pts)) inside.add(k); }
     selected.clear();
-    for (const k of lasso.base) if (!(lasso.subtract && inside.has(k))) selected.add(k);
+    for (const k of lasso.base) if (renderer.nodes.has(k) && !(lasso.subtract && inside.has(k))) selected.add(k);
     if (!lasso.subtract) for (const k of inside) selected.add(k);
     lasso.inside = inside.size;
     applySelection();
@@ -1683,7 +1688,7 @@ export function initThemagic(state) {
   function lassoEnd(cancelled) {
     if (!lasso) return;
     if (lasso.raf) cancelAnimationFrame(lasso.raf);
-    if (cancelled) { selected.clear(); for (const k of lasso.base) selected.add(k); applySelection(); }
+    if (cancelled) { selected.clear(); for (const k of lasso.base) if (renderer.nodes.has(k)) selected.add(k); applySelection(); }
     else drawLasso();
     lasso = null;
     document.body.classList.remove('tm-gesture');
@@ -1709,10 +1714,11 @@ export function initThemagic(state) {
     const nC = plural(codes.length, 'code', 'codes');
     const loose = codes.filter(id => !model.codeById.get(id)?.themeIds.length);
     if (!ro && codes.length) {
-      items.push({ label: `Add ${nC} to theme…`, run: () => pickAndTie(codes, { x, y }) });
-      if (codes.some(id => model.codeById.get(id)?.themeIds.length)) items.push({ label: `Move ${nC} to theme…`, run: () => pickAndTie(codes, { move: true, x, y }) });
-      items.push({ label: `Make a theme from ${codes.length === 1 ? 'it' : `these ${codes.length} codes`}`, run: () => startNewTheme({ codes }) });
-      if (loose.length) items.push({ label: `Take ${plural(loose.length, 'loose code', 'loose codes')} off the map`, run: () => takeOffMapMany(loose) });
+      // Each action reads the selection when chosen: something may have gone while the menu was open.
+      items.push({ label: `Add ${nC} to theme…`, run: () => groupAction('add', null, { x, y }) });
+      if (codes.some(id => model.codeById.get(id)?.themeIds.length)) items.push({ label: `Move ${nC} to theme…`, run: () => groupAction('move', null, { x, y }) });
+      items.push({ label: `Make a theme from ${codes.length === 1 ? 'it' : `these ${codes.length} codes`}`, run: () => groupAction('new-theme') });
+      if (loose.length) items.push({ label: `Take ${plural(loose.length, 'loose code', 'loose codes')} off the map`, run: () => groupAction('off') });
     }
     if (themes.length) {
       const open = themes.filter(id => !collapsed.has(id));
@@ -1723,10 +1729,11 @@ export function initThemagic(state) {
     items.push({ label: 'Clear selection', run: () => clearSelection() });
     openMenu(items, x, y, { returnFocus });
   }
-  function groupAction(act, anchor) {
-    const r = anchor?.getBoundingClientRect?.() || { left: 200, bottom: 120 };
-    const { codes } = selection();
+  function groupAction(act, anchor, at = null) {
+    const r = at ? { left: at.x, bottom: at.y - 4 } : anchor?.getBoundingClientRect?.() || { left: 200, bottom: 120 };
+    const codes = selection().codes.filter(id => model.codeById.get(id)?.onMap);
     const loose = codes.filter(id => !model.codeById.get(id)?.themeIds.length);
+    if (!codes.length && ['add', 'move', 'new-theme', 'off'].includes(act)) { fx.toast(toasts, 'Those codes aren\u2019t on the map any more.'); return; }
     if (act === 'add') pickAndTie(codes, { x: r.left, y: r.bottom + 4 });
     else if (act === 'move') pickAndTie(codes, { move: true, x: r.left, y: r.bottom + 4 });
     else if (act === 'new-theme') startNewTheme({ codes });
@@ -1744,6 +1751,8 @@ export function initThemagic(state) {
     commit({ moves: list.map(c => ({ kind: 'code', id: c.id, pos: null })), label }, { toastText: `${label.replace(/^Take/, 'Took')}${skipped ? ` (${skipped} in themes stayed)` : ''}` });
   }
 
+  stage.addEventListener('mousedown', (e) => { if (e.target.closest('.tm-collapse-btn')) e.preventDefault(); });
+  stage.addEventListener('contextmenu', (e) => { if (e.target.closest('.tm-collapse-btn')) e.preventDefault(); });
   stage.addEventListener('click', (e) => {
     const b = e.target.closest('.tm-collapse-btn');
     if (!b) return;
@@ -1778,7 +1787,7 @@ export function initThemagic(state) {
     lassoMove: (local, e) => lassoAt(local, { x: e.clientX, y: e.clientY }),
     lassoEnd: (local, cancelled) => lassoEnd(cancelled),
     dblclick: (hit, local) => {
-      if (hit.kind === 'empty') startNewTheme({ at: toWorld(cam, local.x, local.y) });
+      if (hit.kind === 'empty' || hit.kind === 'string') startNewTheme({ at: toWorld(cam, local.x, local.y) });
       else if (hit.kind === 'bubble') renameInPlace(hit.id);
     },
     context: (hit, e) => {

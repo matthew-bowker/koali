@@ -1223,6 +1223,102 @@ async function run() {
     ann.d.querySelector('.tm-stage').dispatchEvent(new ann.w.PointerEvent('pointerleave', { pointerId: 1, pointerType: 'mouse' }));
     press(ann, stageEl, 'Escape'); press(ann, stageEl, 'Escape');
   }
+  // ── Regressions from the review of selection and collapsing ──
+  {
+    const errs = ann.errors.length;
+    // Two new loose codes on the map, side by side.
+    const a1 = ann.ops().createCode({ name: 'Sabbatical' }), a2 = ann.ops().createCode({ name: 'Retraining' });
+    await settle(ann);
+    const rows = () => [...ann.d.querySelectorAll('.tm-dock-row')];
+    rows().find(r => r.dataset.codeId === a1).click();
+    rows().find(r => r.dataset.codeId === a2).dispatchEvent(new ann.w.MouseEvent('click', { bubbles: true, metaKey: true }));
+    const src = rows().find(r => r.dataset.codeId === a1).getBoundingClientRect();
+    const st = stageEl.getBoundingClientRect();
+    let spot = null;
+    for (let y = st.top + 120; y < st.bottom - 80 && !spot; y += 40) for (let x = st.left + 120; x < st.right - 200 && !spot; x += 40) if (ann.d.elementFromPoint(x, y) === stageEl && ann.d.elementFromPoint(x + 160, y + 60) === stageEl) spot = { x, y };
+    await drag(ann, { x: src.left + 40, y: src.top + 8 }, spot);
+    check('codes put on the map from the list become the selection', JSON.stringify(sel()) === JSON.stringify([`c:${a1}`, `c:${a2}`].sort()), sel().join(','));
+    // The group menu, then one of them goes before an item is chosen: no error, and the theme is made from what's left.
+    const p1 = at(ann, `c:${a1}`);
+    chip(a1).dispatchEvent(new ann.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: p1.x, clientY: p1.y }));
+    const item = [...ann.d.querySelectorAll('#context-menu .context-menu-item')].find(i => /Make a theme from these 2 codes/.test(i.textContent));
+    await ann.ops().editMap({ moves: [{ kind: 'code', id: a2, pos: null }] });
+    await settle(ann);
+    item?.click(); await sleep(40);
+    const f = ann.d.querySelector('.tm-name-field input');
+    if (f) { f.value = 'Time away'; press(ann, f, 'Enter'); }
+    await settle(ann);
+    const ta = themeNamed(ann, 'Time away');
+    check('a group action after one of its codes left the map uses what’s left, with no error', !!item && !!ta && JSON.stringify(ta.codeIds) === JSON.stringify([a1]) && ann.errors.length === errs, `${!!item} ${JSON.stringify(ta?.codeIds)} ${ann.errors.slice(errs).join(' | ')}`);
+    undo(ann); undo(ann); await settle(ann); // the theme, and Retraining's trip off the map
+    // A lasso never brings back something that went while it was being drawn.
+    tap(`c:${a1}`); tap(`c:${a2}`, { shift: true }); await settle(ann);
+    const s0 = { x: spot.x - 60, y: spot.y + 160 };
+    ptr(ann, 'pointerdown', s0.x, s0.y, { shift: true });
+    ptr(ann, 'pointermove', s0.x + 20, s0.y + 10, { shift: true });
+    await ann.ops().editMap({ moves: [{ kind: 'code', id: a2, pos: null }] });
+    await settle(ann);
+    ptr(ann, 'pointermove', s0.x + 40, s0.y + 30, { shift: true }); await sleep(30);
+    ptr(ann, 'pointerup', s0.x + 40, s0.y + 30, { shift: true });
+    await settle(ann);
+    check('a lasso never brings back something that went while it was drawn', JSON.stringify(sel()) === JSON.stringify([`c:${a1}`]) && !/2 codes/.test(ann.d.querySelector('.tm-inspector .tm-insp-title')?.textContent || ''), `${sel().join(',')} | ${ann.d.querySelector('.tm-inspector .tm-insp-title')?.textContent}`);
+    undo(ann); await settle(ann);
+    // Taking the selected codes off the map from the details panel closes the panel (nothing is selected).
+    tap(`c:${a1}`); tap(`c:${a2}`, { shift: true }); await settle(ann);
+    [...ann.d.querySelectorAll('.tm-inspector [data-group-act]')].find(b => b.dataset.groupAct === 'off')?.click();
+    await settle(ann);
+    check('after the selected codes leave the map, the details panel closes', ann.d.querySelector('.tm-inspector').classList.contains('hidden') && !sel().length, `${ann.d.querySelector('.tm-inspector').className} ${sel().join(',')}`);
+    ann.ops().deleteCode(a1); ann.ops().deleteCode(a2);
+    await settle(ann);
+  }
+  {
+    // The −/+ button never keeps keyboard focus; the map's keys go on working.
+    const mt = moneyT();
+    await centre(ann, `t:${mt.id}`);
+    bubble(mt.id).focus();
+    const btn = ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`);
+    const md = new ann.w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(md);
+    if (!md.defaultPrevented) btn.focus(); // what the browser does with an unprevented press
+    btn.click();
+    await settle(ann);
+    check('clicking a theme’s −/+ button leaves keyboard focus where it was', ann.d.activeElement !== btn && ann.d.activeElement === bubble(mt.id), ann.d.activeElement?.className);
+    // A collapsed bubble still shows it's the drop target.
+    const from = at(ann, `c:${ids.head}`), to = at(ann, `t:${mt.id}`);
+    ptr(ann, 'pointerdown', from.x, from.y);
+    for (let i = 1; i <= 8; i++) { ptr(ann, 'pointermove', from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8); await sleep(16); }
+    await sleep(450); // its look eases in
+    const shadow = ann.w.getComputedStyle(bubble(mt.id)).boxShadow;
+    press(ann, ann.d, 'Escape');
+    ptr(ann, 'pointerup', to.x, to.y);
+    await settle(ann);
+    check('a collapsed theme still shows the ring when something is about to drop on it', /rgb\(255, 255, 255\) 0px 0px 0px 4px/.test(shadow), shadow);
+    ann.d.querySelector(`.tm-collapse-btn[data-theme-id="${mt.id}"]`).click();
+    await settle(ann);
+  }
+  {
+    // Double-clicking right beside a string starts a theme there, as on the empty map.
+    const hit = [...ann.d.querySelectorAll('.tm-string-hit')].find(h => {
+      const L = h.getTotalLength(); const q2 = h.getPointAtLength(L / 2), m = h.getScreenCTM();
+      const x = q2.x * m.a + q2.y * m.c + m.e, y = q2.x * m.b + q2.y * m.d + m.f;
+      return ann.d.elementFromPoint(x, y) === h;
+    });
+    const L = hit.getTotalLength(), q2 = hit.getPointAtLength(L / 2), m = hit.getScreenCTM();
+    const x = q2.x * m.a + q2.y * m.c + m.e, y = q2.x * m.b + q2.y * m.d + m.f;
+    hit.dispatchEvent(new ann.w.MouseEvent('dblclick', { bubbles: true, clientX: x, clientY: y }));
+    await sleep(40);
+    const f = ann.d.querySelector('.tm-name-field input');
+    check('double-clicking beside a string starts a theme there', !!f);
+    if (f) press(ann, f, 'Escape');
+    await settle(ann);
+  }
+  {
+    // No triangle that a phone or tablet can draw as an emoji, anywhere in the app.
+    const texts = [];
+    for (const tab of ['workspace', 'themes']) { ann.d.querySelector(`.tab-btn[data-tab="${tab}"]`).click(); await sleep(120); texts.push(ann.d.body.textContent); }
+    ann.d.querySelector('.tab-btn[data-tab="themagic"]').click(); await settle(ann);
+    check('no emoji-style arrows in the code tree, the Themes tab or the document list', texts.every(t => !/[▲▶▼]/.test(t)));
+  }
   check('no errors in the selection and collapse checks', !ann.errors.length, ann.errors.join(' | '));
 
   // ── Read-only tab ──
