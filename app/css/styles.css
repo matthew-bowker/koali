@@ -1243,6 +1243,8 @@ body.tm-gesture, body.tm-gesture * { user-select: none !important; -webkit-user-
   box-shadow: 7px 7px 0 -3px #fff, 7px 7px 0 -1px color-mix(in srgb, var(--c) 55%, #fff), 13px 13px 0 -6px #fff, 13px 13px 0 -4px color-mix(in srgb, var(--c) 35%, #fff),
     0 16px 32px -14px color-mix(in srgb, var(--c) 70%, transparent);
 }
+.tm-collapsed.tm-target > .tm-bubble { scale: 1.08; box-shadow: 0 0 0 4px #fff, 0 0 0 8px color-mix(in srgb, var(--c) 60%, transparent), 11px 11px 0 2px color-mix(in srgb, var(--c) 35%, #fff), 0 18px 40px -12px color-mix(in srgb, var(--c) 80%, transparent); }
+.tm-multi .tm-collapsed.tm-selected > .tm-bubble { box-shadow: 0 0 0 4px #fff, 0 0 0 7px color-mix(in srgb, var(--primary) 75%, #fff), 12px 12px 0 2px color-mix(in srgb, var(--c) 35%, #fff), 0 18px 40px -14px color-mix(in srgb, var(--c) 70%, transparent); }
 .tm-bubble-badge { position: absolute; left: 50%; bottom: -7px; translate: -50% 0; padding: 1px 9px; border-radius: 999px; background: #fff; color: var(--text); font-size: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(30, 43, 31, 0.2); scale: calc(1 / max(var(--k, 1), 0.3)); pointer-events: none; }
 .tm-string-inside { stroke-dasharray: 2 5; }
 .tm-footprint { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 7; opacity: 0.35; }

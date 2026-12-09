@@ -1,3 +1,4 @@
+import { icon } from '../utils/icons.js';
 import { getThemeSegments, getThemesForCode, THEME_COLORS, nextThemeColor, themePath, themesInTreeOrder } from '../models/theme.js';
 import { ops, readOnlyStop, active } from '../project/active.js';
 import { pickTheme } from '../themagic/menus.js';
@@ -84,7 +85,7 @@ export function initThemePanel(state, storage) {
                 <span class="theme-color-swatch" style="background:${safeColor(theme.color)}"></span>
                 <span class="theme-name">${depth ? '<span class="theme-sub-mark" aria-hidden="true">\u21B3</span> ' : ''}${escapeHtml(theme.name)}</span>
                 <span class="theme-stats">${themeCodes.length} code${themeCodes.length === 1 ? '' : 's'}${hasSubs ? ` &middot; ${theme.childIds.length} subtheme${theme.childIds.length === 1 ? '' : 's'}` : ''} &middot; ${segments.length} segment${segments.length === 1 ? '' : 's'}${hasSubs ? ' (incl. subthemes)' : ''}</span>
-                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? 'Collapse' : 'Explore segments'}">${isExpanded ? '&#9650;' : '&#9660;'}</button>` : ''}
+                ${segments.length > 0 ? `<button class="theme-expand-btn" data-theme-id="${escapeAttr(theme.id)}" title="${isExpanded ? 'Collapse' : 'Explore segments'}" aria-label="${isExpanded ? 'Collapse' : 'Explore segments'}">${icon(isExpanded ? 'chevron-up' : 'chevron-down', { size: 14 })}</button>` : ''}
               </div>
               ${theme.description ? `<div class="theme-description">${escapeHtml(theme.description)}</div>` : ''}
               <div class="theme-codes-list">
