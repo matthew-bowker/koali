@@ -6008,7 +6008,7 @@ ${serializeElement(root)}
   }
 
   // app/js/version.js
-  var KOALI_VERSION = "0.3.0";
+  var KOALI_VERSION = "0.3.1";
   var KOALI_ORIGIN = `Koali ${KOALI_VERSION}`;
 
   // app/js/components/refi-export.js
