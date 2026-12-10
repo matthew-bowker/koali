@@ -13,6 +13,7 @@ export function initCodePanel(state, storage) {
   const treeEl = document.getElementById('code-tree');
   const searchEl = document.getElementById('code-search');
   const btnNewCode = document.getElementById('btn-new-code');
+  const viewerEl = document.getElementById('document-viewer');
   const selectionCtx = document.getElementById('selection-context');
   const selectionText = document.getElementById('selection-text');
   const quickSearch = document.getElementById('quick-code-search');
@@ -271,13 +272,14 @@ export function initCodePanel(state, storage) {
   };
 
   function showCodeFormDialog(options = {}) {
-    const { title, nameVal, descVal, colorVal, onSave } = options;
+    const { title, nameVal, descVal, colorVal, note, onSave } = options;
     const modal = document.getElementById('modal-content');
     let color = safeColor(colorVal, CODE_COLORS[0]);
     const custom = !CODE_COLORS.includes(color);
     modal.innerHTML = `
       <div class="modal-header"><h2>${title || 'New Code'}</h2><button class="modal-close" id="code-form-close">&times;</button></div>
       <div class="modal-body">
+        ${note ? `<p style="margin:0 0 12px;font-size:13px;">${escapeHtml(note)}</p>` : ''}
         <div class="form-group"><label>Code Name</label><input type="text" id="code-form-name" value="${escapeHtml(nameVal || '')}" placeholder="Enter code name" /></div>
         <div class="form-group">
           <label id="code-form-color-label">Colour</label>
@@ -342,13 +344,40 @@ export function initCodePanel(state, storage) {
     setTimeout(() => modal.querySelector('#code-form-name')?.focus(), 50);
   }
 
+  /**
+   * A passage selected in the open document gets the new code once it's saved.
+   * Typing the name takes the browser's highlight away, so Cancel puts it back.
+   */
   function newCodeDialog(parentId = null) {
+    let passage = state.get('ui.selectedText');
+    if (passage && passage.sourceId !== state.get('sources.activeSourceId')) passage = null;
+    const live = window.getSelection?.();
+    const range = passage && live && !live.isCollapsed && viewerEl?.contains(live.anchorNode) ? live.getRangeAt(0).cloneRange() : null;
+    let saved = false;
+    if (passage) {
+      const stop = state.subscribe('ui.modal', (m) => {
+        if (m === 'code-form') return;
+        stop();
+        // Save closes the dialog before it runs onSave: wait to see which it was.
+        queueMicrotask(() => {
+          if (saved || !range || state.get('ui.selectedText') !== passage) return;
+          if (!range.startContainer.isConnected || !range.endContainer.isConnected) return;
+          const s = window.getSelection();
+          s.removeAllRanges();
+          s.addRange(range);
+        });
+      });
+    }
+    const quote = passage ? (passage.text.length > 80 ? passage.text.slice(0, 80) + '…' : passage.text) : '';
     showCodeFormDialog({
       title: 'New Code',
       colorVal: nextColor(state.get('codebook.codes') || []),
+      note: passage ? `The new code will be applied to the selected passage: “${quote}”` : '',
       onSave: (name, description, color) => {
-        ops().createCode({ name, description, color, parentId });
+        saved = true;
+        const id = ops().createCode({ name, description, color, parentId });
         if (parentId) expandedNodes.add(parentId);
+        if (id && passage && state.get('ui.selectedText') === passage) applyCode(id);
       }
     });
   }

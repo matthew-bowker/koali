@@ -277,6 +277,44 @@ async function run() {
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
   check('Ctrl+Z undoes the codebook import', state.get('codebook.codes').length === before && !state.get('themes.themes').some(t => t.name === 'Extra'));
 
+  // 9. New Code with a passage selected: Cancel keeps the passage highlighted, Save codes it.
+  {
+    state.set('sources.activeSourceId', g(20), { trackDirty: false });
+    // "marking?" is coded by now, so "And the " is a text node of its own.
+    await waitFor(() => findText(w.document.querySelector('#document-viewer .doc-content') || w.document.body, 'And the '));
+    const [n, i] = findText(w.document.querySelector('#document-viewer .doc-content'), 'And the ');
+    const r = w.document.createRange();
+    r.setStart(n, i); r.setEnd(n, i + 7);
+    const s = w.getSelection(); s.removeAllRanges(); s.addRange(r);
+    w.document.getElementById('document-viewer').dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+    const passage = state.get('ui.selectedText');
+    check('passage selected for a new code', passage?.text === 'And the', JSON.stringify(passage));
+    w.document.getElementById('btn-new-code').click();
+    await waitFor(() => w.document.activeElement?.id === 'code-form-name');
+    check('the dialog names the passage it will code', /selected passage: “And the”/.test(w.document.getElementById('modal-content').textContent));
+    check('typing the name takes the browser’s highlight away (what Cancel undoes)', w.getSelection().toString() !== 'And the', JSON.stringify(w.getSelection().toString()));
+    w.document.getElementById('code-form-cancel').click();
+    await sleep(0);
+    check('Cancel puts the highlight back', w.getSelection().toString() === 'And the' && state.get('ui.selectedText') === passage, JSON.stringify(w.getSelection().toString()));
+    const codesBefore = state.get('codebook.codes').length;
+    w.document.getElementById('btn-new-code').click();
+    await waitFor(() => w.document.activeElement?.id === 'code-form-name');
+    w.document.getElementById('code-form-name').value = 'Opening words';
+    w.document.getElementById('code-form-save').click();
+    const made = await waitFor(() => state.get('codebook.codes').find(c => c.name === 'Opening words'));
+    check('the new code is made', made && state.get('codebook.codes').length === codesBefore + 1);
+    const coded = await waitFor(() => made && state.get(`codings.${g(20)}`).segments.find(x => x.codeId === made.id));
+    check('Save applies the new code to the passage', coded?.text === 'And the', JSON.stringify(coded));
+    check('the passage is let go afterwards', state.get('ui.selectedText') === null && w.getSelection().isCollapsed);
+    await sleep(50);
+    check('the new code’s highlight covers the passage', coded && marksText(coded.id) === 'And the', coded && JSON.stringify(marksText(coded.id)));
+    // With nothing selected, New Code only makes the code.
+    w.document.getElementById('btn-new-code').click();
+    await waitFor(() => w.document.activeElement?.id === 'code-form-name');
+    check('no passage named when nothing is selected', !/selected passage/.test(w.document.getElementById('modal-content').textContent));
+    w.document.getElementById('code-form-cancel').click();
+  }
+
   // 10. While an import is saving, its dialog can't be dismissed and the home buttons are off.
   {
     const slow = memDir('Slow', { delayMs: 15 });
