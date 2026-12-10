@@ -432,6 +432,11 @@ mark.code-highlight {
   gap: 6px;
 }
 .segment-note-btn { flex: 1; }
+.segment-popover-item + .segment-popover-item {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
 
 /* Note badge on highlights */
 .highlight-note-tag {

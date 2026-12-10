@@ -144,24 +144,25 @@ export function initDocumentViewer(state) {
       }
     });
 
-    // Delegated contextmenu handler for code highlights
+    // Delegated contextmenu handler for code highlights. Overlapping passages
+    // nest, so every mark around the click is a code on this text: list them all,
+    // outermost first (the order of the stripes and the tooltip).
     contentRoot.addEventListener('contextmenu', (e) => {
       const mark = e.target.closest('.code-highlight');
       if (!mark) return;
       e.preventDefault();
       e.stopPropagation();
 
-      const segmentId = mark.dataset.segmentId;
-      const codeId = mark.dataset.codeId;
-      if (!segmentId || !codeId) return;
-
-      const codings = state.get(`codings.${currentSourceId}`);
-      const segment = codings?.segments?.find(s => s.id === segmentId);
+      const segments = state.get(`codings.${currentSourceId}`)?.segments || [];
       const codes = state.get('codebook.codes') || [];
-      const code = codes.find(c => c.id === codeId);
-      if (segment && code) {
-        showSegmentPopover(e, segment, code);
+      const items = [];
+      for (let el = mark; el && el !== contentRoot; el = el.parentElement) {
+        if (el.tagName !== 'MARK' || !el.classList.contains('code-highlight')) continue;
+        const segment = segments.find(s => s.id === el.dataset.segmentId);
+        const code = codes.find(c => c.id === el.dataset.codeId);
+        if (segment && code) items.unshift({ segment, code });
       }
+      if (items.length) showSegmentPopover(e, items);
     });
   }
 
@@ -242,16 +243,13 @@ export function initDocumentViewer(state) {
     const want = new Map();
     for (const seg of segments) {
       const code = codeMap.get(seg.codeId);
-      if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, '#FFD700'), 0.3), name: code.name });
+      if (code) { const hex = safeColor(code.color, '#FFD700'); want.set(seg.id, { seg, color: hexToRGBA(hex, 0.3), stripe: hexToRGBA(hex, STRIPE_ALPHA), name: code.name }); }
     }
     const remove = [];
     for (const [id, d] of drawn) {
       const w = want.get(id);
       if (!w || w.seg !== d.seg) { remove.push(id); continue; }
-      if (w.color !== d.color || w.name !== d.name) {
-        marksOf(id).forEach(m => { m.style.backgroundColor = w.color; m.title = w.name; });
-        drawn.set(id, w);
-      }
+      if (w.color !== d.color || w.name !== d.name) drawn.set(id, w); // paintMarks shows it
     }
     const removing = new Set(remove);
     const add = [...want.values()].filter(w => !drawn.has(w.seg.id) || removing.has(w.seg.id));
@@ -261,6 +259,46 @@ export function initDocumentViewer(state) {
     // Apply from the end so earlier offsets are unaffected.
     add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
     for (const w of add) drawHighlight(w);
+    paintMarks();
+  }
+
+  /**
+   * Text with more than one code shows each code's colour as a diagonal stripe.
+   * Where passages overlap their marks nest, so a mark's codes are its own and
+   * those of the marks around it. A nested mark is painted over the page's white
+   * (the viewer's background) so the tint of the marks around it doesn't show
+   * through and muddy its stripes. Stripes are a stronger tint than a single
+   * code's, or neighbouring colours (teal and blue) look the same.
+   */
+  const painted = new WeakMap(); // mark → what it was last painted with
+  function paintMarks() {
+    for (const m of contentRoot.querySelectorAll('mark.code-highlight')) {
+      const codes = new Map(); // codeId → { color, name }, outermost first
+      let depth = 0;
+      for (let el = m; el && el !== contentRoot; el = el.parentElement) {
+        if (el.tagName !== 'MARK' || !el.classList.contains('code-highlight')) continue;
+        depth++;
+        const d = drawn.get(el.dataset.segmentId);
+        if (d) codes.set(el.dataset.codeId, d);
+      }
+      const list = [...codes.values()].reverse();
+      if (!list.length) continue;
+      let color = list[0].color, image = '';
+      if (depth > 1) {
+        color = '#fff';
+        const band = 6;
+        image = list.length === 1
+          ? `linear-gradient(${list[0].color},${list[0].color})`
+          : `repeating-linear-gradient(135deg,${list.map((c, i) => `${c.stripe} ${i * band}px ${(i + 1) * band}px`).join(',')})`;
+      }
+      const title = list.map(c => c.name).join(' + ');
+      const key = `${color}|${image}|${title}`;
+      if (painted.get(m) === key) continue;
+      painted.set(m, key);
+      m.style.backgroundColor = color;
+      m.style.backgroundImage = image;
+      m.title = title;
+    }
   }
 
   function drawHighlight(w) {
@@ -343,7 +381,8 @@ export function initDocumentViewer(state) {
   }
 
   // ── Segment Popover (Uncode) ──
-  function showSegmentPopover(e, segment, code) {
+  /** One section per code on the clicked text, each with its own note and remove buttons. */
+  function showSegmentPopover(e, items) {
     // Remove any existing popover
     document.querySelectorAll('.segment-popover').forEach(el => el.remove());
 
@@ -351,35 +390,42 @@ export function initDocumentViewer(state) {
     popover.className = 'segment-popover';
     popover.style.left = e.clientX + 'px';
     popover.style.top = e.clientY + 'px';
-    const hasNote = !!segment.noteId;
-    popover.innerHTML = `
-      <div class="segment-popover-header">
-        <span class="code-color" style="background:${safeColor(code.color)}"></span>
-        <strong>${escapeHtml(code.name)}</strong>
+    popover.innerHTML = items.map(({ segment, code }, i) => `
+      <div class="segment-popover-item" data-index="${i}">
+        <div class="segment-popover-header">
+          <span class="code-color" style="background:${safeColor(code.color)}"></span>
+          <strong>${escapeHtml(code.name)}</strong>
+        </div>
+        <div class="segment-popover-text">${escapeHtml((segment.text || '').slice(0, 80))}${(segment.text || '').length > 80 ? '...' : ''}</div>
+        <div class="segment-popover-actions">
+          <button class="btn btn-small segment-note-btn">${segment.noteId ? 'View Note' : 'Add Note'}</button>
+          <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
+        </div>
       </div>
-      <div class="segment-popover-text">${escapeHtml((segment.text || '').slice(0, 80))}${(segment.text || '').length > 80 ? '...' : ''}</div>
-      <div class="segment-popover-actions">
-        <button class="btn btn-small segment-note-btn">${hasNote ? 'View Note' : 'Add Note'}</button>
-        <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
-      </div>
-    `;
+    `).join('');
 
     document.body.appendChild(popover);
+    // Several codes make a tall popover: keep it inside the window.
+    const box = popover.getBoundingClientRect();
+    popover.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - box.width - 8)) + 'px';
+    popover.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - box.height - 8)) + 'px';
 
-    popover.querySelector('.segment-note-btn').addEventListener('click', () => {
-      popover.remove();
-      if (segment.noteId) {
-        window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
-      } else {
-        window.dispatchEvent(new CustomEvent('koali-new-note', {
-          detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
-        }));
-      }
-    });
-
-    popover.querySelector('.segment-uncode-btn').addEventListener('click', () => {
-      popover.remove();
-      ops().removeSegment(segment.id);
+    popover.querySelectorAll('.segment-popover-item').forEach((itemEl) => {
+      const { segment } = items[Number(itemEl.dataset.index)];
+      itemEl.querySelector('.segment-note-btn').addEventListener('click', () => {
+        popover.remove();
+        if (segment.noteId) {
+          window.dispatchEvent(new CustomEvent('koali-edit-note', { detail: { noteId: segment.noteId } }));
+        } else {
+          window.dispatchEvent(new CustomEvent('koali-new-note', {
+            detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
+          }));
+        }
+      });
+      itemEl.querySelector('.segment-uncode-btn').addEventListener('click', () => {
+        popover.remove();
+        ops().removeSegment(segment.id);
+      });
     });
 
     // Close on outside click
@@ -449,6 +495,9 @@ export function initDocumentViewer(state) {
     }
   });
 }
+
+/** Text on the darkest palette colour at this tint still has 5:1 contrast. */
+const STRIPE_ALPHA = 0.45;
 
 function hexToRGBA(hex, alpha) {
   const r = parseInt(hex.slice(1, 3), 16);

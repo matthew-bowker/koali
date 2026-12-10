@@ -11024,16 +11024,16 @@ Put your changes back?`),
         if (!mark) return;
         e.preventDefault();
         e.stopPropagation();
-        const segmentId = mark.dataset.segmentId;
-        const codeId = mark.dataset.codeId;
-        if (!segmentId || !codeId) return;
-        const codings = state2.get(`codings.${currentSourceId}`);
-        const segment = codings?.segments?.find((s) => s.id === segmentId);
+        const segments = state2.get(`codings.${currentSourceId}`)?.segments || [];
         const codes = state2.get("codebook.codes") || [];
-        const code = codes.find((c) => c.id === codeId);
-        if (segment && code) {
-          showSegmentPopover(e, segment, code);
+        const items = [];
+        for (let el2 = mark; el2 && el2 !== contentRoot; el2 = el2.parentElement) {
+          if (el2.tagName !== "MARK" || !el2.classList.contains("code-highlight")) continue;
+          const segment = segments.find((s) => s.id === el2.dataset.segmentId);
+          const code = codes.find((c) => c.id === el2.dataset.codeId);
+          if (segment && code) items.unshift({ segment, code });
         }
+        if (items.length) showSegmentPopover(e, items);
       });
     }
     function handleSelection() {
@@ -11105,7 +11105,10 @@ Put your changes back?`),
       const want = /* @__PURE__ */ new Map();
       for (const seg of segments) {
         const code = codeMap.get(seg.codeId);
-        if (code) want.set(seg.id, { seg, color: hexToRGBA(safeColor(code.color, "#FFD700"), 0.3), name: code.name });
+        if (code) {
+          const hex = safeColor(code.color, "#FFD700");
+          want.set(seg.id, { seg, color: hexToRGBA(hex, 0.3), stripe: hexToRGBA(hex, STRIPE_ALPHA), name: code.name });
+        }
       }
       const remove = [];
       for (const [id, d] of drawn) {
@@ -11114,13 +11117,7 @@ Put your changes back?`),
           remove.push(id);
           continue;
         }
-        if (w.color !== d.color || w.name !== d.name) {
-          marksOf(id).forEach((m) => {
-            m.style.backgroundColor = w.color;
-            m.title = w.name;
-          });
-          drawn.set(id, w);
-        }
+        if (w.color !== d.color || w.name !== d.name) drawn.set(id, w);
       }
       const removing = new Set(remove);
       const add = [...want.values()].filter((w) => !drawn.has(w.seg.id) || removing.has(w.seg.id));
@@ -11132,6 +11129,35 @@ Put your changes back?`),
       for (const id of remove) removeHighlight(id);
       add.sort((a, b) => (b.seg.start?.offset || 0) - (a.seg.start?.offset || 0));
       for (const w of add) drawHighlight(w);
+      paintMarks();
+    }
+    const painted = /* @__PURE__ */ new WeakMap();
+    function paintMarks() {
+      for (const m of contentRoot.querySelectorAll("mark.code-highlight")) {
+        const codes = /* @__PURE__ */ new Map();
+        let depth = 0;
+        for (let el2 = m; el2 && el2 !== contentRoot; el2 = el2.parentElement) {
+          if (el2.tagName !== "MARK" || !el2.classList.contains("code-highlight")) continue;
+          depth++;
+          const d = drawn.get(el2.dataset.segmentId);
+          if (d) codes.set(el2.dataset.codeId, d);
+        }
+        const list3 = [...codes.values()].reverse();
+        if (!list3.length) continue;
+        let color2 = list3[0].color, image = "";
+        if (depth > 1) {
+          color2 = "#fff";
+          const band = 6;
+          image = list3.length === 1 ? `linear-gradient(${list3[0].color},${list3[0].color})` : `repeating-linear-gradient(135deg,${list3.map((c, i2) => `${c.stripe} ${i2 * band}px ${(i2 + 1) * band}px`).join(",")})`;
+        }
+        const title = list3.map((c) => c.name).join(" + ");
+        const key = `${color2}|${image}|${title}`;
+        if (painted.get(m) === key) continue;
+        painted.set(m, key);
+        m.style.backgroundColor = color2;
+        m.style.backgroundImage = image;
+        m.title = title;
+      }
     }
     function drawHighlight(w) {
       const segment = w.seg;
@@ -11198,38 +11224,45 @@ Put your changes back?`),
         clone2.appendChild(target);
       }
     }
-    function showSegmentPopover(e, segment, code) {
+    function showSegmentPopover(e, items) {
       document.querySelectorAll(".segment-popover").forEach((el2) => el2.remove());
       const popover = document.createElement("div");
       popover.className = "segment-popover";
       popover.style.left = e.clientX + "px";
       popover.style.top = e.clientY + "px";
-      const hasNote = !!segment.noteId;
-      popover.innerHTML = `
-      <div class="segment-popover-header">
-        <span class="code-color" style="background:${safeColor(code.color)}"></span>
-        <strong>${escapeHtml(code.name)}</strong>
+      popover.innerHTML = items.map(({ segment, code }, i2) => `
+      <div class="segment-popover-item" data-index="${i2}">
+        <div class="segment-popover-header">
+          <span class="code-color" style="background:${safeColor(code.color)}"></span>
+          <strong>${escapeHtml(code.name)}</strong>
+        </div>
+        <div class="segment-popover-text">${escapeHtml((segment.text || "").slice(0, 80))}${(segment.text || "").length > 80 ? "..." : ""}</div>
+        <div class="segment-popover-actions">
+          <button class="btn btn-small segment-note-btn">${segment.noteId ? "View Note" : "Add Note"}</button>
+          <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
+        </div>
       </div>
-      <div class="segment-popover-text">${escapeHtml((segment.text || "").slice(0, 80))}${(segment.text || "").length > 80 ? "..." : ""}</div>
-      <div class="segment-popover-actions">
-        <button class="btn btn-small segment-note-btn">${hasNote ? "View Note" : "Add Note"}</button>
-        <button class="btn btn-small btn-danger segment-uncode-btn">Remove Code</button>
-      </div>
-    `;
+    `).join("");
       document.body.appendChild(popover);
-      popover.querySelector(".segment-note-btn").addEventListener("click", () => {
-        popover.remove();
-        if (segment.noteId) {
-          window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
-        } else {
-          window.dispatchEvent(new CustomEvent("koali-new-note", {
-            detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
-          }));
-        }
-      });
-      popover.querySelector(".segment-uncode-btn").addEventListener("click", () => {
-        popover.remove();
-        ops().removeSegment(segment.id);
+      const box = popover.getBoundingClientRect();
+      popover.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - box.width - 8)) + "px";
+      popover.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - box.height - 8)) + "px";
+      popover.querySelectorAll(".segment-popover-item").forEach((itemEl) => {
+        const { segment } = items[Number(itemEl.dataset.index)];
+        itemEl.querySelector(".segment-note-btn").addEventListener("click", () => {
+          popover.remove();
+          if (segment.noteId) {
+            window.dispatchEvent(new CustomEvent("koali-edit-note", { detail: { noteId: segment.noteId } }));
+          } else {
+            window.dispatchEvent(new CustomEvent("koali-new-note", {
+              detail: { segmentId: segment.id, sourceId: currentSourceId, segmentText: segment.text }
+            }));
+          }
+        });
+        itemEl.querySelector(".segment-uncode-btn").addEventListener("click", () => {
+          popover.remove();
+          ops().removeSegment(segment.id);
+        });
       });
       const closeHandler = (ev) => {
         if (!popover.contains(ev.target)) {
@@ -11279,6 +11312,7 @@ Put your changes back?`),
       }
     });
   }
+  var STRIPE_ALPHA = 0.45;
   function hexToRGBA(hex, alpha) {
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
