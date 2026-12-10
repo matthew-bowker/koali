@@ -315,6 +315,36 @@ async function run() {
     w.document.getElementById('code-form-cancel').click();
   }
 
+  // 9b. Text with two codes shows both colours as stripes; text with one keeps its plain tint.
+  {
+    const at = fx.tx.text.indexOf('Marking is the worst');
+    const teach = active.session.ops.addSegment({ sourceId: g(20), codeId: g(10), start: { offset: at }, end: { offset: at + 20 } });
+    await waitFor(() => marksText(teach) === 'Marking is the worst');
+    const paintOf = (needle) => {
+      const hit = findText(w.document.querySelector('#document-viewer .doc-content'), needle);
+      const m = hit?.[0].parentElement.closest('mark.code-highlight');
+      return m ? { bg: m.style.backgroundColor.replace(/\s/g, ''), img: m.style.backgroundImage.replace(/\s/g, ''), title: m.title } : null;
+    };
+    const red = 'rgba(230,57,70,0.3)';
+    const both = paintOf('Marking is the');
+    check('text with two codes is striped in both colours', both && /repeating-linear-gradient/.test(both.img) && both.img.includes('rgba(42,157,143,0.45)') && both.img.includes('rgba(230,57,70,0.45)'), JSON.stringify(both));
+    check('its tooltip names both codes', both && /Teaching/.test(both.title) && /Marking/.test(both.title), both?.title);
+    const one = paintOf('honestly');
+    check('text with one code keeps its plain tint', one && one.img === '' && one.bg === red, JSON.stringify(one));
+    check('highlights still cover exactly their passages', marksText(g(31)) === 'Marking is the worst' && marksText(g(32)) === 'worst part 😩 honestly');
+    // Right-click lists every code on the text; each can be removed on its own.
+    const hit = findText(w.document.querySelector('#document-viewer .doc-content'), 'Marking is the');
+    hit[0].parentElement.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+    const items = [...w.document.querySelectorAll('.segment-popover .segment-popover-item')];
+    const names = items.map(el => el.querySelector('strong').textContent).sort();
+    check('right-click lists both codes on the text', names.join(',') === 'Marking,Teaching' && items.every(el => el.querySelector('.segment-uncode-btn')), names.join(','));
+    items.find(el => el.querySelector('strong').textContent === 'Teaching').querySelector('.segment-uncode-btn').click();
+    await waitFor(() => marksText(teach) === '');
+    check('Remove Code takes off only that code', marksText(teach) === '' && marksText(g(31)) === 'Marking is the worst' && !w.document.querySelector('.segment-popover'));
+    const after = paintOf('Marking is the');
+    check('stripes go when the second code is removed', after && !/repeating/.test(after.img) && after.title === 'Marking', JSON.stringify(after));
+  }
+
   // 10. While an import is saving, its dialog can't be dismissed and the home buttons are off.
   {
     const slow = memDir('Slow', { delayMs: 15 });
